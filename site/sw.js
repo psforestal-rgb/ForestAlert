@@ -1,5 +1,7 @@
 /* Caché del cascarón de ForestAlert para abrirlo sin red tras una visita.
- * Los datos (data/ y capas/) se piden a la red y, si falla, se usa la última copia. */
+ * Los datos (data/ y capas/) no van en la precarga: pueden no existir todavía.
+ * La página los guarda en esta misma caché al leerlos (SHELL_CACHE en app.js)
+ * y, si el worker ya controla la página, también se guardan aquí al pedirlos. */
 const CACHE = 'forestalert-shell-v1';
 const SHELL = [
   './',

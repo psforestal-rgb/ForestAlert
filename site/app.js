@@ -27,6 +27,8 @@
   const PREFS_KEY = 'forestalert.prefs.v1';
   const TOKEN_KEY = 'forestalert.token.v1';
   const REFRESH_MS = 10 * 60 * 1000;
+  // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
+  const SHELL_CACHE = 'forestalert-shell-v1';
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
 
@@ -482,6 +484,7 @@
       const dlon = p.km / (111.32 * Math.cos((p.lat * Math.PI) / 180)) / 2;
       const cell = L.rectangle([[p.lat - dlat, p.lon - dlon], [p.lat + dlat, p.lon + dlon]], {
         renderer, stroke: false, fillColor: riskColor(idx), fillOpacity: idx < 0 ? 0.18 : 0.5,
+        bubblingMouseEvents: false,
       });
       if (!isPhone()) cell.bindTooltip(`FFWI ${esc(num(v[0]))} · ${esc(riskName(idx))}`, { sticky: true });
       bindAlert(cell, () => riskPopup(p, v));
@@ -805,7 +808,12 @@
   function bindAlert(layer, contentFn) {
     if (isPhone()) {
       layer.on('click', (ev) => {
-        if (ev.originalEvent) L.DomEvent.stop(ev.originalEvent);
+        // _stopped corta el reparto interno de Leaflet hacia el mapa. stopPropagation
+        // del DOM no basta: si no, el clic abre el detalle y el mapa lo cierra al momento.
+        if (ev.originalEvent) {
+          ev.originalEvent._stopped = true;
+          L.DomEvent.stop(ev.originalEvent);
+        }
         openDetail(contentFn());
         const ll = ev.latlng || (typeof layer.getLatLng === 'function' ? layer.getLatLng() : null);
         if (!ll) return;
@@ -1500,10 +1508,23 @@
     renderActive();
     renderLegend();
   }
+  function rememberForOffline(url, response) {
+    if (!('caches' in window) || !response || !response.ok) return;
+    caches.open(SHELL_CACHE).then((cache) => cache.put(url, response)).catch(() => {});
+  }
   async function fetchJson(url) {
     const r = await fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    rememberForOffline(url, r.clone());
     return r.json();
+  }
+  async function prepareOffline() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      const ready = navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
+        .then(() => navigator.serviceWorker.ready);
+      await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
+    } catch (e) { /* la página sigue funcionando en línea */ }
   }
   async function loadData(first) {
     let fresh;
@@ -1663,6 +1684,7 @@
       map.invalidateSize();
     });
     map.fitBounds([[8.0, -86.0], [11.25, -82.5]]);
+    await prepareOffline();
 
     const [areas, asp] = await Promise.all([
       fetchJson('capas/areas.geojson').catch(() => null),
@@ -1677,11 +1699,6 @@
     selectTab(prefs.tab);
     if (isPhone()) setSheet('collapsed', false);
     setInterval(() => loadData(false), REFRESH_MS);
-    if ('serviceWorker' in navigator) {
-      const register = () => navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
-      if (document.readyState === 'complete') register();
-      else window.addEventListener('load', register);
-    }
   }
 
   // Para pruebas automáticas (mismo formato y reglas que ajustes.py).
