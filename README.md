@@ -406,9 +406,9 @@ reintentos de envío y troceado de mensajes.
 - **Focos en la costa**: el límite terrestre excluye el mar. Un píxel de incendio costero cuyo
   centro caiga en el agua no se avisaría como nivel BAJO (sí como INTERMEDIO si cae en una
   ASP con parte marina).
-- **GFW sobre todo el país**: aunque la geometría de consulta es pequeña (1156 vértices), la
-  superficie (~52 000 km²) puede superar los límites de tiempo de la API de GFW. Si
-  `check`/`run` muestra ese error, quite `gfw` de `sources` en `costa-rica` y `cr-intermedia`.
+- **GFW sobre todo el país**: la superficie (~52 000 km²) en 45 días supera el tamaño de
+  respuesta de la API. Cada dataset se pide por tramos de fechas y, si un tramo sigue siendo
+  grande, por trozos de geometría. Un tramo que falla no descarta los demás.
 - **Rendimiento**: la carga de las capas oficiales (≈800 000 vértices) tarda ~2 s por
   ejecución y ~200 MB de memoria; cada consulta de ASP, ~3 ms.
 

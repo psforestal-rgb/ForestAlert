@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from forestalert.geo import Area
-from forestalert.sources.gfw import GfwSource, pick_fields
+from forestalert.sources.gfw import GfwSource, pick_fields, split_geometry
 
 from .conftest import FakeResponse
 
@@ -51,7 +51,9 @@ def test_query_and_filter(fake_http):
     assert captured["headers"]["x-api-key"] == "K"
     assert captured["json"]["sql"] == (
         "SELECT latitude, longitude, gfw_integrated_alerts__date, gfw_integrated_alerts__confidence "
-        "FROM results WHERE gfw_integrated_alerts__date >= '2026-11-23'"
+        "FROM results WHERE gfw_integrated_alerts__date >= '2026-11-23' "
+        "AND gfw_integrated_alerts__date < '2026-12-04' "
+        "AND gfw_integrated_alerts__confidence IN ('high', 'highest')"
     )
     assert captured["json"]["geometry"]["type"] == "Polygon"
     assert events[0].when.date() == date(2026, 11, 20)
@@ -93,3 +95,69 @@ def test_query_cache_per_run(fake_http):
     src.begin_run()
     src.fetch(a1)
     assert len(calls) == 2
+
+
+def test_splits_when_payload_is_too_large(fake_http):
+    """Una ventana que responde ResponseSizeTooLarge se parte; los trozos pequeños se conservan."""
+    calls = []
+
+    def query(url, kw):
+        sql = kw["json"]["sql"]
+        calls.append(sql)
+        start = sql.split(">= '")[1][:10]
+        end = sql.split("< '")[1][:10]
+        span = (date.fromisoformat(end) - date.fromisoformat(start)).days
+        if span > 5:
+            return FakeResponse(status=500, text=(
+                '{"status":"error","message":"Function.ResponseSizeTooLarge: '
+                'Response payload size exceeded maximum allowed payload size (6291556 bytes)"}'
+            ))
+        return FakeResponse(json_data={"status": "success", "data": [
+            {"latitude": 9.5, "longitude": -84.0, "gfw_integrated_alerts__date": start,
+             "gfw_integrated_alerts__confidence": "high"},
+        ]})
+
+    http = fake_http({
+        ("GET", f"{BASE}/dataset/gfw_integrated_alerts/latest/fields"): FakeResponse(json_data={"data": []}),
+        ("POST", f"{BASE}/dataset/gfw_integrated_alerts/latest/query/json"): query,
+    })
+    # Más de 2°: la primera ventana es de 7 días, no cabe y se parte en dos.
+    big = Area(id="pais", name="País", bbox=(-86.0, 8.0, -82.5, 11.2))
+    src = GfwSource({"api_key": "K", "lookback_days": 10,
+                     "datasets": [{"id": "gfw_integrated_alerts", "min_confidence": "high"}]},
+                    http, today=date(2026, 12, 3))
+    events, errors = src.fetch(big)
+    assert errors == []
+    assert len(events) == 3  # 7 días partido en dos + el tramo final de 4
+    assert len(calls) == 4
+    assert all(call[2].get("once") is True for call in http.calls if call[0] == "POST")
+
+
+def test_chunk_error_keeps_other_chunks(fake_http):
+    def query(url, kw):
+        sql = kw["json"]["sql"]
+        if ">= '2026-11-30'" in sql:
+            return FakeResponse(status=422, text="bad chunk")
+        return FakeResponse(json_data={"status": "success", "data": [
+            {"latitude": 9.5, "longitude": -84.0, "gfw_integrated_alerts__date": "2026-11-24",
+             "gfw_integrated_alerts__confidence": "high"},
+        ]})
+
+    http = fake_http({
+        ("GET", f"{BASE}/dataset/gfw_integrated_alerts/latest/fields"): FakeResponse(json_data={"data": []}),
+        ("POST", f"{BASE}/dataset/gfw_integrated_alerts/latest/query/json"): query,
+    })
+    big = Area(id="pais", name="País", bbox=(-86.0, 8.0, -82.5, 11.2))
+    src = GfwSource({"api_key": "K", "lookback_days": 10,
+                     "datasets": ["gfw_integrated_alerts"]}, http, today=date(2026, 12, 3))
+    events, errors = src.fetch(big)
+    assert len(events) == 1
+    assert errors and "HTTP 422" in errors[0]
+
+
+def test_split_geometry_clips_and_stops_when_small():
+    geom = {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]}
+    pieces = split_geometry(geom)
+    assert len(pieces) == 4
+    tiny = {"type": "Polygon", "coordinates": [[[0, 0], [0.2, 0], [0.2, 0.2], [0, 0.2], [0, 0]]]}
+    assert split_geometry(tiny) == []

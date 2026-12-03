@@ -57,5 +57,11 @@ class Http:
         return self.session.get(url, **kw)
 
     def post(self, url: str, **kw) -> requests.Response:
+        """`once=True` no reintenta: sirve para un error de tamaño, que no se arregla repitiendo."""
+        once = kw.pop("once", False)
         kw.setdefault("timeout", self.timeout)
-        return self.session.post(url, **kw)
+        if not once:
+            return self.session.post(url, **kw)
+        headers = dict(self.session.headers)
+        headers.update(kw.pop("headers", None) or {})
+        return requests.post(url, headers=headers, **kw)
