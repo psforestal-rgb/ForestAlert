@@ -140,6 +140,10 @@ class FirmsSource:
                 raise ValueError(f"Sin MAP_KEY solo se admiten {sorted(PUBLIC_24H)}; sobran {unknown}")
             log.warning("FIRMS sin MAP_KEY: se usarán los CSV globales de 24 h (descarga grande)")
 
+    def begin_run(self) -> None:
+        # El CSV global de 24 h se descarga una vez por ejecución (no entre ciclos).
+        self._public_cache.clear()
+
     def check_key(self) -> dict[str, Any]:
         if not self.map_key:
             return {"map_key": "no configurada"}

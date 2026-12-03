@@ -43,6 +43,49 @@ def point_in_polygon(lon: float, lat: float, poly: Polygon) -> bool:
     return not any(_point_in_ring(lon, lat, hole) for hole in poly[1:])
 
 
+class PolygonIndex:
+    """Prueba punto-en-polígono exacta y rápida para geometrías grandes.
+
+    Regla par-impar sobre todos los anillos (válida para Polygon/MultiPolygon
+    válidos, con huecos). Las aristas se agrupan en franjas horizontales, de modo
+    que cada consulta solo examina las aristas que cruzan la latitud del punto.
+    """
+
+    def __init__(self, polygons: list[Polygon]) -> None:
+        edges: list[tuple[float, float, float, float]] = []
+        for poly in polygons:
+            for ring in poly:
+                for i in range(len(ring) - 1):
+                    (x1, y1), (x2, y2) = ring[i], ring[i + 1]
+                    if y1 != y2:  # las horizontales nunca cuentan con la regla semiabierta
+                        edges.append((x1, y1, x2, y2))
+        xs = [c for e in edges for c in (e[0], e[2])] or [0.0]
+        ys = [c for e in edges for c in (e[1], e[3])] or [0.0]
+        self.bbox = (min(xs), min(ys), max(xs), max(ys))
+        self.n_edges = len(edges)
+        self.nb = max(1, min(50000, len(edges) // 8))
+        self.h = (self.bbox[3] - self.bbox[1]) / self.nb or 1.0
+        self.bands: list[list[tuple[float, float, float, float]]] = [[] for _ in range(self.nb)]
+        for e in edges:
+            b0 = self._band(min(e[1], e[3]))
+            b1 = self._band(max(e[1], e[3]))
+            for b in range(b0, b1 + 1):
+                self.bands[b].append(e)
+
+    def _band(self, y: float) -> int:
+        return min(self.nb - 1, max(0, int((y - self.bbox[1]) / self.h)))
+
+    def contains(self, x: float, y: float) -> bool:
+        w, s, e, n = self.bbox
+        if not (w <= x <= e and s <= y <= n):
+            return False
+        inside = False
+        for x1, y1, x2, y2 in self.bands[self._band(y)]:
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                inside = not inside
+        return inside
+
+
 def _polygons_from_geometry(geom: dict[str, Any]) -> list[Polygon]:
     gtype = geom.get("type")
     coords = geom.get("coordinates")
@@ -51,9 +94,12 @@ def _polygons_from_geometry(geom: dict[str, Any]) -> list[Polygon]:
     if gtype == "MultiPolygon":
         return [[[(float(x), float(y)) for x, y, *_ in ring] for ring in poly] for poly in coords]
     if gtype == "GeometryCollection":
+        # Solo se conservan las partes poligonales; líneas o puntos residuales (p. ej.
+        # restos de make_valid) no tienen superficie y se ignoran.
         out: list[Polygon] = []
         for g in geom.get("geometries", []):
-            out.extend(_polygons_from_geometry(g))
+            if g.get("type") in ("Polygon", "MultiPolygon", "GeometryCollection"):
+                out.extend(_polygons_from_geometry(g))
         return out
     raise ValueError(f"Tipo de geometría no soportado para áreas: {gtype!r} (use Polygon/MultiPolygon)")
 
@@ -121,6 +167,9 @@ class Area:
     priority: int = 3  # 1 = máxima prioridad
     level: str | None = None  # etiqueta visible, p. ej. "PRIORITARIA"
     sources: list[str] | None = None  # None = todas las fuentes activas
+    # Geometría simplificada para consultar APIs (debe contener a `polygons`); None = usar `polygons`.
+    query_polygons: list[Polygon] | None = None
+    _indexes: list[PolygonIndex] | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_config(cls, cfg: dict[str, Any], base_dir: Path) -> "Area":
@@ -161,6 +210,7 @@ class Area:
         if priority < 1:
             raise ValueError(f"El área {area_id!r}: 'priority' debe ser >= 1 (1 = máxima)")
         level = cfg.get("level")
+        query_polygons = load_geojson_polygons(cfg["query_geojson"], base_dir) if cfg.get("query_geojson") else None
         return cls(
             id=area_id,
             name=name,
@@ -170,6 +220,7 @@ class Area:
             priority=priority,
             level=str(level) if level else None,
             sources=sources,
+            query_polygons=query_polygons,
         )
 
     def uses_source(self, source_name: str) -> bool:
@@ -181,14 +232,19 @@ class Area:
             return False
         if not self.polygons:
             return True
-        return any(point_in_polygon(lon, lat, p) for p in self.polygons)
+        if self._indexes is None:
+            # Un índice por polígono: la regla par-impar no debe mezclar polígonos que
+            # se superponen (p. ej. ASP solapadas); el área es su unión.
+            self._indexes = [PolygonIndex([p]) for p in self.polygons]
+        return any(idx.contains(lon, lat) for idx in self._indexes)
 
     def geojson_geometry(self) -> dict[str, Any]:
-        """Geometría a enviar a GFW (MultiPolygon o rectángulo del bbox)."""
-        if self.polygons:
+        """Geometría a enviar a GFW: la de consulta, el polígono o el rectángulo del bbox."""
+        polys = self.query_polygons or self.polygons
+        if polys:
             return {
                 "type": "MultiPolygon",
-                "coordinates": [[[list(pt) for pt in ring] for ring in poly] for poly in self.polygons],
+                "coordinates": [[[list(pt) for pt in ring] for ring in poly] for poly in polys],
             }
         w, s, e, n = self.bbox
         return {

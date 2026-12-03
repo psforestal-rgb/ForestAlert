@@ -121,6 +121,9 @@ class App:
     # -------------------------------------------------------------- ejecución
     def run_once(self, dry_run: bool = False) -> RunReport:
         report = RunReport()
+        for src in self.sources:
+            if hasattr(src, "begin_run"):
+                src.begin_run()
         state = State(self.cfg.state_file, self.cfg.retention_days)
         pruned = state.prune()
         if pruned:

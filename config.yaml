@@ -17,22 +17,17 @@ show_crtm05: true          # coordenadas en CRTM05 (EPSG:5367), además del enla
 
 # Áreas silvestres protegidas (ASP) para indicar en cada alerta en cuál cae el punto
 # central o cuál es la más cercana y a qué distancia. Cada capa: GeoJSON con
-#   name_field: campo con el nombre de cada ASP (y opcional code_field: código), o
-#   name: nombre fijo para todos los polígonos de la capa.
-# complete: false -> los mensajes advierten que la capa es parcial (puede existir
-#   una ASP más cercana que no está cargada).
-# max_distance_km: más allá de esta distancia no se nombra la "más cercana" (evita datos
-#   engañosos con una capa parcial). Con la capa nacional completa puede quitarse.
+#   label: plantilla con campos de la capa, p. ej. "{cat_manejo} {nombre_asp} ({codigo})", o
+#   name_field (+ code_field), o name: nombre fijo para toda la capa.
+# complete: true -> la capa contiene todas las ASP (no se añade aviso de capa parcial).
+# max_distance_km (opcional): no nombrar la "más cercana" más allá de esa distancia.
 protected_areas:
-  complete: false
-  max_distance_km: 20
+  complete: true
   layers:
-    - geojson: "areas/cr-btmm.geojson"
-      # Capa disuelta: no distingue entre las cinco ASP que forman el BTMM.
-      name: "BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río Macho, R03 Los Santos)"
-    - geojson: "areas/cr-asp-vecinas-parcial.geojson"
-      # La capa no indica cuál de los dos polígonos es Z15 y cuál Z10.
-      name: "ASP vecina Z15 o Z10"
+    # SINAC, "Areas_Silvestres_Protegidas_v2023" (agosto 2023), 173 entidades.
+    # Se usa cat_manejo (no siglas_cat, que es errónea en Z21 Tortuguero y R03 Los Santos).
+    - geojson: "areas/cr-asp-sinac-2023.geojson"
+      label: "{cat_manejo} {nombre_asp} ({codigo})"
 
 # Áreas vigiladas. Formas de definirlas:
 #   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
@@ -43,6 +38,8 @@ protected_areas:
 #   priority: 1              1 = máxima. Con exclusive_areas, cada detección se avisa
 #                            solo en el área de mayor prioridad que la contiene.
 #   sources: [firms, gfw, fire_weather]   fuentes que se consultan para esta área
+#   query_geojson: geometría simplificada para consultar APIs (debe contener a la del área);
+#                  el filtrado final se hace siempre con la geometría exacta
 #   channels: [telegram, whatsapp]        canales por los que se avisa esta área
 exclusive_areas: true
 
@@ -59,25 +56,28 @@ areas:
     geojson: "areas/cr-btmm-buffer-1500m.geojson"
     sources: [firms, gfw, fire_weather]
 
-  # --- Nivel INTERMEDIO (PARCIAL) ----------------------------------------------
-  # Solo las dos ASP vecinas disponibles en la capa de origen (códigos Z15 y Z10),
-  # recortadas fuera de la zona prioritaria. NO representa todas las ASP del país:
-  # añada el resto cuando disponga de la capa nacional completa (SNIT/SINAC o WDPA).
+  # --- Nivel INTERMEDIO --------------------------------------------------------
+  # Todas las ASP de Costa Rica (SINAC 2023, incluye partes marinas). Lo que cae en
+  # la zona prioritaria se avisa allí (exclusive_areas).
   - id: cr-intermedia
-    name: "ASP vecinas al BTMM (Z15 y Z10; capa parcial)"
+    name: "Áreas silvestres protegidas de Costa Rica (SINAC 2023)"
     level: INTERMEDIA
     priority: 2
-    geojson: "areas/cr-asp-vecinas-parcial.geojson"
+    geojson: "areas/cr-asp-sinac-2023.geojson"
+    query_geojson: "areas/costa-rica-consulta.geojson"   # GFW: solo tierra firme; se filtra con las ASP
     sources: [firms, gfw]
 
   # --- Nivel BAJO --------------------------------------------------------------
-  # Resto del territorio nacional (incluye Isla del Coco). Nada fuera de Costa Rica:
-  # se filtra con el límite oficial del país (geoBoundaries, CC BY 4.0).
+  # Resto del territorio terrestre (incluye islas e Isla del Coco). Nada fuera de
+  # Costa Rica: se filtra con el límite terrestre IGN 1:5000 (limiteprovincial_5k
+  # disuelto; ver areas/CR_CAPAS_OFICIALES_METADATOS.txt).
   - id: costa-rica
     name: "Costa Rica (resto del país)"
     level: BAJA
     priority: 3
-    geojson: "areas/costa-rica.geojson"
+    geojson: "areas/cr-limite-terrestre-ign.geojson"
+    # Geometría de consulta para GFW (1156 vértices): contiene al límite con >= 300 m de margen.
+    query_geojson: "areas/costa-rica-consulta.geojson"
     sources: [firms, gfw]
 
 sources:

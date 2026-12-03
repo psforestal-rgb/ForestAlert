@@ -1,0 +1,114 @@
+METADATOS - COSTA RICA: CAPAS OFICIALES (ASP y LIMITE TERRESTRE)
+================================================================
+Fecha de descarga: 2026-12-02 (America/Costa_Rica, UTC-6), ~22:36-22:38
+Contenido del ZIP: ASP_Costa_Rica.geojson, Limite_Terrestre_Costa_Rica.geojson, Metadatos.txt
+Formato GeoJSON: RFC 7946, WGS 84 (EPSG:4326), orden lon/lat, sin miembro "crs", regla de la mano derecha,
+  COORDINATE_PRECISION=9 (~0,1 mm). NO se simplificaron geometrias. Superficies calculadas en CRTM05 (EPSG:5367).
+
+AVISOS IMPORTANTES (leer primero)
+---------------------------------
+1. Los servicios WFS/WMS de geos.snitcr.go.cr NO pudieron usarse para descargar geometrias:
+   - Desde el equipo de ejecucion, geos.snitcr.go.cr / www.snitcr.go.cr / geos1pne.sirefor.go.cr / ceniga.sinac.go.cr no son
+     accesibles: TLS se cierra ("unexpected eof"), codigo HTTP 000; por http el proxy responde 500; geos1pne.sirefor.go.cr
+     redirige (302) a /fe/http/GeoserviciosPNE/public/error.php y devuelve 500.
+   - Consultas de solo lectura realizadas por un lector web indirecto (no permite descargar geometrias):
+     * https://geos.snitcr.go.cr/be/SINAC/wfs?service=WFS&request=GetCapabilities&version=2.0.0 ->
+       "org.geoserver.platform.ServiceException: Service WFS is disabled" (tambien con GetFeature version=1.0.0).
+       Es decir, el WFS oficial SINAC:areas_silvestres_protegidas esta DESHABILITADO en el servidor.
+     * https://geos.snitcr.go.cr/be/SINAC/wms?service=WMS&request=GetCapabilities (WMS 1.3.0) -> responde, CRS EPSG:5367/4326,
+       pero la capa no pudo verificarse (no se obtuvo listado de capas legible). No se uso WMS para nada.
+     * https://geos.snitcr.go.cr/be/IGN_5/wfs (WFS 2.0.0, GetCapabilities OK): solo lista forestal2017_5k, cultivos2017_5k,
+       curvas_5000, edificaciones2017_5k, hidrografia_5000, pastos2017_5k, urbano_5000, vias_5000 (sin limites administrativos).
+     * https://geos.snitcr.go.cr/be/IGN_200/wfs (WFS 2.0.0): incluye bordecostarica_200k (borde/contorno, lineas), lineas_de_costa_200k, etc.
+       (sin poligonos de provincias). GetFeature no fue posible por ese medio. DescribeFeatureType no pudo ejecutarse.
+   - Por tanto NO se verifico GetCapabilities/DescribeFeatureType de SINAC:areas_silvestres_protegidas ni numberMatched del servidor.
+2. ASP: se uso la descarga institucional oficial de SINAC (shapefile) indicada abajo, NO el WFS.
+3. LIMITE TERRESTRE: no se pudo obtener de un host oficial. Se uso una COPIA (espejo) de la capa oficial IGN "limiteprovincial_5k"
+   publicada en ArcGIS Online (servicio alojado por tercero, etiquetas DTA/IDECORI/IGN/SNIT). No es un servidor del IGN/SNIT;
+   la autenticidad respecto al IGN no pudo verificarse directamente. Se dejaron evidencias: los campos coinciden con los del IGN
+   (CODIGO, PROVINCIA, ORIGEN_DEL, OFICIALIZA, VERSION=20240703002), y dos copias independientes
+   (servicios 5df193d3... y pic.costero@una.ac.cr) son identicas byte a byte; una tercera copia (2025) difiere ligeramente.
+   Se recomienda re-verificar contra el WFS del IGN (IGN_5:limiteprovincial_5k) cuando haya acceso. No se uso OSM ni digitalizacion.
+   Almacenamiento original del espejo: EPSG:3857 (reproyectado desde CRTM05 por el tercero) -> posible perdida a nivel de cm.
+
+CAPA 1: AREAS SILVESTRES PROTEGIDAS (ASP_Costa_Rica.geojson)
+------------------------------------------------------------
+Institucion responsable: Sistema Nacional de Areas de Conservacion (SINAC), MINAE.
+URL exacta de descarga: https://www.sinac.go.cr/ES/asp/Documents/Areas_Silvestres_Protegidas_v2023.zip
+  (pagina: https://www.sinac.go.cr/es/asp/paginas/default.aspx, "Capas vectoriales con los limites de las ASP, Agosto-2023").
+  Archivo servido por SINAC: Last-Modified 2025-09-04 (17:08 GMT); contenido interno fechado 2023-08-20; 2.882.036 bytes.
+Capa/typeName: no aplica WFS (shapefile "Areas_Silvestres_Protegidas_v2023"). La capa de referencia SINAC:areas_silvestres_protegidas
+  no pudo consultarse (WFS deshabilitado).
+Fecha de actualizacion de los datos: version 2023 (Agosto-2023). El atributo "version" varia por entidad:
+  2019-11-19-001 (165), 2022-5-4-001 (2), 2020-01-29-001, 2021-08-20-001, 2021-08-21-001, 2023-02-07-001, 2023-01-10-001, 2023-08-24-001 (1 c/u).
+Fecha de descarga: 2026-12-02.
+Entidades: 173 poligonos (140 Polygon, 33 MultiPolygon); salida = 173. (numberMatched de servidor: no disponible.)
+  Hay 26 codigos con mas de una entidad (partes separadas marinas/terrestres), no son duplicados exactos.
+CRS original: CRTM05 (EPSG:5367; el .prj dice "CRTM05", GCS_CR05, Transverse Mercator, CM -84, k=0.9999, FE 500000). Reproyectado a EPSG:4326.
+Atributos originales conservados (todos): codigo, nombre_asp, cat_manejo, estatus, siglas_cat, nombre_ac, siglas_ac, descripcio,
+  a_creacion, n_creacion, version, area_hecta, area_km2.
+Extension EPSG:4326: lon -89.32200874 a -82.55127968; lat 2.15063636 a 11.21962834.
+Extension EPSG:5367 (E,N m): E -91435.136 a 659032.442; N 238143.445 a 1241116.971.
+Superficie (EPSG:5367): suma de entidades = 17.867.793,72 ha (atributo area_hecta original suma 17.804.866,73 ha; diferencia max por entidad 0,40 %);
+  superficie DISUELTA (sin doble conteo por traslapes) = 17.866.956,81 ha.
+  Incluye areas marinas: porcion dentro del limite terrestre (disuelta) = 1.297.240,25 ha; fuera del limite terrestre (mar/oceano) = 16.569.716,56 ha.
+Superficie por categoria de manejo (n; suma ha; disuelta ha, EPSG:5367):
+  Area Marina de Manejo: 4; 10.822.390; 10.822.385
+  Parque Nacional: 43; 6.320.359; 6.319.920
+  Refugio Nacional de Vida Silvestre: 55; 285.726; 285.725
+  Reserva Forestal: 10; 215.252; 215.252
+  Zona Protectora: 33; 151.323; 151.323
+  Humedal: 13; 36.603; 36.603
+  Reserva Biologica: 10; 32.803; 32.803
+  Reserva Natural Absoluta: 4; 3.113; 3.113
+  Monumento Nacional: 1; 229,6; 229,6
+Validez: en el original (EPSG:5367) las 173 geometrias son validas. Al reproyectar a EPSG:4326, 5 quedaron con autointersecciones
+  minimas (artefacto numerico de reproyeccion; vertices casi coincidentes): B09 Bicentenario de la Republica-Pajaro Campana,
+  Z03 Las Tablas, P17 Chirripo, R07 Rio Macho, P18 Internacional La Amistad. Se corrigieron solo esas 5 con make_valid (Shapely)
+  (sin simplificar ni redondear). Cambio de area: Pajaro Campana -0,012 m2; Las Tablas -0,0008 m2; Chirripo -32,4 m2 (-0,0032 ha);
+  Rio Macho +0,58 m2; La Amistad +0,017 m2. Resultado final: 173/173 validas (re-verificado).
+Geometrias vacias: 0. Geometrias duplicadas (identicas, incl. normalizadas): 0.
+Integridad: ASP fuera del limite terrestre: normal para categorias marinas (Montes Submarinos, Isla del Coco marina, AMM Cabo Blanco,
+  Barra del Colorado) y franjas costeras de parques con parte marina (Tortuguero, Santa Rosa, Manuel Antonio, Marino Baulas, etc.);
+  tambien pequenos desfases costeros respecto al limite provincial 1:5000. Isla del Coco ASP presente (P20: 2 entidades, ~5.505.079 ha y ~2.338 ha);
+  Isla del Cano (B02), Isla San Lucas (P30), Islas Negritos (B05), Isla Guayabo (B03), Isla Pajaros (B04) presentes.
+  La entidad Cabo Blanco aparece como AMM (A02) y RNA (N01, 3 entidades).
+
+Verificacion de los cinco componentes del BTMM (EPSG:5367, ha desde geometria; indice 0-based en el GeoJSON):
+  - PN Tapanti-Macizo de la Muerte: codigo P24, nombre_asp "Tapanti-Macizo de la Muerte", cat "Parque Nacional"; 2 entidades (indices 57 y 77):
+    58.320,47 ha en total (58.317,67 + 2,80). (Atributo original: 58.327,72 + 2,80.)
+  - PN Los Quetzales: P28, "Los Quetzales", Parque Nacional; indice 71; 4.102,04 ha (atributo: 4.102,82).
+  - RB Cerro Vueltas: B08, "Cerro Las Vueltas", Reserva Biologica; indice 72; 793,27 ha (atributo: 793,43).
+  - RF Rio Macho: R07, "Rio Macho", Reserva Forestal; indice 79; 22.709,64 ha (atributo: 22.712,79).
+  - RF Los Santos: R03, "Los Santos", Reserva Forestal; indice 82; 56.675,60 ha (atributo: 56.686,59).
+  Los nombres no llevan tildes en la fuente original.
+
+CAPA 2: LIMITE TERRESTRE NACIONAL (Limite_Terrestre_Costa_Rica.geojson)
+------------------------------------------------------------------------
+Institucion responsable: Instituto Geografico Nacional (IGN), via SNIT. (Obtenido de espejo de tercero, ver aviso 3.)
+Capa de origen: IGN_5:limiteprovincial_5k (limite provincial 1:5000, version 20240703002). No se localizo una capa oficial especifica
+  del limite nacional; se DISOLVIERON las 7 provincias (union de poligonos en EPSG:4326, sin reparar ni simplificar).
+URL exacta de descarga (7 solicitudes, una por entidad, resultOffset 0..6, resultRecordCount=1, f=geojson, outSR=4326, geometryPrecision=9):
+  https://services8.arcgis.com/ZBOPqyeRLt7yJb3h/arcgis/rest/services/limiteprovincial_5k/FeatureServer/0/query
+  (item ArcGIS Online 5df193d36a0e4b868a2551f6922facc5, propietario "Addax_sigi", descripcion "Capa de provincias para mapa base del dashboard de la DTA").
+  Conteo del servidor (returnCountOnly): 7 = 7 descargadas.
+Fecha de actualizacion: atributo VERSION = 20240703002 (2024-07-03); ultima edicion de datos del servicio espejo 2026-06-17 (UTC); item modificado 2026-08-25.
+  Las fechas del IGN original no se pudieron verificar.
+Fecha de descarga: 2026-12-02.
+Entidades de salida: 1 MultiPolygon (121 poligonos) con atributos nombre="Costa Rica", fuente, capa_origen.
+Entidades de entrada: 7 provincias (Alajuela, Cartago, Guanacaste, Heredia, Limon, Puntarenas, San Jose).
+CRS original del espejo: EPSG:3857 (WKID 102100); solicitado en EPSG:4326 (reproyeccion del servidor).
+Extension EPSG:4326: lon -87.10192387 a -82.55284593; lat 5.49913473 a 11.21965056.
+Extension EPSG:5367: E 156147,248 a 658879,482; N 608897,553 a 1241119,465.
+Superficie (EPSG:5367): 5.117.580,37 ha = 51.175,80 km2 (suma de provincias identica: sin huecos ni traslapes). Oficial aprox. 51.100 km2
+  (diferencia +0,15 %, atribuible a islas oceanicas, Isla del Coco ~2.291 ha, y al detalle 1:5000).
+Validez: 7/7 provincias validas, resultado disuelto valido, 0 reparaciones. Geometrias vacias: 0. Duplicadas: 0.
+Integridad: continente + islas incluidas (121 poligonos; Isla del Coco presente, ~2.291 ha, centroide E 160.682 N 612.179 EPSG:5367;
+  parte principal 5.109.322,5 ha). Mar territorial y ZEE excluidos (el area total concuerda con la superficie terrestre).
+Nota de calidad: en los atributos del espejo, AREA de Puntarenas (10.196,29) es igual a la de Guanacaste (probable error del atributo de origen);
+  no se uso en ningun calculo (las superficies se calcularon de la geometria).
+
+VALIDACION FINAL DE SALIDAS
+---------------------------
+Ambos GeoJSON se reabrieron: ASP 173 entidades, limite 1 entidad; CRS EPSG:4326; sin miembro "crs"; todas las geometrias validas;
+coordenadas dentro de Costa Rica (ASP incluye zona marina hasta lon -89,32, lat 2,15 por Montes Submarinos/Isla del Coco).

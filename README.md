@@ -15,14 +15,21 @@ Todo funciona con planes gratuitos: no hace falta pagar ningún servicio.
 **Configuración incluida: Costa Rica**, con tres niveles de prioridad (decisión tomada en la
 conversación previa archivada en `docs/conversation-archive/`):
 
-| Nivel | Zona | Capa (`areas/`) | Estado |
-|---|---|---|---|
-| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson` (zona vigilada); `cr-btmm.geojson` (capa de ASP) | ✅ Activa |
-| INTERMEDIA (2) | ASP vecinas Z15 y Z10, fuera de la zona prioritaria | `cr-asp-vecinas-parcial.geojson` | ✅ Activa, **parcial**: faltan las demás ASP del país |
-| BAJA (3) | Resto del país, incluida la Isla del Coco | `costa-rica.geojson` (geoBoundaries) | ✅ Activa |
+| Nivel | Zona | Capa (`areas/`) |
+|---|---|---|
+| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson` |
+| INTERMEDIA (2) | Todas las demás áreas silvestres protegidas (SINAC 2023, 173 entidades) | `cr-asp-sinac-2023.geojson` |
+| BAJA (3) | Resto del territorio terrestre, incluidas islas e Isla del Coco | `cr-limite-terrestre-ign.geojson` (IGN 1:5000) |
 
-Las capas del BTMM proceden de la capa de ASP con atributos de 2019-11-19; la franja se
-calculó en CRTM05 (EPSG:5367). Detalles en `areas/BTMM_LEEME.txt`.
+Origen y verificación de las capas:
+- **ASP**: descarga oficial de SINAC `Areas_Silvestres_Protegidas_v2023.zip` (agosto 2023).
+- **Límite terrestre**: IGN `limiteprovincial_5k` (versión 20240703002), 7 provincias
+  disueltas, obtenido de una **copia en ArcGIS Online** (los servidores del SNIT no eran
+  accesibles); conviene volver a verificarlo contra el WFS del IGN cuando sea posible.
+- **BTMM + franja**: calculada en CRTM05 a partir de la capa de ASP (versión de atributos
+  2019-11-19, la misma que tienen los cinco componentes en la capa de 2023: el BTMM de 2023
+  difiere 3,8 ha / 1,0 ha y queda entero dentro de la zona prioritaria).
+- Detalles en `areas/CR_CAPAS_OFICIALES_METADATOS.txt` y `areas/BTMM_LEEME.txt`.
 Nada fuera de Costa Rica genera alertas: las detecciones se filtran con el polígono del país.
 Cada detección se avisa una sola vez, en la zona de mayor prioridad que la contiene.
 
@@ -59,12 +66,12 @@ Detecciones nuevas: 3 (confianza alta: 3) en 2 foco(s)
 1) 2 detección(es) · FRP máx 22.4 MW · conf. alta
    Última: 2026-12-03 13:40 (America/Costa_Rica) · VIIRS_NOAA20_NRT
    Punto central CRTM05 (EPSG:5367): E 527385 · N 1061571
-   Dentro de ASP: BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río Macho, R03 Los Santos)
+   Dentro de ASP: Parque Nacional Tapanti-Macizo de la Muerte (P24)
    Google Maps: https://www.google.com/maps/search/?api=1&query=9.60050,-83.75050
 2) 1 detección(es) · FRP máx 5.2 MW · conf. alta
    Última: 2026-12-03 13:40 (America/Costa_Rica) · VIIRS_NOAA20_NRT
    Punto central CRTM05 (EPSG:5367): E 518230 · N 1040719
-   Fuera de ASP; más cercana: BTMM (...) a 1,4 km (capa de ASP parcial)
+   Fuera de ASP; más cercana: Reserva Forestal Los Santos (R03) a 1,4 km
    Google Maps: https://www.google.com/maps/search/?api=1&query=9.41200,-83.83400
 
 Mapa FIRMS: https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@-83.7505,9.6005,11.0z
@@ -180,18 +187,18 @@ areas:
     name: "Costa Rica (resto del país)"
     level: BAJA
     priority: 3
-    geojson: "areas/costa-rica.geojson"   # Polygon / MultiPolygon
+    geojson: "areas/cr-limite-terrestre-ign.geojson"   # Polygon / MultiPolygon
+    query_geojson: "areas/costa-rica-consulta.geojson" # versión simplificada para consultar GFW
     sources: [firms, gfw]
     channels: [telegram]                  # opcional: solo estos canales
   - id: reserva
     bbox: [-84.20, 9.50, -83.90, 9.80]    # [oeste, sur, este, norte] en grados decimales
 ```
 
-Pendiente en Costa Rica: el nivel **intermedio** solo incluye las dos ASP vecinas del BTMM.
-Para cubrir todas las ASP, descargue la capa nacional en GeoJSON (SNIT/SINAC, o Costa Rica en
-<https://www.protectedplanet.net>), recórtela fuera de la zona prioritaria si quiere evitar
-solapes (no es imprescindible: con `exclusive_areas` cada detección va a la zona de mayor
-prioridad) y añádala como otra área de `priority: 2`.
+`query_geojson` es una geometría simplificada que se envía a las APIs (GFW limita el tamaño
+de las consultas); el filtrado final se hace siempre con la geometría exacta de `geojson`.
+`areas/costa-rica-consulta.geojson` (1156 vértices) se generó ampliando 500 m el límite IGN
+y simplificándolo 200 m en CRTM05: contiene todo el límite con al menos 300 m de margen.
 
 ### Ubicación en cada alerta: CRTM05, área protegida y Google Maps
 
@@ -208,21 +215,20 @@ Para cada foco (o zona de deforestación) el mensaje indica, sobre su **punto ce
 ```yaml
 show_crtm05: true
 protected_areas:
-  complete: false          # true cuando la capa incluya todas las ASP del país
-  max_distance_km: 20      # con capa parcial, no nombrar una "más cercana" lejana (puede ser falsa)
+  complete: true             # la capa contiene todas las ASP (si no, se avisa "capa parcial")
+  # max_distance_km: 20      # opcional: no nombrar la "más cercana" más allá de esa distancia
   layers:
-    - geojson: "areas/asp_costa_rica.geojson"
-      name_field: "nombre_asp"   # campo con el nombre de cada ASP
-      code_field: "codigo"       # opcional: se antepone el código (p. ej. "P24")
-    - geojson: "areas/cr-btmm.geojson"
-      name: "BTMM (...)"         # alternativa: nombre fijo para toda la capa
+    - geojson: "areas/cr-asp-sinac-2023.geojson"
+      label: "{cat_manejo} {nombre_asp} ({codigo})"   # plantilla con campos de la capa
 ```
 
-**Limitación actual**: la capa del BTMM está disuelta, así que la alerta dice "Dentro de ASP:
-BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río
-Macho, R03 Los Santos)" sin poder precisar en cuál de las cinco cae; tampoco se sabe cuál de
-los dos polígonos vecinos es Z15 y cuál Z10. Con una capa de ASP sin disolver y con nombre
-por polígono, la alerta nombrará el ASP exacto.
+Notas sobre la capa de SINAC:
+- Se usa `cat_manejo` y no `siglas_cat`, porque esta última es errónea en Z21 Tortuguero
+  (figura "PN", es Zona Protectora) y R03 Los Santos (figura "PN", es Reserva Forestal).
+- Los nombres van como en la fuente, mayoritariamente sin tildes (p. ej. "Tapanti").
+- Dos códigos se repiten con nombres distintos en la fuente (V12 Mata Redonda / Rio General;
+  Z16 Cerro El Chompipe / Tivives); la alerta muestra código y nombre, sin ambigüedad.
+- Si un punto cae en ASP superpuestas (p. ej. Cabo Blanco como AMM y RNA), se nombran todas.
 
 Para dibujar un polígono y descargarlo como GeoJSON puede usar <https://geojson.io>.
 Recomendación: áreas de hasta unos miles de km² por entrada; GFW limita el tamaño de las
@@ -317,16 +323,17 @@ reintentos de envío y troceado de mensajes.
   descubren en vivo (`/fields`); ejecute `python -m forestalert check` y
   `run --dry-run` tras configurar las claves para confirmarlo con sus datos reales.
 
-- **Huecos de la capa BTMM**: la capa núcleo (`cr-btmm.geojson`) tiene 276 huecos internos
-  (222 ha en total; 270 menores de 1 ha, probablemente restos de fusionar las cinco ASP).
-  No se pierde ninguna detección, porque la zona vigilada es la capa con franja, que los
-  cubre; solo un foco que cayera exactamente en uno de ellos se etiquetaría como "franja".
-  La capa con franja tiene un hueco de 14,7 ha (cerca de 9,694 N, −83,907 O) que es
-  geométricamente correcto: todos sus puntos están a más de 1500 m del BTMM.
-- **GFW sobre todo el país**: la consulta de deforestación para el polígono completo de Costa
-  Rica (~3 800 vértices, ~51 000 km²) puede superar los límites de tamaño o tiempo de la API
-  de GFW. Si `check`/`run` muestra ese error, quite `gfw` de `sources` en el área
-  `costa-rica` y úselo solo en las zonas prioritaria e intermedia.
+- **Hueco de la zona prioritaria**: la capa BTMM + franja tiene un hueco de 14,7 ha (cerca
+  de 9,694 N, −83,907 O) geométricamente correcto: todos sus puntos están a más de 1500 m
+  del BTMM. Lo que ocurra ahí se avisa como nivel BAJO (o INTERMEDIO si cae en una ASP).
+- **Focos en la costa**: el límite terrestre excluye el mar. Un píxel de incendio costero cuyo
+  centro caiga en el agua no se avisaría como nivel BAJO (sí como INTERMEDIO si cae en una
+  ASP con parte marina).
+- **GFW sobre todo el país**: aunque la geometría de consulta es pequeña (1156 vértices), la
+  superficie (~52 000 km²) puede superar los límites de tiempo de la API de GFW. Si
+  `check`/`run` muestra ese error, quite `gfw` de `sources` en `costa-rica` y `cr-intermedia`.
+- **Rendimiento**: la carga de las capas oficiales (≈800 000 vértices) tarda ~2 s por
+  ejecución y ~200 MB de memoria; cada consulta de ASP, ~3 ms.
 
 ## Sobre los materiales de la sesión con Grok (`docs/conversation-archive/`)
 
@@ -367,11 +374,12 @@ forestalert/
 whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
-areas/costa-rica.geojson  límite de Costa Rica (geoBoundaries gbOpen, CC BY 4.0)
-areas/cr-btmm*.geojson    BTMM y BTMM + franja de 1500 m (zona prioritaria)
-areas/cr-asp-vecinas-parcial.geojson  ASP vecinas Z15 y Z10 (zona intermedia, parcial)
+areas/cr-btmm-buffer-1500m.geojson   BTMM + franja de 1500 m (zona prioritaria)
+areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
+areas/cr-limite-terrestre-ign.geojson límite terrestre IGN 1:5000 (zona baja)
+areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar GFW
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
 Datos: NASA FIRMS (LANCE/EOSDIS), Global Forest Watch (WRI, UMD, Wageningen University),
-Open-Meteo (CC BY 4.0), límites de geoBoundaries (Runfola et al., 2020; CC BY 4.0). Cite las fuentes si difunde las alertas.
+Open-Meteo (CC BY 4.0), SINAC (áreas silvestres protegidas), IGN/SNIT (límite terrestre). Cite las fuentes si difunde las alertas.

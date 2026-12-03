@@ -28,7 +28,7 @@ def test_point_requires_radius():
 
 
 def test_costa_rica_boundary():
-    a = Area.from_config({"id": "cr", "geojson": "areas/costa-rica.geojson"}, ROOT)
+    a = Area.from_config({"id": "cr", "geojson": "areas/cr-limite-terrestre-ign.geojson"}, ROOT)
     assert a.contains(9.9281, -84.0907)        # San José
     assert a.contains(10.6346, -85.4377)       # Liberia
     assert a.contains(9.9913, -83.0415)        # Limón
@@ -82,6 +82,7 @@ def test_repo_config_loads():
     cfg = load_config(ROOT / "config.yaml")
     cr = [a for a in cfg.areas if a.id == "costa-rica"][0]
     assert cr.level == "BAJA" and cr.priority == 3 and cr.sources == ["firms", "gfw"]
+    assert cr.query_polygons is not None
 
 
 def test_callmebot(fake_http, monkeypatch):

@@ -74,3 +74,12 @@ def test_public_fallback_downloads_once(fake_http):
     src.fetch(area())
     src.fetch(area())
     assert len(http.calls) == 1
+
+
+def test_public_cache_cleared_each_run(fake_http):
+    http = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/"): FakeResponse(text=VIIRS_CSV)})
+    src = FirmsSource({"products": ["VIIRS_NOAA20_NRT"]}, http)
+    src.fetch(area())
+    src.begin_run()
+    src.fetch(area())
+    assert len(http.calls) == 2
