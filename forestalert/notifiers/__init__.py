@@ -150,38 +150,25 @@ class NtfyNotifier(Notifier):
                 raise RuntimeError(f"ntfy: HTTP {r.status_code} {r.text[:200]}")
 
 
-class DiscordNotifier(Notifier):
-    name = "discord"
-
-    def __init__(self, cfg: dict[str, Any], http: Http) -> None:
-        self.http = http
-        self.url = (cfg.get("webhook_url") or "").strip()
-        if not self.url:
-            raise ValueError("discord necesita webhook_url")
-
-    def send(self, msg: Message) -> None:
-        for part in split_text(msg.plain(), 1900):
-            r = self.http.post(self.url, json={"content": part})
-            if r.status_code not in (200, 204):
-                raise RuntimeError(f"Discord: HTTP {r.status_code} {r.text[:200]}")
-
-
 REGISTRY = {
     "telegram": TelegramNotifier,
     "email": EmailNotifier,
     "ntfy": NtfyNotifier,
-    "discord": DiscordNotifier,
 }
 
 
-RETIRED = {"whatsapp", "callmebot"}
+# Canales retirados: ForestAlert avisa solo por dispositivo (ntfy), email y Telegram.
+RETIRED = {"whatsapp": "WhatsApp", "callmebot": "WhatsApp", "discord": "Discord"}
 
 
 def build_notifiers(cfg: dict[str, Any], http: Http) -> dict[str, Notifier]:
     out: dict[str, Notifier] = {}
     for name, ncfg in (cfg or {}).items():
         if name in RETIRED:
-            raise ValueError(f"El canal {name!r} (WhatsApp) se retiró de ForestAlert: quite esa sección de 'notifiers'")
+            raise ValueError(
+                f"El canal {name!r} ({RETIRED[name]}) se retiró de ForestAlert: quite esa sección de 'notifiers'. "
+                "Canales disponibles: telegram, email y ntfy (dispositivo)"
+            )
         if name not in REGISTRY:
             raise ValueError(f"Notificador desconocido: {name!r}. Opciones: {sorted(REGISTRY)}")
         ncfg = ncfg or {}
