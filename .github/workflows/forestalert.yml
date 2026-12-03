@@ -3,6 +3,12 @@ name: ForestAlert
 on:
   schedule:
     - cron: "17 * * * *"   # cada hora (minuto 17 para evitar la congestión de :00)
+  # Al fusionar cambios en main se ejecuta en el acto y se actualiza el mapa.
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       dry_run:
