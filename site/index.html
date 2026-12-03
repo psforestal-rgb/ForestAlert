@@ -31,12 +31,15 @@
     <div id="chips-anchor" class="chips-anchor">
       <div id="chips" class="chips" aria-label="Estado de las fuentes"></div>
     </div>
+    <button id="auth-btn" class="btn ghost v-auth-btn" type="button" hidden>Entrar</button>
     <button id="more-btn" class="btn ghost" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">Menú</button>
     <button id="panel-toggle" class="btn ghost" type="button" aria-controls="panel" aria-expanded="true">Panel</button>
   </header>
 
   <div id="banner" class="banner" hidden></div>
+  <div id="v-banner" class="banner" hidden></div>
   <div id="more-menu" class="more-menu" role="menu" hidden>
+    <button type="button" role="menuitem" id="menu-auth" hidden>Entrar</button>
     <button type="button" role="menuitem" data-tab="mapa">Mapa</button>
     <button type="button" role="menuitem" data-tab="ajustes">Ajustes</button>
     <button type="button" role="menuitem" id="menu-legend">Leyenda</button>
@@ -80,6 +83,10 @@
           <label class="check"><input type="checkbox" value="defo"> 🌳 Deforestación <span class="count" id="act-n-defo"></span></label>
           <label class="check"><input type="checkbox" value="risk"> ⚠️ Riesgo <span class="count" id="act-n-risk"></span></label>
         </div>
+        <fieldset id="v-filter-activas" class="inline v-filter" hidden>
+          <legend>Estado de verificación</legend>
+          <div class="check-row" data-v-filter></div>
+        </fieldset>
         <div class="list-head">
           <button id="act-fit" class="btn" type="button">Ver todas en el mapa</button>
           <label class="compact">Orden
@@ -124,6 +131,11 @@
           <legend>Niveles</legend>
           <div id="f-levels" class="check-row"></div>
         </fieldset>
+        <fieldset id="v-filter-mapa" class="inline v-filter" hidden>
+          <legend>Estado de verificación</legend>
+          <div class="check-row" data-v-filter></div>
+          <p class="hint">Oculta puntos en el mapa y en las listas. Las falsas alarmas y los otros fuegos están en sus propias capas.</p>
+        </fieldset>
 
         <h2>Estado de las fuentes</h2>
         <ul id="status-list" class="status-list"></ul>
@@ -150,6 +162,10 @@
             </select>
           </label>
         </div>
+        <fieldset id="v-filter-incendios" class="inline v-filter" hidden>
+          <legend>Estado de verificación</legend>
+          <div class="check-row" data-v-filter></div>
+        </fieldset>
         <ol id="fires-list" class="cards"></ol>
       </section>
 
@@ -302,6 +318,19 @@
     </button>
   </nav>
 
+  <div id="v-modal" class="v-modal" hidden>
+    <div class="v-backdrop" data-v-close></div>
+    <div class="v-dialog" role="dialog" aria-modal="true" aria-labelledby="v-title">
+      <div class="v-head">
+        <h2 id="v-title">Verificación</h2>
+        <button type="button" class="v-btn ghost" data-v-close>Cerrar</button>
+      </div>
+      <div id="v-body"></div>
+    </div>
+  </div>
+
+  <script src="supabase-config.js"></script>
+  <script src="verificacion.js"></script>
   <script src="vendor/leaflet.js"></script>
   <script src="vendor/js-yaml.min.js"></script>
   <script src="app.js"></script>

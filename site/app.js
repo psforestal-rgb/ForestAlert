@@ -2,6 +2,7 @@
  * Lee data/alertas.json (generado por `python -m forestalert run --site`), las capas de
  * capas/ y permite editar ajustes.yaml en GitHub con un token del usuario.
  * Sin dependencias externas aparte de Leaflet y js-yaml (incluidos en vendor/).
+ * La verificación en campo (verificacion.js) solo aparece si hay Supabase configurado.
  */
 (function () {
   'use strict';
@@ -198,10 +199,12 @@
     deforestacion: L.layerGroup(),
     incendios: L.layerGroup(),
     alertas_riesgo: L.layerGroup(),
+    falsas_alarmas: L.layerGroup(),
+    otros_fuegos: L.layerGroup(),
   };
   let areaKeys = []; // capas de áreas propias ('area:<id>')
   // Orden de dibujo (abajo -> arriba). Con un solo lienzo, el orden también decide qué se pulsa.
-  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'deforestacion', 'incendios', 'alertas_riesgo']);
+  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'deforestacion', 'incendios', 'falsas_alarmas', 'otros_fuegos', 'alertas_riesgo']);
 
   function restack() {
     for (const key of stackOrder()) if (groups[key] && map.hasLayer(groups[key])) map.removeLayer(groups[key]);
@@ -243,6 +246,46 @@
   }
   const fireColor = (p) => FIRE_AGE.find((a) => hoursAgo(p.fecha) < a.h).color;
 
+  // Verificación en campo. Si no está configurada, estas funciones no cambian el mapa.
+  function verifyApi() {
+    try {
+      const v = window.ForestAlertVerify;
+      return v && v.enabled ? v : null;
+    } catch (err) { return null; }
+  }
+  function fireOnMain(p) {
+    const v = verifyApi();
+    if (!v) return true;
+    try {
+      const id = v.alertId(p.fecha, p.lat, p.lon);
+      return v.bucket(id) === 'main' && v.passesFilter(id);
+    } catch (err) { return true; }
+  }
+  function verifyPopup(p) {
+    const v = verifyApi();
+    if (!v) return '';
+    try { return v.popupHtml(v.alertId(p.fecha, p.lat, p.lon)); } catch (err) { return ''; }
+  }
+  function focoVerifyHtml(f, passFn) {
+    const v = verifyApi();
+    if (!v || !DATA) return '';
+    try {
+      const ids = [];
+      for (const p of DATA.incendios.puntos) {
+        if (p.foco !== f.id || !passFn(p)) continue;
+        ids.push(v.alertId(p.fecha, p.lat, p.lon));
+      }
+      return v.summaryHtml(ids);
+    } catch (err) { return ''; }
+  }
+  function bindVerifyButton(li) {
+    const vb = li.querySelector('[data-fa-open]');
+    if (!vb) return;
+    vb.addEventListener('click', () => {
+      if (window.ForestAlertVerify) window.ForestAlertVerify.open(vb.getAttribute('data-fa-open'));
+    });
+  }
+
   // ------------------------------------------------------------- incendios
   function firePopup(p) {
     const f = focoById[p.foco];
@@ -255,7 +298,7 @@
       ${f ? `<p>Foco de ${f.n} detección(es). ${esc(f.asp || '')}</p>` : ''}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a></p>
-      <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>`;
+      <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>${verifyPopup(p)}`;
   }
   function focoPopup(f, nShown) {
     return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${f.n} detección(es)</h4>
@@ -270,23 +313,48 @@
   }
   function renderFires() {
     groups.incendios.clearLayers();
+    groups.falsas_alarmas.clearLayers();
+    groups.otros_fuegos.clearLayers();
     const inc = DATA ? DATA.incendios : null;
     const shown = {};
     let n = 0;
     if (inc) {
       // Primero los más antiguos para que los recientes queden encima.
       const pts = inc.puntos.filter(firePass).sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
+      const v = verifyApi();
+      if (v) { try { v.notePoints(pts); } catch (err) { /* el mapa sigue */ } }
       for (const p of pts) {
-        n += 1;
-        shown[p.foco] = (shown[p.foco] || 0) + 1;
+        let bucket = 'main';
+        let id = null;
+        if (v) {
+          try {
+            id = v.alertId(p.fecha, p.lat, p.lon);
+            bucket = v.bucket(id);
+            if (bucket === 'main' && !v.passesFilter(id)) continue;
+          } catch (err) { bucket = 'main'; id = null; }
+        }
+        if (bucket === 'main') {
+          n += 1;
+          shown[p.foco] = (shown[p.foco] || 0) + 1;
+        }
         const r = Math.max(6, 4 + Math.min(8, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5));
-        addPointAlert(groups.incendios, [p.lat, p.lon], {
+        const opt = {
           radius: r, color: '#3e1f00', weight: 1, fillColor: fireColor(p), fillOpacity: 0.92,
-        }, () => firePopup(p));
+        };
+        if (v && id) {
+          try {
+            const extra = v.markerOptions(id, bucket);
+            if (extra) Object.assign(opt, extra);
+          } catch (err) { /* estilo original */ }
+        }
+        const group = bucket === 'falsa' ? groups.falsas_alarmas
+          : bucket === 'otro' ? groups.otros_fuegos : groups.incendios;
+        addPointAlert(group, [p.lat, p.lon], opt, () => firePopup(p));
       }
     }
     $('#n-incendios').textContent = inc ? String(Object.keys(shown).length) : '';
     renderFireList(shown, n);
+    if (verifyApi()) { try { renderOverlayControls(); } catch (err) { /* sigue el mapa */ } }
   }
   function renderFireList(shown, nPoints) {
     const list = $('#fires-list');
@@ -313,11 +381,13 @@
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
         <p>${esc(f.asp || areaName(f.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
+        ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
           <a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
       li.querySelector('[data-go]').addEventListener('click', () => {
         flyTo(f.lat, f.lon, focoPopup(f, shown[f.id]));
       });
+      bindVerifyButton(li);
       frag.appendChild(li);
     }
     if (more) {
@@ -597,7 +667,9 @@
     const counts = { fire: 0, defo: 0, risk: 0 };
 
     const fireShown = {};
-    for (const p of DATA.incendios.puntos) if (alertFirePass(p)) fireShown[p.foco] = (fireShown[p.foco] || 0) + 1;
+    for (const p of DATA.incendios.puntos) {
+      if (alertFirePass(p) && fireOnMain(p)) fireShown[p.foco] = (fireShown[p.foco] || 0) + 1;
+    }
     for (const f of DATA.incendios.focos) {
       if (!fireShown[f.id]) continue;
       counts.fire += 1;
@@ -608,7 +680,7 @@
             · FRP máx. ${esc(num(f.frp_max))} MW</h3>
           <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
           <p>${esc(f.asp || areaName(f.area))}</p>
-          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${areaNotifies(f.area, 'firms') ? '' : NO_MSG}</p>`,
+          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${areaNotifies(f.area, 'firms') ? '' : NO_MSG}</p>${focoVerifyHtml(f, (p) => alertFirePass(p) && fireOnMain(p))}`,
       });
     }
     const defoShown = {};
@@ -659,7 +731,10 @@
       (riskOff ? 'riesgo sin pronóstico disponible. '
         : `días de los próximos ${DATA.riesgo.dias_alerta} con riesgo pronosticado ≥ ${riskLevels.length ? riskLevels[0][0] : ''}. `) +
       'Se aplica el filtro de niveles de la pestaña Mapa; los demás filtros del mapa no afectan a esta lista. ' +
-      'Borde discontinuo: alerta que se muestra pero no envía mensajes según los ajustes.';
+      'Borde discontinuo: alerta que se muestra pero no envía mensajes según los ajustes.'
+      + (verifyApi()
+        ? ' Los focos verificados como falsa alarma u otro fuego no salen en esta lista: están en sus propias capas, apagadas hasta que se enciendan en Mapa.'
+        : '');
 
     const typeOrder = { fire: 0, risk: 1, defo: 2 };
     const shown = activeItems.filter((it) => prefs.actTypes[it.type] !== false);
@@ -680,6 +755,7 @@
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
         <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
       li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13));
+      bindVerifyButton(li);
       frag.appendChild(li);
     }
     if (shown.length > MAX_CARDS * 2) {
@@ -757,6 +833,12 @@
       items.push(['asp', `Áreas silvestres protegidas${sameAsAsp.length ? ` (= nivel ${sameAsAsp.join(', ')})` : ''}`,
         '<span class="swatch" style="background:rgba(67,160,71,.35);border-color:#2e7d32"></span>']);
     }
+    if (verifyApi()) {
+      const v = window.ForestAlertVerify;
+      items.splice(1, 0,
+        ['falsas_alarmas', v.layerName('falsas_alarmas'), '<span class="swatch dot" style="background:#90a4ae"></span>'],
+        ['otros_fuegos', v.layerName('otros_fuegos'), '<span class="swatch dot" style="background:#8d6e63"></span>']);
+    }
     for (const [key, label, swatch] of items) {
       const l = document.createElement('label');
       l.innerHTML = `<input type="checkbox" ${prefs.capas[key] ? 'checked' : ''}> ${swatch}<span>${esc(label)}</span>`;
@@ -776,6 +858,13 @@
       parts.push('<b>Incendios · antigüedad</b>' + FIRE_AGE.map((a) =>
         `<div><span class="swatch dot" style="background:${a.color}"></span>${esc(a.label)}</div>`).join(''));
       parts.push('<div class="hint">Tamaño según FRP (potencia)</div>');
+    }
+    if (verifyApi() && prefs.capas.incendios) parts.push(window.ForestAlertVerify.legendHtml());
+    if (verifyApi() && prefs.capas.falsas_alarmas) {
+      parts.push('<b>Falsas alarmas</b><div><span class="swatch dot" style="background:#90a4ae"></span>verificadas como falsa alarma</div>');
+    }
+    if (verifyApi() && prefs.capas.otros_fuegos) {
+      parts.push('<b>Otros fuegos</b><div><span class="swatch dot" style="background:#8d6e63"></span>quemas que no son incendio forestal</div>');
     }
     if (prefs.capas.deforestacion) {
       parts.push(`<b>Deforestación</b><div><span class="swatch dot" style="background:${DEFO_RECENT_COLOR}"></span>últimos 7 días</div>
@@ -842,8 +931,11 @@
   }
   function chromeTop() {
     if (!isPhone()) return 0;
-    const banner = $('#banner');
-    const extra = banner && !banner.hidden ? banner.getBoundingClientRect().height : 0;
+    let extra = 0;
+    for (const sel of ['#banner', '#v-banner']) {
+      const el = $(sel);
+      if (el && !el.hidden) extra += el.getBoundingClientRect().height;
+    }
     return topbarHeight() + extra;
   }
   function navHeight() {
@@ -852,6 +944,9 @@
     return nav ? nav.getBoundingClientRect().height : 0;
   }
   function syncChromeVars() {
+    const mainBanner = $('#banner');
+    const bannerH = mainBanner && !mainBanner.hidden ? mainBanner.getBoundingClientRect().height : 0;
+    document.documentElement.style.setProperty('--main-banner-h', bannerH + 'px');
     document.documentElement.style.setProperty('--topbar-h', topbarHeight() + 'px');
     document.documentElement.style.setProperty('--chrome-top', (isPhone() ? chromeTop() : 0) + 'px');
     document.documentElement.style.setProperty('--nav-h', navHeight() + 'px');
@@ -941,9 +1036,21 @@
     detail.hidden = true;
     $('#detail-body').innerHTML = '';
   }
+  function bindVerifyRoot(root) {
+    if (!root) return;
+    const buttons = root.querySelectorAll('[data-fa-open]');
+    for (const btn of buttons) {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (window.ForestAlertVerify) window.ForestAlertVerify.open(btn.getAttribute('data-fa-open'));
+      });
+    }
+  }
   function openDetail(html) {
     if (!isPhone()) return;
-    $('#detail-body').innerHTML = html;
+    const body = $('#detail-body');
+    body.innerHTML = html;
+    bindVerifyRoot(body);
     const detail = $('#detail');
     detail.hidden = false;
     detail.scrollTop = 0;
@@ -1552,6 +1659,11 @@
     renderData();
     renderAjustes();
   }
+  function rerender() {
+    renderFires();
+    renderActive();
+    renderLegend();
+  }
 
   function locateUser(btn) {
     if (!navigator.geolocation) {
@@ -1619,6 +1731,7 @@
     renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
+    map.on('popupopen', (ev) => bindVerifyRoot(ev.popup.getElement()));
     for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => selectTab(b.dataset.tab));
     for (const b of $$('.bottom-nav [data-tab]')) {
       b.addEventListener('click', () => {
@@ -1702,6 +1815,6 @@
   }
 
   // Para pruebas automáticas (mismo formato y reglas que ajustes.py).
-  window.ForestAlert = { toYaml, validateAjustes, AJ_DEFAULTS };
+  window.ForestAlert = { toYaml, validateAjustes, AJ_DEFAULTS, rerender, map };
   init();
 }());

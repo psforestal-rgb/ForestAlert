@@ -116,6 +116,10 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - **Ajustes**: formulario con los ajustes sencillos de `ajustes.yaml` (ver más abajo).
   Se guardan en el repositorio con un *token* de GitHub y, si se desea, se lanza en el acto
   una ejecución que actualiza alertas y mapa. Sin token: "Copiar YAML" y "Editar en GitHub".
+- **Verificación en campo** (opcional): con una cuenta de Supabase, un coordinador asigna
+  un foco de calor a un funcionario y este lo cierra como falsa alarma, otro fuego o
+  incendio forestal. El visitante ve el estado y no lo cambia. Sin configurar Supabase,
+  el mapa queda igual que antes. Guía: [SETUP-SUPABASE.md](SETUP-SUPABASE.md).
 - Estado de cada fuente (correcta, con error, desactivada) y aviso si los datos tienen más
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
