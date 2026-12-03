@@ -83,13 +83,31 @@ class App:
         )
         self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
         self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
+        region = self._region()
         for src in self.sources:
+            if hasattr(src, "set_region"):
+                src.set_region(region)
             if hasattr(src, "prepare"):
                 cache = cfg.section("sources", src.name).get("cache_file")
                 cache_path = Path(cache) if cache else cfg.state_file.parent / "forecast.json"
                 if not cache_path.is_absolute():
                     cache_path = cfg.base_dir / cache_path
                 src.prepare(cfg.areas, cfg.exclusive_areas, cfg.timezone, cache_path)
+
+    def _region(self, margin: float = 0.5) -> tuple[float, float, float, float] | None:
+        """bbox que cubre todas las áreas y la vista del mapa (con margen en grados)."""
+        boxes = [tuple(a.bbox) for a in self.cfg.areas if getattr(a, "bbox", None)]
+        view = self.cfg.raw.get("site_view")
+        if view and len(view) == 4:
+            boxes.append(tuple(float(v) for v in view))
+        if not boxes:
+            return None
+        return (
+            max(-180.0, min(b[0] for b in boxes) - margin),
+            max(-90.0, min(b[1] for b in boxes) - margin),
+            min(180.0, max(b[2] for b in boxes) + margin),
+            min(90.0, max(b[3] for b in boxes) + margin),
+        )
 
     # ------------------------------------------------------------------ envío
     def deliver(self, area: Area | None, msg: Message, report: RunReport, dry_run: bool) -> bool:

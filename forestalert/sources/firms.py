@@ -90,8 +90,12 @@ def _float(row: dict[str, str], *names: str) -> float | None:
     return None
 
 
-def parse_csv(text: str, product: str) -> list[Event]:
-    """Convierte el CSV de FIRMS en eventos. Lanza ValueError si no es CSV."""
+def parse_csv(text: str, product: str, bbox: tuple[float, float, float, float] | None = None) -> list[Event]:
+    """Convierte el CSV de FIRMS en eventos. Lanza ValueError si no es CSV.
+
+    Con `bbox` (oeste, sur, este, norte) se descartan al leer los puntos de fuera:
+    los CSV globales tienen cientos de miles de filas y cargarlas todas agota la memoria.
+    """
     stripped = text.lstrip()
     if not stripped:
         return []
@@ -104,6 +108,8 @@ def parse_csv(text: str, product: str) -> list[Event]:
         lat = _float(row, "latitude")
         lon = _float(row, "longitude")
         if lat is None or lon is None:
+            continue
+        if bbox is not None and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
             continue
         acq_date = row.get("acq_date", "")
         acq_time = row.get("acq_time", "")
@@ -147,6 +153,8 @@ class FirmsSource:
             lat, lon, radius = (float(x) for x in item)
             self.exclude.append((lat, lon, radius))
         self._now = now
+        # Región de interés (bbox) para recortar los CSV globales al leerlos; la fija App.
+        self.region: tuple[float, float, float, float] | None = None
         # Caché por ejecución: CSV públicos por (producto, días del archivo) y
         # consultas de la API por (producto, bbox, días).
         self._public_cache: dict[tuple[str, int], list[Event]] = {}
@@ -164,6 +172,11 @@ class FirmsSource:
     @property
     def mode(self) -> str:
         return "API de área (MAP_KEY)" if self.map_key else "CSV globales públicos (sin MAP_KEY)"
+
+    def set_region(self, bbox: tuple[float, float, float, float] | None) -> None:
+        """Limita los CSV globales públicos a este bbox (no afecta a la API con MAP_KEY)."""
+        self.region = tuple(float(v) for v in bbox) if bbox else None
+        self._public_cache.clear()
 
     def begin_run(self) -> None:
         # Los CSV y las consultas se descargan una vez por ejecución (no entre ciclos).
@@ -212,8 +225,13 @@ class FirmsSource:
         r = self.http.get(public_url(product, suffix))
         if r.status_code != 200:
             raise RuntimeError(f"FIRMS público {product} ({suffix}): HTTP {r.status_code}")
-        events = parse_csv(r.text, product)
-        if not events:
+        text = r.text
+        del r
+        # Vacío = solo la cabecera (o nada). Se comprueba sin partir el texto en líneas.
+        global_empty = text.strip().count("\n") == 0
+        events = parse_csv(text, product, self.region)
+        del text
+        if global_empty:
             # Un archivo GLOBAL vacío indica que el producto no está publicando
             # (satélite o procesamiento detenido), no que no haya fuegos.
             log.warning("FIRMS %s: el archivo global (%s) no contiene detecciones; producto sin datos", product, suffix)
