@@ -1,7 +1,7 @@
 # ForestAlert 🔥🌳
 
 Sistema gratuito de **alertas de incendios forestales y deforestación** que consulta
-servicios satelitales públicos y envía mensajes a **Telegram, email, ntfy (push al móvil) y Discord**, y publica una
+servicios satelitales públicos y envía avisos por **tres canales: notificación en el dispositivo (ntfy, push al móvil o PC), email y Telegram**, y publica una
 página web con el mapa de todas las alertas activas.
 
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
@@ -42,7 +42,7 @@ Cada detección se avisa una sola vez, en la zona de mayor prioridad que la cont
               ▼                                        │
   NASA FIRMS ─┐                                        │
   GFW API ────┼─► filtra por su área ─► descarta lo ya ─► agrupa en focos ─► Telegram / email /
-  Open-Meteo ─┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   ntfy / Discord
+  Open-Meteo ─┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   dispositivo (ntfy)
 ```
 
 - **Sin duplicados**: guarda en `state/state.json` qué detecciones ya avisó.
@@ -200,7 +200,8 @@ Pronóstico de condiciones meteorológicas favorables a incendios:
 1. Vaya a <https://firms.modaps.eosdis.nasa.gov/api/map_key/>, introduzca su email y recibirá la clave.
 2. Sin clave la app también funciona: descarga los CSV globales públicos (24 h, 48 h o 7 días
    según `day_range` y `incendios.dias_mapa`; una sola descarga por producto y ejecución). Son
-   pesados (el de 7 días, ~25 MB por satélite): con clave las consultas se limitan a Costa Rica.
+   pesados (el de 7 días, ~25 MB por satélite): se recortan a la región de las áreas al leerlos,
+   pero con clave las consultas se limitan a Costa Rica desde el origen (recomendado).
 
 ### Global Forest Watch (`GFW_API_KEY`) – para deforestación
 1. Cree una cuenta gratuita en <https://www.globalforestwatch.org> (menú *My GFW*).
@@ -229,15 +230,12 @@ Con Gmail: active la verificación en dos pasos y cree una *contraseña de aplic
 `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`/`SMTP_FROM` = su dirección,
 `SMTP_PASSWORD` = contraseña de aplicación, `ALERT_EMAILS` = destinatarios separados por comas.
 
-### ntfy (push al móvil sin cuenta)
+### Dispositivo: ntfy (push al móvil o PC, sin cuenta)
 Instale la app **ntfy**, suscríbase a un tema con nombre largo y difícil de adivinar
 (p. ej. `forestalert-7f3k9q2x`) y póngalo en `NTFY_TOPIC`. Los temas de ntfy.sh son
 públicos para quien conozca el nombre.
 
-### Discord
-Ajustes del canal → Integraciones → Webhooks → copiar URL → `DISCORD_WEBHOOK_URL`.
-
-Todos los canales usan `enabled: auto`: se activan solos cuando sus datos están definidos.
+Solo existen estos tres canales (dispositivo, email y Telegram). Todos los canales usan `enabled: auto`: se activan solos cuando sus datos están definidos.
 
 ## Paso 3 – Definir sus áreas
 
@@ -318,12 +316,17 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
 ### Opción A: GitHub Actions (sin servidor)
 1. En el repositorio: *Settings → Secrets and variables → Actions → New repository secret*
    y cree los secretos que vaya a usar: `FIRMS_MAP_KEY`, `GFW_API_KEY`, `TELEGRAM_BOT_TOKEN`,
-   `TELEGRAM_CHAT_ID`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
+   `TELEGRAM_CHAT_ID`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`,
+   `ALERT_EMAILS`, `NTFY_TOPIC` (y `NTFY_TOKEN` si su tema está protegido).
    Opcional: en *Variables*, `FORESTALERT_TZ`.
 2. Suba su `config.yaml` (no contiene secretos).
 3. *Settings → Pages → Source: GitHub Actions* para publicar la página del mapa.
-4. *Actions → ForestAlert → Run workflow*. Marque "Simulación" la primera vez para ver los
-   mensajes en el registro sin enviarlos. Después se ejecuta solo cada hora y actualiza la página.
+   **Importante:** si aparece "Deploy from a branch", la página muestra solo este README y
+   no el mapa. Debe ser *GitHub Actions*.
+4. *Actions → ForestAlert → Run workflow*. Marque **"Enviar un mensaje de prueba"** para
+   comprobar dispositivo, email y Telegram; la página de la ejecución muestra un resumen de
+   qué canales están configurados. Después se ejecuta solo cada hora y actualiza el mapa en
+   `https://<usuario>.github.io/<repositorio>/`.
 
 Notas: en repositorios **privados** el plan gratuito incluye 2 000 min/mes (cada ejecución
 tarda ~1 min → ~720 min/mes); en **públicos** es ilimitado. GitHub **desactiva los
@@ -408,7 +411,7 @@ reintentos de envío y troceado de mensajes.
 
 - Las decisiones de esa conversación (zonas de Costa Rica por niveles, Telegram como canal
   principal, GFW) están integradas aquí. Los canales de WhatsApp (pasarela no oficial y
-  CallMeBot) se retiraron del proyecto; siguen en el historial de git por si se necesitan.
+  CallMeBot) y Discord se retiraron del proyecto; siguen en el historial de git por si se necesitan.
 - `forest_alert_monitor_from_conversation.py` es solo un marcador: imprime dos líneas y no
   contiene el script de 294 líneas que describe. Ya no es necesario para las coordenadas:
   la zona prioritaria usa los polígonos reales del BTMM.
@@ -436,7 +439,7 @@ forestalert/
   sources/fireweather.py  rejilla de pronóstico Open-Meteo + índice de Fosberg
   ajustes.py              ajustes sencillos (ajustes.yaml): validación y aplicación
   dashboard.py            datos y capas de la página web
-  notifiers/__init__.py   Telegram, email, ntfy, Discord
+  notifiers/__init__.py   Dispositivo (ntfy), email y Telegram
   app.py                  orquestación, deduplicación, arranque, reintentos
   messages.py             redacción de mensajes en español
   crtm05.py               proyección CRTM05 (EPSG:5367) con datum CR05
