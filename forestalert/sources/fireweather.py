@@ -368,23 +368,29 @@ class FireWeatherSource:
             out.append(peaks)
         return out
 
-    def _owned_points(self, area: Area) -> list[int]:
-        """Índices de puntos cuyo riesgo se avisa en `area`."""
+    def _owned_points(self, area: Area, by_priority_only: bool = False) -> list[int]:
+        """Índices de puntos cuyo riesgo se avisa en `area`.
+
+        Con exclusividad, un punto se cede a las áreas de mayor prioridad que también
+        avisan riesgo. Con `by_priority_only` (mapa de un área que no avisa riesgo) se
+        cede a cualquier área de mayor prioridad, para no repetir el mismo punto.
+        """
         higher = {
             a.id for a in self.areas
-            if a.id != area.id and a.priority < area.priority and a.uses_source(self.name)
+            if a.id != area.id and a.priority < area.priority
+            and (by_priority_only or a.uses_source(self.name))
         } if self.exclusive else set()
         return [
             i for i, p in enumerate(self.points)
             if area.id in p.areas and not (higher & set(p.areas))
         ]
 
-    def fetch(self, area: Area) -> tuple[list[Event], list[str]]:
+    def fetch(self, area: Area, by_priority_only: bool = False) -> tuple[list[Event], list[str]]:
         error = self.ensure_forecast()
         errors = [error] if error else []
         if self._ffwi is None:
             return [], errors
-        idx = self._owned_points(area)
+        idx = self._owned_points(area, by_priority_only)
         if not idx:
             return [], errors
         peaks = self.daily_peaks()

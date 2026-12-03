@@ -524,6 +524,12 @@
     const idx = riskLevels.findIndex(([n]) => n === name);
     return `<span class="badge ${idx === riskLevels.length - 1 ? 'muy-alto' : 'alto'}">${esc(String(name).toUpperCase())}</span>`;
   };
+  // ¿Envía mensajes esta área para esta fuente? (fuente asignada y nivel no silenciado)
+  function areaNotifies(areaId, source) {
+    const a = areaById[areaId];
+    return !!a && a.avisa !== false && (a.fuentes || []).includes(source);
+  }
+  const NO_MSG = ' · no envía mensajes (ajustes)';
   function alertFirePass(p) {
     const aj = DATA.ajustes.incendios;
     if (!levelOn(p.area)) return false;
@@ -583,13 +589,13 @@
       if (!fireShown[f.id]) continue;
       counts.fire += 1;
       activeItems.push({
-        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon,
+        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, noNotify: !areaNotifies(f.area, 'firms'),
         popup: () => focoPopup(f, fireShown[f.id]),
         html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${fireShown[f.id]} detección(es)
             · FRP máx. ${esc(num(f.frp_max))} MW</h3>
           <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
           <p>${esc(f.asp || areaName(f.area))}</p>
-          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>`,
+          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${areaNotifies(f.area, 'firms') ? '' : NO_MSG}</p>`,
       });
     }
     const defoShown = {};
@@ -599,11 +605,12 @@
       counts.defo += 1;
       activeItems.push({
         type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon,
+        noNotify: !areaNotifies(z.area, 'gfw'),
         popup: () => zonaPopup(z, defoShown[z.id]),
         html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${defoShown[z.id]} píxel(es)</h3>
           <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
           <p>${esc(z.asp || areaName(z.area))}</p>
-          <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}</p>`,
+          <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}${areaNotifies(z.area, 'gfw') ? '' : NO_MSG}</p>`,
       });
     }
     for (const a of riskAlerts()) {
@@ -615,7 +622,7 @@
           <p>FFWI máx. ${esc(num(a.ffwi))} a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % ·
             ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${a.puntos_total} punto(s)</p>
           <p>${esc(a.asp || areaName(a.area))}</p>
-          <p class="muted">CRTM05 ${esc(crtm(a.crtm05))}${a.avisa ? '' : ' · este nivel no envía mensajes de riesgo'}</p>`,
+          <p class="muted">CRTM05 ${esc(crtm(a.crtm05))}${a.avisa ? '' : NO_MSG}</p>`,
       });
     }
 
@@ -637,7 +644,8 @@
         : `deforestación de los últimos ${DATA.deforestacion.dias} días con confianza ≥ ${CONF_ES[aj.deforestacion.confianza_minima]}; `) +
       (riskOff ? 'riesgo sin pronóstico disponible. '
         : `días de los próximos ${DATA.riesgo.dias_alerta} con riesgo pronosticado ≥ ${riskLevels.length ? riskLevels[0][0] : ''}. `) +
-      'Se aplica el filtro de niveles de la pestaña Mapa; los demás filtros del mapa no afectan a esta lista.';
+      'Se aplica el filtro de niveles de la pestaña Mapa; los demás filtros del mapa no afectan a esta lista. ' +
+      'Borde discontinuo: alerta que se muestra pero no envía mensajes según los ajustes.';
 
     const typeOrder = { fire: 0, risk: 1, defo: 2 };
     const shown = activeItems.filter((it) => prefs.actTypes[it.type] !== false);

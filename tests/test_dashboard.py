@@ -143,8 +143,8 @@ class FakeFireWeather:
         return {"dias": ["2026-12-04"], "dias_alerta": 3, "umbrales": {"ALTO": 50.0, "MUY ALTO": 80.0},
                 "pronostico_utc": "2026-12-03T12:00:00Z", "error": None, "puntos": puntos}
 
-    def fetch(self, area):
-        self.fetched.append(area.id)
+    def fetch(self, area, by_priority_only=False):
+        self.fetched.append((area.id, by_priority_only))
         lat, lon = (9.75, -83.75) if area.id == "zona" else (10.5, -85.2)
         ev = Event(kind="fire_weather", source="Open-Meteo FFWI", key=f"{area.id}|2026-12-04|MUY ALTO",
                    lat=lat, lon=lon, when=datetime(2026, 12, 4, 18, 0, tzinfo=timezone.utc), confidence=None,
@@ -173,6 +173,8 @@ def test_risk_alerts_in_site(tmp_path):
     assert len(z["crtm05"]) == 2 and z["asp"] is None
     assert data["riesgo"]["puntos"][0]["crtm05"] == z["crtm05"]
     assert data["fuentes"]["riesgo"]["estado"] == "ok"
+    # El área que avisa usa el cálculo de los mensajes; la que no, cede puntos por prioridad
+    assert ("zona", False) in fw.fetched and ("pais", True) in fw.fetched and ("zona", True) not in fw.fetched
 
     # Un área silenciada (notify: false) sigue en el mapa pero no avisa
     zona.notify = False

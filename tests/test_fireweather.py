@@ -122,6 +122,27 @@ def test_events_by_local_day_and_exclusivity(fake_http, tmp_path):
     assert events_pais == []
 
 
+def test_exclusivity_when_higher_area_does_not_notify(fake_http, tmp_path):
+    """Si la zona prioritaria no avisa riesgo, sus puntos se avisan en el área general;
+    para el mapa (by_priority_only) siguen siendo de la zona prioritaria."""
+    def values(lat, when):
+        local = when - timedelta(hours=6)
+        return EXTREME if 9.0 <= lat <= 9.1 and local.day == 4 and local.hour == 13 else CALM
+
+    src, zona, pais, _ = setup_source(fake_http, values, tmp_path)
+    zona.sources = []  # la zona prioritaria no tiene la fuente de riesgo
+    pais_events, _ = src.fetch(pais)
+    assert [e.attrs["date"] for e in pais_events] == ["2026-12-04"]
+    assert pais_events[0].attrs["points_total"] == len([p for p in src.points if "pais" in p.areas])
+    # Mapa: el área general cede los puntos de la zona prioritaria, como si esta avisara
+    assert src.fetch(pais, by_priority_only=True)[0] == []
+    zona_events, _ = src.fetch(zona, by_priority_only=True)
+    assert [e.key for e in zona_events] == ["ffwi:zona:2026-12-04:muy alto"]
+    # Sin ninguna área con la fuente (riesgo desactivado) tampoco se repiten puntos
+    pais.sources = []
+    assert src.fetch(pais, by_priority_only=True)[0] == []
+
+
 def test_forecast_days_window(fake_http, tmp_path):
     def values(lat, when):
         local = when - timedelta(hours=6)
