@@ -134,3 +134,16 @@ def test_fetch_window_bbox_and_exclusions(fake_http):
     assert errs == [] and sorted(p.confidence for p in pts) == ["high", "nominal"]
     src.fetch_window((-64, -11, -62, -9), 5)
     assert len(http.calls) == 1  # caché por (producto, bbox, días)
+
+
+def test_parse_csv_bbox_filter():
+    from forestalert.sources.firms import parse_csv
+
+    text = (
+        "latitude,longitude,acq_date,acq_time,confidence,frp\n"
+        "9.9,-84.0,2026-12-01,0300,n,5\n"
+        "40.0,10.0,2026-12-01,0300,n,5\n"
+    )
+    assert len(parse_csv(text, "VIIRS_NOAA20_NRT")) == 2
+    kept = parse_csv(text, "VIIRS_NOAA20_NRT", (-86.5, 7.5, -82.0, 11.75))
+    assert [(e.lat, e.lon) for e in kept] == [(9.9, -84.0)]

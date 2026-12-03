@@ -83,11 +83,11 @@ def test_repo_config_loads():
     assert cr.query_polygons is not None
 
 
-def test_whatsapp_channels_retired():
+def test_retired_channels():
     import pytest
 
     from forestalert.notifiers import build_notifiers
 
-    for name in ("whatsapp", "callmebot"):
+    for name in ("whatsapp", "callmebot", "discord"):
         with pytest.raises(ValueError, match="se retiró"):
             build_notifiers({name: {"enabled": True}}, None)

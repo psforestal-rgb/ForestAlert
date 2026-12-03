@@ -121,6 +121,7 @@ sources:
     refresh_hours: 3           # el pronóstico se reutiliza (state/forecast.json) durante estas horas
     max_stale_hours: 24        # si Open-Meteo falla, usar la última copia mientras sea más reciente que esto
 
+# Canales de aviso: solo dispositivo (ntfy), email y Telegram.
 notifiers:
   telegram:
     enabled: auto
@@ -134,11 +135,8 @@ notifiers:
     password: "${SMTP_PASSWORD}"
     from: "${SMTP_FROM}"
     to: "${ALERT_EMAILS}"                   # separados por comas
-  ntfy:
+  ntfy:                                    # notificación push en el dispositivo (app ntfy)
     enabled: auto
     server: "${NTFY_SERVER:-https://ntfy.sh}"
     topic: "${NTFY_TOPIC}"                  # use un nombre largo y difícil de adivinar
     token: "${NTFY_TOKEN}"
-  discord:
-    enabled: auto
-    webhook_url: "${DISCORD_WEBHOOK_URL}"
