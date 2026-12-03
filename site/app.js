@@ -124,6 +124,11 @@
   prefs.levels = Object.assign({}, defaultPrefs.levels, prefs.levels || {});
   prefs.actTypes = Object.assign({}, defaultPrefs.actTypes, prefs.actTypes || {});
   const savePrefs = () => storage.set(PREFS_KEY, prefs);
+  const PHONE_QUERY = '(max-width: 860px)';
+  const phoneMql = window.matchMedia(PHONE_QUERY);
+  const isPhone = () => phoneMql.matches;
+  let sheetSnap = 'collapsed';
+  const HIT_RADIUS = 22;
 
   // ------------------------------------------------------------------ formato
   const tz = () => (DATA && DATA.zona_horaria) || 'UTC';
@@ -272,10 +277,10 @@
       for (const p of pts) {
         n += 1;
         shown[p.foco] = (shown[p.foco] || 0) + 1;
-        const r = 4 + Math.min(6, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5);
-        L.circleMarker([p.lat, p.lon], {
-          renderer, radius: r, color: '#3e1f00', weight: 1, fillColor: fireColor(p), fillOpacity: 0.92,
-        }).bindPopup(() => firePopup(p), { maxWidth: 300 }).addTo(groups.incendios);
+        const r = Math.max(6, 4 + Math.min(8, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5));
+        addPointAlert(groups.incendios, [p.lat, p.lon], {
+          radius: r, color: '#3e1f00', weight: 1, fillColor: fireColor(p), fillOpacity: 0.92,
+        }, () => firePopup(p));
       }
     }
     $('#n-incendios').textContent = inc ? String(Object.keys(shown).length) : '';
@@ -345,10 +350,10 @@
         n += 1;
         shown[p.zona] = (shown[p.zona] || 0) + 1;
         const recent = daysAgo(p.fecha) <= 7;
-        L.circleMarker([p.lat, p.lon], {
-          renderer, radius: 3.5, color: '#2a0636', weight: 0.8,
-          fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.85,
-        }).bindPopup(() => {
+        addPointAlert(groups.deforestacion, [p.lat, p.lon], {
+          radius: 6, color: '#2a0636', weight: 1,
+          fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
+        }, () => {
           const z = zonaById[p.zona];
           return `<h4>🌳 Alerta de deforestación</h4>
             <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
@@ -357,7 +362,7 @@
             <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
             ${z ? `<p>Zona de ${z.n} píxel(es): centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
             <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
-        }, { maxWidth: 300 }).addTo(groups.deforestacion);
+        });
       }
     }
     $('#n-deforestacion').textContent = de ? String(Object.keys(shown).length) : '';
@@ -475,11 +480,12 @@
       const idx = riskClass(v[0]);
       const dlat = p.km / 111.32 / 2;
       const dlon = p.km / (111.32 * Math.cos((p.lat * Math.PI) / 180)) / 2;
-      L.rectangle([[p.lat - dlat, p.lon - dlon], [p.lat + dlat, p.lon + dlon]], {
+      const cell = L.rectangle([[p.lat - dlat, p.lon - dlon], [p.lat + dlat, p.lon + dlon]], {
         renderer, stroke: false, fillColor: riskColor(idx), fillOpacity: idx < 0 ? 0.18 : 0.5,
-      }).bindTooltip(`FFWI ${esc(num(v[0]))} · ${esc(riskName(idx))}`, { sticky: true })
-        .bindPopup(() => riskPopup(p, v), { maxWidth: 300 })
-        .addTo(groups.riesgo);
+      });
+      if (!isPhone()) cell.bindTooltip(`FFWI ${esc(num(v[0]))} · ${esc(riskName(idx))}`, { sticky: true });
+      bindAlert(cell, () => riskPopup(p, v));
+      cell.addTo(groups.riesgo);
     }
 
     // Resumen por área
@@ -567,19 +573,23 @@
       list.sort((x, y) => x.fecha.localeCompare(y.fecha));
       const worst = Math.max(...list.map((a) => riskClass(a.ffwi)));
       const icon = L.divIcon({
-        className: '', iconSize: [26, 26], iconAnchor: [13, 13],
-        html: `<div class="risk-pin" style="width:26px;height:26px;background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}">⚠</div>`,
+        className: 'risk-pin-wrap', iconSize: [44, 44], iconAnchor: [22, 22],
+        html: `<div class="risk-pin" style="width:44px;height:44px;background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}">⚠</div>`,
       });
-      L.marker([list[0].lat, list[0].lon], { icon, keyboard: true, title: 'Aviso de riesgo', zIndexOffset: 500 })
-        .bindPopup(() => riskAlertPopup(list), { maxWidth: 320 })
-        .addTo(groups.alertas_riesgo);
+      const pin = L.marker([list[0].lat, list[0].lon], { icon, keyboard: true, title: 'Aviso de riesgo', zIndexOffset: 500 });
+      bindAlert(pin, () => riskAlertPopup(list));
+      pin.addTo(groups.alertas_riesgo);
     }
   }
   function renderActive() {
     activeItems = [];
     const list = $('#act-list');
     list.innerHTML = '';
-    if (!DATA) { $('#act-summary').textContent = 'Sin datos.'; return; }
+    if (!DATA) {
+      $('#act-summary').textContent = 'Sin datos.';
+      setSheetSummary(null);
+      return;
+    }
     const prio = (areaId) => (areaById[areaId] ? areaById[areaId].prioridad : 99);
     const counts = { fire: 0, defo: 0, risk: 0 };
 
@@ -628,6 +638,7 @@
 
     const total = counts.fire + counts.defo + counts.risk;
     $('#n-activas').textContent = String(total);
+    setSheetSummary(total, counts);
     $('#act-n-fire').textContent = String(counts.fire);
     $('#act-n-defo').textContent = String(counts.defo);
     $('#act-n-risk').textContent = String(counts.risk);
@@ -685,10 +696,16 @@
     }
     if (changed) { savePrefs(); renderOverlayControls(); restack(); }
     map.closePopup();
+    closeDetail();
+    if (isPhone()) setSheet('collapsed', false);
     if (!pts.length) return;
-    if (pts.length === 1) map.flyTo(pts[0], 12);
-    else map.flyToBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 12 });
-    if (window.matchMedia('(max-width: 760px)').matches) document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+    const pad = mapFitPadding();
+    if (pts.length === 1) {
+      map.flyTo(pts[0], 12, { duration: 0.8 });
+      if (isPhone()) scheduleNudge(L.latLng(pts[0]));
+    } else {
+      map.flyToBounds(L.latLngBounds(pts), Object.assign({ maxZoom: 12, duration: 0.8 }, pad));
+    }
   }
 
   // ---------------------------------------------------------- capas fijas
@@ -776,7 +793,7 @@
   legend.onAdd = function () {
     // Plegable; en pantallas pequeñas empieza cerrada para no tapar el mapa.
     this._div = L.DomUtil.create('details', 'legend');
-    this._div.open = !window.matchMedia('(max-width: 760px)').matches;
+    this._div.open = !isPhone();
     L.DomUtil.create('summary', '', this._div).textContent = 'Leyenda';
     this._body = L.DomUtil.create('div', '', this._div);
     L.DomEvent.disableClickPropagation(this._div);
@@ -785,10 +802,228 @@
   };
   legend.addTo(map);
 
+  function bindAlert(layer, contentFn) {
+    if (isPhone()) {
+      layer.on('click', (ev) => {
+        if (ev.originalEvent) L.DomEvent.stop(ev.originalEvent);
+        openDetail(contentFn());
+        const ll = ev.latlng || (typeof layer.getLatLng === 'function' ? layer.getLatLng() : null);
+        if (!ll) return;
+        if (map.getZoom() < 11) map.flyTo(ll, 11, { duration: 0.6 });
+        scheduleNudge(ll);
+      });
+    } else {
+      layer.bindPopup(() => contentFn(), { maxWidth: 320, autoPanPadding: [20, 20] });
+    }
+  }
+  function addPointAlert(group, latlng, style, contentFn) {
+    L.circleMarker(latlng, Object.assign({
+      renderer, interactive: false, bubblingMouseEvents: false,
+    }, style)).addTo(group);
+    const hit = L.circleMarker(latlng, {
+      renderer, radius: HIT_RADIUS, stroke: false, color: '#000000', fillColor: '#000000',
+      fillOpacity: 0, opacity: 0, interactive: true, bubblingMouseEvents: false,
+    });
+    bindAlert(hit, contentFn);
+    hit.addTo(group);
+  }
+
+  function topbarHeight() {
+    const el = $('.topbar');
+    return el ? el.getBoundingClientRect().height : 0;
+  }
+  function chromeTop() {
+    if (!isPhone()) return 0;
+    const banner = $('#banner');
+    const extra = banner && !banner.hidden ? banner.getBoundingClientRect().height : 0;
+    return topbarHeight() + extra;
+  }
+  function navHeight() {
+    if (!isPhone()) return 0;
+    const nav = $('.bottom-nav');
+    return nav ? nav.getBoundingClientRect().height : 0;
+  }
+  function syncChromeVars() {
+    document.documentElement.style.setProperty('--topbar-h', topbarHeight() + 'px');
+    document.documentElement.style.setProperty('--chrome-top', (isPhone() ? chromeTop() : 0) + 'px');
+    document.documentElement.style.setProperty('--nav-h', navHeight() + 'px');
+  }
+  function peekHeight() {
+    const grab = $('#sheet-grab');
+    const measured = grab ? grab.offsetHeight : 88;
+    const maxH = Math.max(72, window.innerHeight - navHeight() - 8);
+    return Math.min(maxH, Math.max(76, measured));
+  }
+  function snapHeight(snap) {
+    const nav = navHeight();
+    const limit = Math.max(peekHeight(), window.innerHeight - nav - chromeTop() - 48);
+    if (snap === 'collapsed') return peekHeight();
+    if (snap === 'half') return Math.min(limit, Math.max(peekHeight() + 48, Math.round(window.innerHeight * 0.5)));
+    return limit;
+  }
+  function setSheet(snap, animate) {
+    const panel = $('#panel');
+    if (!panel) return;
+    if (!isPhone()) {
+      panel.style.height = '';
+      panel.dataset.snap = '';
+      panel.classList.remove('sheet-anim');
+      document.documentElement.style.setProperty('--sheet-offset', '0px');
+      syncChromeVars();
+      return;
+    }
+    sheetSnap = snap;
+    const h = snapHeight(snap);
+    panel.dataset.snap = snap;
+    panel.classList.toggle('sheet-anim', animate !== false);
+    panel.style.height = h + 'px';
+    const toggle = $('#sheet-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', String(snap !== 'collapsed'));
+    document.documentElement.style.setProperty('--sheet-offset', (h + navHeight()) + 'px');
+    syncChromeVars();
+    const visible = window.innerHeight - chromeTop() - h - navHeight();
+    document.body.classList.toggle('map-strip-small', visible < 120);
+  }
+  function setSheetSummary(total, counts) {
+    const el = $('#sheet-summary');
+    const btn = $('#sheet-toggle');
+    if (!el) return;
+    let text = 'Sin datos';
+    if (total === 0) text = 'Sin alertas';
+    else if (typeof total === 'number') text = total === 1 ? '1 alerta' : `${total} alertas`;
+    el.textContent = text;
+    if (!btn) return;
+    const detail = counts
+      ? `${text}: ${counts.fire} incendios, ${counts.defo} deforestación, ${counts.risk} riesgo. `
+      : `${text}. `;
+    btn.setAttribute('aria-label', detail + (sheetSnap === 'collapsed' ? 'Mostrar la lista' : 'Ocultar la lista'));
+  }
+  function mapFitPadding() {
+    if (!isPhone()) return { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] };
+    return {
+      paddingTopLeft: [28, chromeTop() + 28],
+      paddingBottomRight: [28, $('#panel').getBoundingClientRect().height + navHeight() + 28],
+    };
+  }
+  let nudgeToken = 0;
+  function scheduleNudge(latlng) {
+    if (!isPhone() || !latlng) return;
+    const token = ++nudgeToken;
+    let ran = false;
+    const run = () => {
+      if (ran || token !== nudgeToken) return;
+      ran = true;
+      const sheetH = $('#panel').getBoundingClientRect().height;
+      const top = chromeTop();
+      const bottomGap = sheetH + navHeight();
+      const size = map.getSize();
+      const pt = map.latLngToContainerPoint(latlng);
+      const visibleTop = top + 16;
+      const visibleBottom = size.y - bottomGap - 16;
+      if (visibleBottom - visibleTop < 48) return;
+      const dy = pt.y - (visibleTop + visibleBottom) / 2;
+      if (Math.abs(dy) > 10) map.panBy([0, dy], { animate: true, duration: 0.35 });
+    };
+    map.once('moveend', run);
+    setTimeout(run, 900);
+  }
+  function closeDetail() {
+    const detail = $('#detail');
+    if (!detail || detail.hidden) return;
+    detail.hidden = true;
+    $('#detail-body').innerHTML = '';
+  }
+  function openDetail(html) {
+    if (!isPhone()) return;
+    $('#detail-body').innerHTML = html;
+    const detail = $('#detail');
+    detail.hidden = false;
+    detail.scrollTop = 0;
+    if (sheetSnap !== 'half') setSheet('half');
+  }
+  function closeMenu() {
+    const menu = $('#more-menu');
+    if (!menu) return;
+    menu.hidden = true;
+    const btn = $('#more-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+  function placeChips() {
+    const chips = $('#chips');
+    const anchor = isPhone() ? $('#sheet-chips') : $('#chips-anchor');
+    if (chips && anchor && chips.parentElement !== anchor) anchor.appendChild(chips);
+  }
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = $('#toast');
+    if (!el) return;
+    el.hidden = false;
+    el.textContent = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+  }
+
+  let drag = null;
+  let dragMoved = false;
+  function setupSheet() {
+    const grab = $('#sheet-grab');
+    if (!grab) return;
+    grab.addEventListener('pointerdown', (e) => {
+      if (!isPhone() || e.button > 0) return;
+      if (e.target.closest('.chip')) return;
+      drag = { id: e.pointerId, y: e.clientY, h: $('#panel').offsetHeight };
+      dragMoved = false;
+      $('#panel').classList.remove('sheet-anim');
+      grab.setPointerCapture(e.pointerId);
+    });
+    grab.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dy = drag.y - e.clientY;
+      if (Math.abs(dy) > 8) dragMoved = true;
+      if (!dragMoved) return;
+      const h = Math.min(snapHeight('full'), Math.max(snapHeight('collapsed'), drag.h + dy));
+      $('#panel').style.height = h + 'px';
+      document.documentElement.style.setProperty('--sheet-offset', (h + navHeight()) + 'px');
+    });
+    const endDrag = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      const moved = dragMoved;
+      const h = $('#panel').offsetHeight;
+      drag = null;
+      if (!moved) return;
+      let best = 'half';
+      let bestD = Infinity;
+      for (const snap of ['collapsed', 'half', 'full']) {
+        const d = Math.abs(snapHeight(snap) - h);
+        if (d < bestD) { bestD = d; best = snap; }
+      }
+      setSheet(best, true);
+      setTimeout(() => { dragMoved = false; }, 350);
+    };
+    grab.addEventListener('pointerup', endDrag);
+    grab.addEventListener('pointercancel', endDrag);
+    grab.addEventListener('click', (e) => {
+      if (dragMoved) { dragMoved = false; return; }
+      if (!isPhone() || e.target.closest('.chip')) return;
+      setSheet(sheetSnap === 'collapsed' ? 'half' : 'collapsed');
+    });
+    $('#detail-back').addEventListener('click', closeDetail);
+    map.on('click', () => {
+      if (isPhone() && !$('#detail').hidden) closeDetail();
+    });
+  }
+
   function flyTo(lat, lon, html, zoom) {
-    map.flyTo([lat, lon], Math.max(map.getZoom(), zoom || 13), { duration: 0.8 });
-    L.popup({ maxWidth: 300 }).setLatLng([lat, lon]).setContent(html).openOn(map);
-    if (window.matchMedia('(max-width: 760px)').matches) document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+    const ll = L.latLng(lat, lon);
+    const z = Math.max(map.getZoom(), zoom || 13);
+    if (isPhone()) {
+      openDetail(html);
+      map.flyTo(ll, z, { duration: 0.7 });
+      scheduleNudge(ll);
+      return;
+    }
+    map.flyTo(ll, z, { duration: 0.8 });
+    L.popup({ maxWidth: 320, autoPanPadding: [20, 20] }).setLatLng(ll).setContent(html).openOn(map);
   }
 
   // ------------------------------------------------------ cabecera y estado
@@ -815,15 +1050,25 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip ' + s.estado;
-      chip.textContent = SOURCE_NAMES[key].split(' ')[0];
-      chip.title = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
-      chip.addEventListener('click', () => { selectTab('mapa'); list.scrollIntoView({ behavior: 'smooth' }); });
+      const shortName = SOURCE_NAMES[key].split(' ')[0];
+      const chipIcon = { firms: '🔥', gfw: '🌳', riesgo: '⚠️' }[key] || '';
+      chip.innerHTML = `<span class="chip-ico" aria-hidden="true">${chipIcon}</span><span class="chip-label">${esc(shortName)}</span>`;
+      const statusText = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
+      chip.title = statusText;
+      chip.setAttribute('aria-label', statusText);
+      chip.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectTab('mapa', { expand: true });
+        requestAnimationFrame(() => list.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      });
       chips.appendChild(chip);
       const li = document.createElement('li');
       li.innerHTML = `<b>${esc(SOURCE_NAMES[key])}</b>: ${esc(STATUS_ES[s.estado] || s.estado)}${s.detalle ? ' · ' + esc(s.detalle) : ''}` +
         (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
       list.appendChild(li);
     }
+    syncChromeVars();
+    if (isPhone()) setSheet(sheetSnap, false);
   }
 
   // ----------------------------------------------------------- controles
@@ -894,13 +1139,24 @@
     }
   }
 
-  function selectTab(name) {
+  function selectTab(name, opts) {
+    opts = opts || {};
     if (!$(`[data-panel="${name}"]`)) name = 'mapa';
+    const changed = prefs.tab !== name;
     prefs.tab = name;
     savePrefs();
     for (const b of $$('.tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+    for (const b of $$('.bottom-nav [data-tab]')) {
+      if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
+    for (const b of $$('#more-menu [data-tab]')) b.classList.toggle('is-current', b.dataset.tab === name);
     for (const p of $$('.tabpanel')) p.hidden = p.dataset.panel !== name;
+    if (changed) closeDetail();
     if (name === 'ajustes' && !ajLoadedFrom) loadAjustesFromGitHub(true);
+    closeMenu();
+    if (isPhone() && opts.expand && sheetSnap === 'collapsed') setSheet('half');
+    if (changed) $('#sheet-scroll').scrollTop = 0;
   }
 
   // ---------------------------------------------------------------- ajustes
@@ -1259,6 +1515,8 @@
         banner.hidden = false;
         banner.textContent = 'Todavía no hay datos publicados. Se generan en cada ejecución del workflow de GitHub Actions.';
         $('#updated').textContent = 'Sin datos';
+        setSheetSummary(null);
+        syncChromeVars();
       }
       return;
     }
@@ -1274,21 +1532,136 @@
     renderAjustes();
   }
 
+  function locateUser(btn) {
+    if (!navigator.geolocation) {
+      toast('Este navegador no puede obtener la ubicación.');
+      return;
+    }
+    btn.disabled = true;
+    btn.classList.add('is-busy');
+    toast('Buscando su ubicación…');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      btn.disabled = false;
+      btn.classList.remove('is-busy');
+      const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      if (!locateUser.marker) {
+        locateUser.accuracy = L.circle(ll, {
+          radius: pos.coords.accuracy || 0, color: '#1565c0', weight: 1,
+          fillColor: '#42a5f5', fillOpacity: 0.15, interactive: false,
+        });
+        locateUser.marker = L.circleMarker(ll, {
+          radius: 8, color: '#0d47a1', weight: 3, fillColor: '#42a5f5', fillOpacity: 1, interactive: false,
+        });
+      } else {
+        locateUser.marker.setLatLng(ll);
+        locateUser.accuracy.setLatLng(ll);
+        locateUser.accuracy.setRadius(pos.coords.accuracy || 0);
+      }
+      locateUser.accuracy.addTo(map);
+      locateUser.marker.addTo(map);
+      if (isPhone()) setSheet('collapsed');
+      map.flyTo(ll, Math.max(map.getZoom(), 13), { duration: 0.8 });
+      if (isPhone()) scheduleNudge(ll);
+      toast('Ubicación mostrada en el mapa.');
+    }, (err) => {
+      btn.disabled = false;
+      btn.classList.remove('is-busy');
+      toast({
+        1: 'Permiso de ubicación denegado. Puede activarlo en los ajustes del navegador.',
+        2: 'No se pudo obtener la ubicación.',
+        3: 'La ubicación tardó demasiado. Inténtelo de nuevo.',
+      }[err.code] || 'No se pudo obtener la ubicación.');
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+  }
+  function addLocateControl() {
+    const ctrl = L.control({ position: 'topleft' });
+    ctrl.onAdd = function () {
+      const wrap = L.DomUtil.create('div', 'leaflet-bar leaflet-control locate-control');
+      const btn = L.DomUtil.create('button', 'locate-btn', wrap);
+      btn.type = 'button';
+      btn.title = 'Mi ubicación';
+      btn.setAttribute('aria-label', 'Mi ubicación');
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+      L.DomEvent.disableClickPropagation(wrap);
+      L.DomEvent.disableScrollPropagation(wrap);
+      L.DomEvent.on(btn, 'click', (ev) => { L.DomEvent.stop(ev); locateUser(btn); });
+      return wrap;
+    };
+    ctrl.addTo(map);
+  }
+
   async function init() {
+    placeChips();
+    addLocateControl();
+    setupSheet();
     setBase(prefs.base);
     renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
     for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => selectTab(b.dataset.tab));
+    for (const b of $$('.bottom-nav [data-tab]')) {
+      b.addEventListener('click', () => {
+        if (prefs.tab === b.dataset.tab && $('#detail').hidden) {
+          if (sheetSnap === 'collapsed') setSheet('half');
+          else if (sheetSnap === 'half') setSheet('full');
+          else setSheet('collapsed');
+          return;
+        }
+        closeDetail();
+        selectTab(b.dataset.tab, { expand: true });
+      });
+    }
+    for (const b of $$('#more-menu [data-tab]')) {
+      b.addEventListener('click', () => selectTab(b.dataset.tab, { expand: true }));
+    }
+    $('#menu-legend').addEventListener('click', () => {
+      closeMenu();
+      const legendEl = document.querySelector('.legend');
+      if (legendEl) {
+        legendEl.open = true;
+        if (isPhone() && sheetSnap === 'full') setSheet('half');
+      }
+    });
+    $('#more-btn').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = $('#more-menu');
+      const open = menu.hidden;
+      menu.hidden = !open;
+      $('#more-btn').setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest('#more-menu, #more-btn')) closeMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      closeMenu();
+      if (isPhone() && !$('#detail').hidden) closeDetail();
+    });
     const toggle = $('#panel-toggle');
     const applyPanel = () => {
-      document.body.classList.toggle('panel-hidden', prefs.panelHidden);
-      toggle.setAttribute('aria-expanded', String(!prefs.panelHidden));
-      toggle.textContent = prefs.panelHidden ? 'Mostrar panel' : 'Ocultar panel';
+      const hide = !isPhone() && prefs.panelHidden;
+      document.body.classList.toggle('panel-hidden', hide);
+      toggle.setAttribute('aria-expanded', String(!hide));
+      toggle.textContent = hide ? 'Mostrar panel' : 'Ocultar panel';
+      if (isPhone()) setSheet(sheetSnap, false);
+      else setSheet('collapsed', false);
       map.invalidateSize();
     };
     toggle.addEventListener('click', () => { prefs.panelHidden = !prefs.panelHidden; savePrefs(); applyPanel(); });
     applyPanel();
+    phoneMql.addEventListener('change', () => {
+      placeChips();
+      closeMenu();
+      closeDetail();
+      map.closePopup();
+      applyPanel();
+      renderData();
+    });
+    window.addEventListener('resize', () => {
+      if (isPhone()) setSheet(sheetSnap, false);
+      syncChromeVars();
+      map.invalidateSize();
+    });
     map.fitBounds([[8.0, -86.0], [11.25, -82.5]]);
 
     const [areas, asp] = await Promise.all([
@@ -1302,7 +1675,13 @@
     await loadData(true);
     restack();
     selectTab(prefs.tab);
+    if (isPhone()) setSheet('collapsed', false);
     setInterval(() => loadData(false), REFRESH_MS);
+    if ('serviceWorker' in navigator) {
+      const register = () => navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
+      if (document.readyState === 'complete') register();
+      else window.addEventListener('load', register);
+    }
   }
 
   // Para pruebas automáticas (mismo formato y reglas que ajustes.py).
