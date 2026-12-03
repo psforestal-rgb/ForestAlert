@@ -280,16 +280,19 @@ class DashboardBuilder:
         """Días con riesgo por área, con la misma lógica que los mensajes (fetch).
 
         Se calculan para todas las áreas; `avisa` indica si esa área envía mensajes
-        de riesgo (fuente fire_weather asignada y nivel no silenciado).
+        de riesgo (fuente fire_weather asignada y nivel no silenciado). Las áreas que
+        avisan usan exactamente el cálculo de los mensajes; las que no, ceden sus
+        puntos a las áreas de mayor prioridad, como en el resto del mapa.
         """
         out: list[dict[str, Any]] = []
         for area in self.areas:
-            events, _ = fw.fetch(area)
+            uses = area.uses_source(fw.name)
+            events, _ = fw.fetch(area, by_priority_only=not uses)
             for ev in events:
                 a = ev.attrs
                 out.append({
                     "area": area.id,
-                    "avisa": area.uses_source(fw.name) and area.notify,
+                    "avisa": uses and area.notify,
                     "fecha": a["date"],
                     "nivel": a["level"],
                     "ffwi": a["ffwi"],
