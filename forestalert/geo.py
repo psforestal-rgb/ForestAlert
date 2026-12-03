@@ -169,6 +169,7 @@ class Area:
     sources: list[str] | None = None  # None = todas las fuentes activas
     # Geometría simplificada para consultar APIs (debe contener a `polygons`); None = usar `polygons`.
     query_polygons: list[Polygon] | None = None
+    notify: bool = True  # False = se registran los eventos pero no se envían mensajes
     _indexes: list[PolygonIndex] | None = field(default=None, repr=False, compare=False)
 
     @classmethod
@@ -211,6 +212,9 @@ class Area:
             raise ValueError(f"El área {area_id!r}: 'priority' debe ser >= 1 (1 = máxima)")
         level = cfg.get("level")
         query_polygons = load_geojson_polygons(cfg["query_geojson"], base_dir) if cfg.get("query_geojson") else None
+        notify = cfg.get("notify", True)
+        if isinstance(notify, str):
+            notify = notify.strip().lower() not in {"0", "false", "no", "off"}
         return cls(
             id=area_id,
             name=name,
@@ -221,6 +225,7 @@ class Area:
             level=str(level) if level else None,
             sources=sources,
             query_polygons=query_polygons,
+            notify=bool(notify),
         )
 
     def uses_source(self, source_name: str) -> bool:

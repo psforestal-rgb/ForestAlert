@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .crtm05 import format_crtm05
@@ -11,6 +11,7 @@ from .grouping import Cluster, cluster_events
 from .models import Event, Message
 from .protected import ProtectedAreas
 
+DIAS_ES = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta", "highest": "máxima"}
 
 
@@ -151,26 +152,36 @@ class Formatter:
             kind="deforestation",
         )
 
-    def fire_weather_message(self, area: Area, ev: Event) -> Message:
-        a = ev.attrs
+    def fire_weather_message(self, area: Area, events: list[Event]) -> Message:
+        """Un mensaje por área con los días de riesgo nuevos (o que suben de nivel)."""
+        evs = sorted(events, key=lambda e: e.attrs["date"])
         lines = self.header(area) + [
-            f"Riesgo: {str(a['level']).upper()} (FFWI {a['ffwi']})",
-            f"Máximo previsto: {self.fmt_dt(ev.when)}",
-            f"Temp. {a['temp_c']} °C · Humedad {a['rh']} % · Viento {a['wind_kmh']} km/h",
-            "Punto de pronóstico con el valor máximo:",
+            "Pronóstico de condiciones meteorológicas favorables a incendios:",
+            "",
         ]
-        lines += self.location_lines(ev.lat, ev.lon)
+        for ev in evs:
+            a = ev.attrs
+            d = date.fromisoformat(a["date"])
+            lines.append(
+                f"▸ {DIAS_ES[d.weekday()]} {d.isoformat()}: {str(a['level']).upper()} "
+                f"(FFWI máx. {a['ffwi']}; {a['points_at_risk']} de {a['points_total']} punto(s) en riesgo)"
+            )
+            lines.append(
+                f"   Hora del máximo: {self.fmt_dt(ev.when)} · Temp. {a['temp_c']} °C · "
+                f"Humedad {a['rh']} % · Viento {a['wind_kmh']} km/h"
+            )
+            lines += self.location_lines(ev.lat, ev.lon)
         lines += [
             "",
-            "Índice meteorológico (Fosberg) con pronóstico Open-Meteo: indica condiciones favorables "
-            "a la propagación, no la existencia de un incendio. Extreme precauciones y evite quemas.",
+            "Índice de Fosberg (FFWI) calculado con el pronóstico de Open-Meteo: indica condiciones "
+            "favorables a la propagación, no la existencia de un incendio. Extreme precauciones y evite quemas.",
         ]
-        sev = "warning" if a["level"] == a.get("lowest_level") else "critical"
+        critical = any(e.attrs["level"] != e.attrs.get("lowest_level") for e in evs)
         return Message(
-            title=self.title("⚠️ RIESGO de incendio por meteorología", area),
+            title=self.title("⚠️ RIESGO de incendio pronosticado", area),
             lines=lines,
             area_id=area.id,
-            severity=sev,
+            severity="critical" if critical else "warning",
             kind="fire_weather",
         )
 

@@ -83,3 +83,54 @@ def test_public_cache_cleared_each_run(fake_http):
     src.begin_run()
     src.fetch(area())
     assert len(http.calls) == 2
+
+
+def _csv_with_times(rows):
+    header = "latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,instrument,confidence,version,bright_ti5,frp,daynight\n"
+    return header + "".join(f"{lat},{lon},330,0.4,0.4,{d},{t},N20,VIIRS,n,2.0NRT,290,5.0,D\n" for lat, lon, d, t in rows)
+
+
+def test_public_window_selection_and_reuse(fake_http):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 3, 18, 0, tzinfo=timezone.utc)
+    seven = _csv_with_times([
+        (-10.0, -63.0, "2026-12-03", "1000"),   # hace 8 h
+        (-10.1, -63.1, "2026-12-02", "0600"),   # hace 36 h
+        (-10.2, -63.2, "2026-11-28", "1200"),   # hace 5,25 días
+    ])
+    http = fake_http({
+        ("GET", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_7d.csv"):
+            FakeResponse(text=seven),
+        ("GET", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_48h.csv"):
+            FakeResponse(text=seven),
+    })
+    src = FirmsSource({"products": ["VIIRS_NOAA20_NRT"], "day_range": 2, "min_confidence": "low"}, http, now=now)
+    # Mapa (7 días) primero: un solo archivo, que luego se reutiliza para las alertas
+    pts, errs = src.fetch_window((-64, -11, -62, -9), 7)
+    assert errs == [] and len(pts) == 3
+    events, _ = src.fetch(area())
+    assert len(http.calls) == 1 and http.calls[0][1].endswith("_7d.csv")
+    assert sorted(e.lat for e in events) == [-10.1, -10.0]  # recortado a 48 h por hora de adquisición
+
+    # Sin mapa, day_range=2 descarga directamente el archivo de 48 h (sin recortar)
+    src.begin_run()
+    events, _ = src.fetch(area())
+    assert http.calls[-1][1].endswith("_48h.csv") and len(events) == 3
+
+
+def test_public_day_range_capped(fake_http, caplog):
+    src = FirmsSource({"products": ["MODIS_NRT"], "day_range": 9}, fake_http({}))
+    assert src.day_range == 7
+
+
+def test_fetch_window_bbox_and_exclusions(fake_http):
+    http = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/api/area/csv/KEY/VIIRS_NOAA20_NRT/-64,-11,-62,-9/5"):
+                      FakeResponse(text=VIIRS_CSV)})
+    src = FirmsSource({"map_key": "KEY", "products": ["VIIRS_NOAA20_NRT"], "min_confidence": "high",
+                       "exclude_points": [[-10.2, -63.2, 1.0]]}, http)
+    pts, errs = src.fetch_window((-64, -11, -62, -9), 5)
+    # Todas las confianzas (el mapa filtra en pantalla), sin el punto excluido ni el de fuera del bbox
+    assert errs == [] and sorted(p.confidence for p in pts) == ["high", "nominal"]
+    src.fetch_window((-64, -11, -62, -9), 5)
+    assert len(http.calls) == 1  # caché por (producto, bbox, días)

@@ -2,6 +2,8 @@
 
   python -m forestalert run          # una ejecución (ideal para cron / GitHub Actions)
   python -m forestalert run --dry-run
+  python -m forestalert run --site _site   # además genera la página web en _site/
+  python -m forestalert site --out _site   # solo la página (sin alertas ni estado)
   python -m forestalert loop --interval 1800
   python -m forestalert check        # valida configuración y claves
   python -m forestalert test-notify  # envía un mensaje de prueba a todos los canales
@@ -16,6 +18,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 
 from . import __version__
 from .app import App, build_sources
@@ -36,13 +39,24 @@ def _setup_logging(verbose: bool) -> None:
 
 def cmd_run(args) -> int:
     app = App(load_config(args.config))
-    rep = app.run_once(dry_run=args.dry_run)
+    rep = app.run_once(dry_run=args.dry_run, site_dir=Path(args.site) if args.site else None)
     logging.info(
         "Fin: %d eventos nuevos, %d mensajes enviados, %d errores de fuente, %d errores de envío",
         rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
     )
     for e in rep.source_errors + rep.delivery_errors:
         logging.warning("  %s", e)
+    if rep.site_error:
+        logging.error("Página web: %s", rep.site_error)
+    return rep.exit_code
+
+
+def cmd_site(args) -> int:
+    rep = App(load_config(args.config), notifiers={}).build_site(Path(args.out))
+    if rep.site_error:
+        logging.error("Página web: %s", rep.site_error)
+    else:
+        print(f"Página generada en {args.out}. Para verla: python -m http.server -d {args.out} 8000")
     return rep.exit_code
 
 
@@ -126,7 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="Una ejecución")
     r.add_argument("--dry-run", action="store_true", help="Muestra los mensajes sin enviar ni guardar estado")
+    r.add_argument("--site", metavar="DIR", help="Genera también la página web (mapa) en DIR")
     r.set_defaults(func=cmd_run)
+    st = sub.add_parser("site", help="Genera solo la página web (no envía ni guarda estado)")
+    st.add_argument("--out", default="_site", help="Directorio de salida (por defecto _site)")
+    st.set_defaults(func=cmd_site)
     lp = sub.add_parser("loop", help="Ejecución continua")
     lp.add_argument("--interval", type=int, default=int(os.environ.get("FORESTALERT_INTERVAL", 1800)))
     lp.set_defaults(func=cmd_loop)

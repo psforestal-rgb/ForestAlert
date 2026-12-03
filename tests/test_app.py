@@ -157,3 +157,36 @@ def test_auto_enable(fake_http):
     n = build_notifiers({"telegram": {"enabled": "auto", "bot_token": "", "chat_id": ""},
                          "ntfy": {"enabled": "auto", "topic": "t"}}, fake_http({}))
     assert list(n) == ["ntfy"]
+
+
+def test_muted_area_marks_without_sending(tmp_path):
+    cfg = make_cfg(tmp_path, first_run=True)
+    cfg.areas[0].notify = False
+    src = StubSource("firms", [([ev("k1")], ["FIRMS X: caído"]), ([ev("k1")], [])])
+    rec = RecNotifier()
+    app = App(cfg, sources=[src], notifiers={"rec": rec})
+    rep = app.run_once()
+    assert rec.sent == [] and rep.new_events == 0  # ni alerta ni aviso de error
+    cfg.areas[0].notify = True  # al reactivar, lo ya registrado no se envía
+    app.run_once()
+    assert rec.sent == []
+
+
+def test_fire_weather_grouped_message(tmp_path):
+    def risk(day, level, ffwi):
+        return Event(kind="fire_weather", source="Open-Meteo / FFWI", key=f"ffwi:a:{day}:{level}",
+                     lat=-10.0, lon=-63.0, when=datetime.fromisoformat(f"{day}T19:00+00:00"), confidence=level,
+                     attrs={"date": day, "ffwi": ffwi, "level": level, "lowest_level": "alto", "temp_c": 33.0,
+                            "rh": 20, "wind_kmh": 40, "points_at_risk": 3, "points_total": 12})
+
+    src = StubSource("fire_weather", [([risk("2026-12-05", "alto", 55.0), risk("2026-12-04", "muy alto", 80.1)], []),
+                                      ([risk("2026-12-05", "alto", 55.0)], [])])
+    rec = RecNotifier()
+    app = App(make_cfg(tmp_path), sources=[src], notifiers={"rec": rec})
+    app.run_once()
+    assert len(rec.sent) == 1
+    text = rec.sent[0].plain()
+    assert rec.sent[0].kind == "fire_weather" and rec.sent[0].severity == "critical"
+    assert text.index("vie 2026-12-04: MUY ALTO (FFWI máx. 80.1; 3 de 12") < text.index("sáb 2026-12-05: ALTO")
+    app.run_once()
+    assert len(rec.sent) == 1  # mismo día y nivel: no se repite

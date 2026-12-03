@@ -1,0 +1,25 @@
+# Ajustes sencillos de ForestAlert. Se pueden editar aquí o desde la página web.
+# La configuración técnica (áreas, capas, canales) está en config.yaml.
+
+incendios:  # NASA FIRMS
+  activar: true  # false = no avisar incendios (el mapa los sigue mostrando)
+  confianza_minima: nominal  # low | nominal | high
+  frp_minimo: 0  # potencia radiativa mínima en MW (0 = sin filtro)
+  dias_mapa: 2  # días de detecciones en el mapa (1-7)
+
+deforestacion:  # Global Forest Watch (requiere GFW_API_KEY)
+  activar: true
+  confianza_minima: high  # nominal | high | highest
+  dias_revision: 45  # ventana de búsqueda de alertas (7-180 días)
+
+riesgo:  # pronóstico meteorológico de riesgo de incendio (índice de Fosberg, Open-Meteo)
+  activar: true
+  dias_pronostico: 3  # días hacia adelante que se vigilan (1-7)
+  umbral_alto: 50  # FFWI desde el que el riesgo es ALTO
+  umbral_muy_alto: 75  # FFWI desde el que es MUY ALTO
+  avisar_en: [PRIORITARIA, INTERMEDIA]  # niveles que reciben avisos de riesgo
+
+avisar_niveles:  # enviar mensajes de cada nivel (el mapa los muestra siempre)
+  PRIORITARIA: true
+  INTERMEDIA: true
+  BAJA: true

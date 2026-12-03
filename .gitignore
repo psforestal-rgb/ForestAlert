@@ -7,3 +7,4 @@ state/*
 whatsapp-gateway/node_modules/
 whatsapp-gateway/auth/
 data/
+_site/

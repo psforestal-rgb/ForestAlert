@@ -80,6 +80,96 @@ Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un 
 
 ---
 
+## Página web con el mapa y los ajustes (GitHub Pages)
+
+Cada ejecución del workflow publica una página en GitHub Pages
+(`https://<usuario>.github.io/<repositorio>/`) con:
+
+- **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
+  topográfico OpenTopoMap, claro CARTO) y capas que se pueden ver u ocultar:
+  incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado,
+  zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
+- **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
+  deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
+- **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
+  su nivel, fecha, punto central en CRTM05, ASP en la que está o la más cercana (los mismos
+  textos que los mensajes), enlace a Google Maps y botón "Ver en el mapa".
+- **Riesgo**: pronóstico de 7 días con el índice FFWI por punto de rejilla, selector de día
+  (los días vigilados para avisos aparecen marcados), resumen por nivel y puntos con mayor
+  riesgo.
+- **Ajustes**: formulario con los ajustes sencillos de `ajustes.yaml` (ver más abajo).
+  Se guardan en el repositorio con un *token* de GitHub y, si se desea, se lanza en el acto
+  una ejecución que actualiza alertas y mapa. Sin token: "Copiar YAML" y "Editar en GitHub".
+- Estado de cada fuente (correcta, con error, desactivada) y aviso si los datos tienen más
+  de 3 h. Las preferencias del mapa se recuerdan en el navegador.
+
+**Activarla (una sola vez)**: *Settings → Pages → Build and deployment → Source:*
+**GitHub Actions**. Hasta entonces el trabajo `deploy` del workflow fallará (las alertas no se
+ven afectadas).
+
+> ⚠️ Con un repositorio público, **la página y sus datos son públicos**: cualquiera con el
+> enlace ve la ubicación de los focos y alertas (que, por otra parte, ya son datos públicos de
+> NASA y GFW).
+
+**Token para guardar ajustes desde la página**: en GitHub, *Settings → Developer settings →
+Fine-grained tokens → Generate new token*, con acceso **solo a este repositorio** y permisos
+*Contents: Read and write* y *Actions: Read and write*. El token solo se envía a
+`api.github.com`; por defecto se guarda solo en la memoria de la pestaña. Si marca
+"Recordar", queda en el almacenamiento del navegador, al que puede acceder cualquier página
+publicada bajo el mismo `<usuario>.github.io`: no lo marque en equipos compartidos.
+
+Verla en su ordenador sin publicar: `python -m forestalert site --out _site` y
+`python -m http.server -d _site 8000` (abrir <http://localhost:8000>).
+
+## Ajustes sencillos (`ajustes.yaml`)
+
+Opciones simples que se aplican sobre `config.yaml` (que conserva lo técnico: áreas, capas,
+canales). Se editan a mano o desde la página web; un valor no válido detiene la ejecución con
+un mensaje claro.
+
+| Ajuste | Efecto |
+|---|---|
+| `incendios.activar` | `false` = no se avisan incendios (el mapa los sigue mostrando) |
+| `incendios.confianza_minima`, `frp_minimo` | filtros de los avisos de FIRMS |
+| `incendios.dias_mapa` | días de detecciones en el mapa (1-7) |
+| `deforestacion.activar`, `confianza_minima`, `dias_revision` | avisos y ventana de GFW |
+| `riesgo.activar`, `dias_pronostico` | avisar del riesgo pronosticado para los próximos N días |
+| `riesgo.umbral_alto`, `umbral_muy_alto` | umbrales del FFWI |
+| `riesgo.avisar_en` | niveles que reciben avisos de riesgo (por defecto PRIORITARIA e INTERMEDIA) |
+| `avisar_niveles.<NIVEL>` | `false` = ese nivel no envía mensajes (lo detectado se registra para no enviarlo en bloque al reactivarlo) |
+
+## Pronóstico de riesgo de incendio
+
+- Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
+  prioritaria (299 puntos). Una consulta multipunto a Open-Meteo con 8 días de pronóstico
+  horario; el índice de Fosberg (FFWI) se calcula para cada hora.
+- Para cada área y cada día de los próximos `dias_pronostico` (hora de Costa Rica, solo horas
+  futuras) se toma el FFWI máximo de sus puntos. Si alcanza un umbral se envía **un mensaje
+  por área con los días en riesgo**; un mismo día solo se vuelve a avisar si sube de nivel.
+  Cada punto pertenece al área de mayor prioridad que lo contiene, como las detecciones.
+- El pronóstico se guarda en `state/forecast.json` y se reutiliza 3 h (`refresh_hours`) para
+  no agotar la cuota gratuita (cada punto cuenta como una llamada: ~2 400 llamadas/día de
+  un máximo de 10 000). Si Open-Meteo falla se usa la última copia de menos de 24 h,
+  avisándolo.
+
+Ejemplo de mensaje:
+
+```
+⚠️ RIESGO de incendio pronosticado · INTERMEDIA
+
+Área: Áreas silvestres protegidas de Costa Rica (SINAC 2023)
+Nivel de prioridad: INTERMEDIA
+Pronóstico de condiciones meteorológicas favorables a incendios:
+
+▸ vie 2026-12-04: MUY ALTO (FFWI máx. 80.1; 3 de 48 punto(s) en riesgo)
+   Hora del máximo: 2026-12-04 13:00 (America/Costa_Rica) · Temp. 33.0 °C · Humedad 20 % · Viento 40 km/h
+   Punto central CRTM05 (EPSG:5367): E … · N …
+   Dentro de ASP: …
+   Google Maps: https://www.google.com/maps/search/?api=1&query=…
+```
+
+---
+
 ## Elegir cómo desplegarlo (gratis)
 
 | Opción | Coste | WhatsApp | Requisitos |
@@ -106,7 +196,9 @@ sesión debe permanecer conectada.
 
 ### NASA FIRMS (`FIRMS_MAP_KEY`) – recomendado
 1. Vaya a <https://firms.modaps.eosdis.nasa.gov/api/map_key/>, introduzca su email y recibirá la clave.
-2. Sin clave la app también funciona: descarga los CSV globales de las últimas 24 h (más pesados).
+2. Sin clave la app también funciona: descarga los CSV globales públicos (24 h, 48 h o 7 días
+   según `day_range` y `incendios.dias_mapa`; una sola descarga por producto y ejecución). Son
+   pesados (el de 7 días, ~25 MB por satélite): con clave las consultas se limitan a Costa Rica.
 
 ### Global Forest Watch (`GFW_API_KEY`) – para deforestación
 1. Cree una cuenta gratuita en <https://www.globalforestwatch.org> (menú *My GFW*).
@@ -234,11 +326,11 @@ Para dibujar un polígono y descargarlo como GeoJSON puede usar <https://geojson
 Recomendación: áreas de hasta unos miles de km² por entrada; GFW limita el tamaño de las
 consultas sobre geometrías personalizadas. Para regiones mayores, divídalas en varias áreas.
 
-Otros ajustes útiles en `config.yaml`:
-- `firms.min_confidence` (`low`/`nominal`/`high`) y `firms.min_frp` para reducir falsos positivos.
+Otros ajustes útiles en `config.yaml` (las confianzas, el FRP mínimo, la ventana de GFW y los
+umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
 - `firms.exclude_points`: fuentes de calor fijas (industrias, quemadores de gas): `[[lat, lon, radio_km]]`.
-- `gfw.datasets[].min_confidence` (`nominal`/`high`/`highest`).
-- `fire_weather.levels`: umbrales del índice FFWI (por defecto alto ≥ 50, muy alto ≥ 75).
+- `fire_weather.grid_km`, `fine_grid_km`, `fine_grid_areas`, `grid_within`: rejilla del pronóstico.
+- `site_view`: vista inicial del mapa de la página.
 - `timezone`: zona horaria IANA para mostrar las horas (p. ej. `Europe/Madrid`, `America/Lima`).
 
 ## Paso 4 – Desplegar
@@ -249,8 +341,9 @@ Otros ajustes útiles en `config.yaml`:
    `TELEGRAM_CHAT_ID`, `CALLMEBOT_RECIPIENTS`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
    Opcional: en *Variables*, `FORESTALERT_TZ`.
 2. Suba su `config.yaml` (no contiene secretos).
-3. *Actions → ForestAlert → Run workflow*. Marque "Simulación" la primera vez para ver los
-   mensajes en el registro sin enviarlos. Después se ejecuta solo cada hora.
+3. *Settings → Pages → Source: GitHub Actions* para publicar la página del mapa.
+4. *Actions → ForestAlert → Run workflow*. Marque "Simulación" la primera vez para ver los
+   mensajes en el registro sin enviarlos. Después se ejecuta solo cada hora y actualiza la página.
 
 Notas: en repositorios **privados** el plan gratuito incluye 2 000 min/mes (cada ejecución
 tarda ~1 min → ~720 min/mes); en **públicos** es ilimitado. GitHub **desactiva los
@@ -289,6 +382,8 @@ python -m forestalert check          # valida configuración, clave FIRMS y camp
 python -m forestalert test-notify    # mensaje de prueba por todos los canales activos
 python -m forestalert run --dry-run  # muestra los mensajes sin enviar ni guardar estado
 python -m forestalert run            # una ejecución (cron / Actions). Código 2 si falló algún envío
+python -m forestalert run --site _site   # además genera la página web en _site/ (código 3 si falla)
+python -m forestalert site --out _site   # solo la página: no envía mensajes ni guarda estado
 python -m forestalert loop           # continuo (FORESTALERT_INTERVAL, por defecto 1800 s)
 python -m forestalert gfw-key        # crea una API key de Global Forest Watch
 ```
@@ -317,6 +412,13 @@ reintentos de envío y troceado de mensajes.
 - **El índice de Fosberg es solo meteorológico**: no tiene en cuenta la sequedad del
   combustible ni la sequía acumulada. Indica condiciones favorables a la propagación, no
   la presencia de fuego. Para Europa, el FWI de EFFIS es una referencia más completa.
+- **Cuota de Open-Meteo por IP**: el límite gratuito es por dirección IP, y los servidores de
+  GitHub Actions se comparten con otros usuarios. Si otro usuario agotó la cuota de esa IP,
+  Open-Meteo responde 429 ("Daily API request limit exceeded"); la app usa entonces el último
+  pronóstico guardado (< 24 h) y lo indica en la página y en el aviso de incidencia. En las
+  pruebas desde un servidor en la nube se obtuvo exactamente ese error.
+- **Polígonos del mapa simplificados** (20-25 m) solo para dibujar rápido; los avisos y los
+  textos de ASP usan siempre la geometría exacta.
 - **WhatsApp no oficial**: ver el aviso de riesgo arriba. Mantenga Telegram como respaldo.
 - **Verificación**: el código está probado con respuestas simuladas según los formatos
   documentados de cada API. Los nombres de los campos de fecha/confianza de GFW se
@@ -361,9 +463,11 @@ Se pueden añadir como nuevas fuentes en `forestalert/sources/` siguiendo la int
 
 ```
 forestalert/
-  sources/firms.py        NASA FIRMS (API de área o CSV global 24 h)
+  sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
   sources/gfw.py          Global Forest Watch Data API
-  sources/fireweather.py  Open-Meteo + índice de Fosberg
+  sources/fireweather.py  rejilla de pronóstico Open-Meteo + índice de Fosberg
+  ajustes.py              ajustes sencillos (ajustes.yaml): validación y aplicación
+  dashboard.py            datos y capas de la página web
   notifiers/__init__.py   Telegram, WhatsApp, CallMeBot, email, ntfy, Discord
   app.py                  orquestación, deduplicación, arranque, reintentos
   messages.py             redacción de mensajes en español
@@ -374,6 +478,8 @@ forestalert/
 whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
+ajustes.yaml              ajustes sencillos (editables desde la página)
+site/                     página web (HTML/CSS/JS; Leaflet 1.9.4 y js-yaml 4.1.0 en site/vendor/)
 areas/cr-btmm-buffer-1500m.geojson   BTMM + franja de 1500 m (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
 areas/cr-limite-terrestre-ign.geojson límite terrestre IGN 1:5000 (zona baja)
