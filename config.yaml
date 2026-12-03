@@ -4,7 +4,7 @@
 #
 # enabled admite: true | false | auto  (auto = se activa solo si están los datos/secretos necesarios)
 
-timezone: "${FORESTALERT_TZ:-America/Bogota}"   # zona horaria para mostrar fechas (IANA)
+timezone: "${FORESTALERT_TZ:-America/Costa_Rica}"   # zona horaria para mostrar fechas (IANA)
 state_file: "state/state.json"                   # registro de alertas ya enviadas
 retention_days: 120                              # olvidar registros más antiguos que esto
 send_on_first_run: false   # false = la 1.ª ejecución solo registra lo existente y avisa "monitoreo iniciado"
@@ -12,14 +12,84 @@ notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla
 cluster_km: 2.0            # detecciones a menos de esta distancia se agrupan en un foco/zona
 max_items_per_message: 10
 
-# Áreas vigiladas. Use bbox [oeste, sur, este, norte] en grados decimales
-# o un GeoJSON (Polygon/MultiPolygon). Con GeoJSON se filtra por el polígono exacto.
+# Ubicación del punto central de cada foco/zona en los mensajes:
+show_crtm05: true          # coordenadas en CRTM05 (EPSG:5367), además del enlace a Google Maps
+
+# Áreas silvestres protegidas (ASP) para indicar en cada alerta en cuál cae el punto
+# central o cuál es la más cercana y a qué distancia. Cada capa: GeoJSON con
+#   label: plantilla con campos de la capa, p. ej. "{cat_manejo} {nombre_asp} ({codigo})", o
+#   name_field (+ code_field), o name: nombre fijo para toda la capa.
+# complete: true -> la capa contiene todas las ASP (no se añade aviso de capa parcial).
+# max_distance_km (opcional): no nombrar la "más cercana" más allá de esa distancia.
+protected_areas:
+  complete: true
+  layers:
+    # SINAC, "Areas_Silvestres_Protegidas_v2023" (agosto 2023), 173 entidades.
+    # Se usa cat_manejo (no siglas_cat, que es errónea en Z21 Tortuguero y R03 Los Santos).
+    - geojson: "areas/cr-asp-sinac-2023.geojson"
+      label: "{cat_manejo} {nombre_asp} ({codigo})"
+
+# Ajustes sencillos (activar tipos de aviso, umbrales, niveles que avisan...): ajustes.yaml.
+# Se editan a mano o desde la página web; se aplican sobre esta configuración.
+ajustes_file: "ajustes.yaml"
+
+# Página web (GitHub Pages) con el mapa: python -m forestalert run --site _site
+# Los días de incendios que muestra el mapa se ajustan en ajustes.yaml (incendios.dias_mapa).
+site_static: "site"        # archivos estáticos de la página
+site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
+
+# Áreas vigiladas. Formas de definirlas:
+#   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
+#   geojson: "areas/archivo.geojson"         Polygon / MultiPolygon (filtro exacto)
+#   point: [lat, lon]  +  radius_km: 1.5     círculo alrededor de un punto
+# Opcionales por área:
+#   level: "PRIORITARIA"     etiqueta que aparece en el título del mensaje
+#   priority: 1              1 = máxima. Con exclusive_areas, cada detección se avisa
+#                            solo en el área de mayor prioridad que la contiene.
+#   sources: [firms, gfw, fire_weather]   fuentes que se avisan en esta área (ajustes.yaml
+#                                         puede quitarlas o añadir fire_weather por nivel)
+#   notify: false                         registrar pero no enviar mensajes
+#   query_geojson: geometría simplificada para consultar APIs (debe contener a la del área);
+#                  el filtrado final se hace siempre con la geometría exacta
+#   channels: [telegram, email]           canales por los que se avisa esta área
+exclusive_areas: true
+
 areas:
-  - id: ejemplo
-    name: "Área de ejemplo (cámbiela)"
-    geojson: "areas/ejemplo.geojson"
-    # bbox: [-63.4, -10.4, -62.6, -9.6]
-    # channels: [telegram, whatsapp]   # opcional: limitar canales para esta área
+  # --- Nivel PRIORITARIO -------------------------------------------------------
+  # BTMM = unión de las ASP P28 Los Quetzales, B08 Cerro Las Vueltas,
+  # P24 Tapantí-Macizo de la Muerte, R07 Río Macho y R03 Los Santos, más una franja
+  # exterior de 1500 m (calculada en CRTM05/EPSG:5367). Fuente: capa de ASP con
+  # atributos de 2019-11-19 (ver areas/BTMM_LEEME.txt).
+  - id: cr-prioritaria
+    name: "BTMM + franja de 1500 m (Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas – Los Santos)"
+    level: PRIORITARIA
+    priority: 1
+    geojson: "areas/cr-btmm-buffer-1500m.geojson"
+    sources: [firms, gfw, fire_weather]
+
+  # --- Nivel INTERMEDIO --------------------------------------------------------
+  # Todas las ASP de Costa Rica (SINAC 2023, incluye partes marinas). Lo que cae en
+  # la zona prioritaria se avisa allí (exclusive_areas).
+  - id: cr-intermedia
+    name: "Áreas silvestres protegidas de Costa Rica (SINAC 2023)"
+    level: INTERMEDIA
+    priority: 2
+    geojson: "areas/cr-asp-sinac-2023.geojson"
+    query_geojson: "areas/costa-rica-consulta.geojson"   # GFW: solo tierra firme; se filtra con las ASP
+    sources: [firms, gfw, fire_weather]
+
+  # --- Nivel BAJO --------------------------------------------------------------
+  # Resto del territorio terrestre (incluye islas e Isla del Coco). Nada fuera de
+  # Costa Rica: se filtra con el límite terrestre IGN 1:5000 (limiteprovincial_5k
+  # disuelto; ver areas/CR_CAPAS_OFICIALES_METADATOS.txt).
+  - id: costa-rica
+    name: "Costa Rica (resto del país)"
+    level: BAJA
+    priority: 3
+    geojson: "areas/cr-limite-terrestre-ign.geojson"
+    # Geometría de consulta para GFW (1156 vértices): contiene al límite con >= 300 m de margen.
+    query_geojson: "areas/costa-rica-consulta.geojson"
+    sources: [firms, gfw, fire_weather]
 
 sources:
   firms:                       # NASA FIRMS – focos activos (incendios)
@@ -27,38 +97,35 @@ sources:
     map_key: "${FIRMS_MAP_KEY}"  # gratis: https://firms.modaps.eosdis.nasa.gov/api/map_key/  (sin clave: CSV global 24 h)
     products: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT]
     day_range: 2               # días hacia atrás en cada consulta (1-10); el estado evita duplicados
-    min_confidence: nominal    # low | nominal | high
-    min_frp: 0                 # potencia radiativa mínima (MW); 0 = sin filtro
+    min_confidence: nominal    # low | nominal | high   (ajustes.yaml lo reemplaza)
+    min_frp: 0                 # potencia radiativa mínima (MW); 0 = sin filtro (ajustes.yaml)
     exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
 
   gfw:                         # Global Forest Watch – alertas de deforestación/perturbación
     enabled: auto              # se activa si existe GFW_API_KEY
     api_key: "${GFW_API_KEY}"
-    lookback_days: 45          # las alertas se publican con retraso: se revisa una ventana amplia
+    lookback_days: 45          # ventana de revisión (las alertas se publican con retraso); ajustes.yaml
     datasets:
       - id: gfw_integrated_alerts   # GLAD-L + GLAD-S2 + RADD
-        min_confidence: high        # nominal | high | highest
+        min_confidence: high        # nominal | high | highest (ajustes.yaml)
       - id: umd_glad_dist_alerts    # DIST-ALERT (todas las coberturas vegetales)
         min_confidence: high
 
-  fire_weather:                # Riesgo meteorológico (Open-Meteo, sin clave)
+  fire_weather:                # Pronóstico de riesgo meteorológico de incendio (Open-Meteo, sin clave)
     enabled: true
-    forecast_hours: 48
-    sample_points: 4           # puntos de muestreo dentro del área
-    levels:                    # umbrales del índice de Fosberg (FFWI)
-      alto: 50
-      muy alto: 75
+    # forecast_days y levels (umbrales FFWI) se ajustan en ajustes.yaml.
+    grid_km: 15                # rejilla nacional de puntos de pronóstico
+    grid_within: [costa-rica]  # solo puntos en tierra firme (límite terrestre IGN)
+    fine_grid_km: 5            # rejilla más fina en...
+    fine_grid_areas: [cr-prioritaria]
+    refresh_hours: 3           # el pronóstico se reutiliza (state/forecast.json) durante estas horas
+    max_stale_hours: 24        # si Open-Meteo falla, usar la última copia mientras sea más reciente que esto
 
 notifiers:
   telegram:
     enabled: auto
     bot_token: "${TELEGRAM_BOT_TOKEN}"
     chat_id: "${TELEGRAM_CHAT_ID}"          # uno o varios separados por comas (grupo: número negativo)
-  whatsapp:
-    enabled: auto
-    gateway_url: "${WA_GATEWAY_URL}"        # p. ej. http://whatsapp:3000 (docker compose)
-    token: "${WA_GATEWAY_TOKEN}"
-    to: "${WA_GROUP_JID}"                   # JID del grupo, p. ej. 120363012345678901@g.us
   email:
     enabled: auto
     smtp_host: "${SMTP_HOST}"

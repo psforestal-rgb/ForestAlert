@@ -71,3 +71,25 @@ def test_fields_fallback_and_http_error(fake_http):
 def test_rejects_sql_injection_in_field_names():
     with pytest.raises(ValueError):
         GfwSource({"api_key": "K", "datasets": [{"id": "x; DROP"}]}, http=None)
+
+
+def test_query_cache_per_run(fake_http):
+    calls = []
+
+    def query(url, kw):
+        calls.append(1)
+        return FakeResponse(json_data={"status": "success", "data": []})
+
+    http = fake_http({
+        ("GET", f"{BASE}/dataset/gfw_integrated_alerts/latest/fields"): FakeResponse(json_data={"data": []}),
+        ("POST", f"{BASE}/dataset/gfw_integrated_alerts/latest/query/json"): query,
+    })
+    src = GfwSource({"api_key": "K", "datasets": ["gfw_integrated_alerts"]}, http)
+    a1, a2 = area(), area()
+    a2.id = "otra"
+    src.fetch(a1)
+    src.fetch(a2)          # misma geometría: no repite la consulta
+    assert len(calls) == 1
+    src.begin_run()
+    src.fetch(a1)
+    assert len(calls) == 2

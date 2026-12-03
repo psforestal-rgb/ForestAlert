@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ForestAlert · Mapa de alertas</title>
+  <meta name="description" content="Incendios (NASA FIRMS), deforestación (Global Forest Watch) y pronóstico de riesgo de incendio (Open-Meteo).">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2c2 6 9 9 9 17a9 9 0 0 1-18 0c0-5 3-7 4-11 1 3 2 4 3 4 0-4 0-7 2-10z' fill='%23e8590c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🔥</span>
+      <div>
+        <h1>ForestAlert</h1>
+        <p id="updated" class="muted">Cargando datos…</p>
+      </div>
+    </div>
+    <div id="chips" class="chips" aria-label="Estado de las fuentes"></div>
+    <button id="panel-toggle" class="btn ghost" type="button" aria-controls="panel" aria-expanded="true">Panel</button>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="layout">
+    <div id="map" role="region" aria-label="Mapa"></div>
+
+    <aside id="panel" class="panel" aria-label="Panel de control">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="activas" type="button">Activas <span class="count" id="n-activas"></span></button>
+        <button role="tab" data-tab="mapa" type="button">Mapa</button>
+        <button role="tab" data-tab="incendios" type="button">Incendios <span class="count" id="n-incendios"></span></button>
+        <button role="tab" data-tab="deforestacion" type="button">Deforestación <span class="count" id="n-deforestacion"></span></button>
+        <button role="tab" data-tab="riesgo" type="button">Riesgo</button>
+        <button role="tab" data-tab="ajustes" type="button">Ajustes</button>
+      </nav>
+
+      <!-- ACTIVAS: todas las alertas vigentes juntas -->
+      <section class="tabpanel" data-panel="activas" role="tabpanel" hidden>
+        <p id="act-summary" class="act-summary"></p>
+        <div id="act-types" class="check-row">
+          <label class="check"><input type="checkbox" value="fire"> 🔥 Incendios <span class="count" id="act-n-fire"></span></label>
+          <label class="check"><input type="checkbox" value="defo"> 🌳 Deforestación <span class="count" id="act-n-defo"></span></label>
+          <label class="check"><input type="checkbox" value="risk"> ⚠️ Riesgo <span class="count" id="act-n-risk"></span></label>
+        </div>
+        <div class="list-head">
+          <button id="act-fit" class="btn" type="button">Ver todas en el mapa</button>
+          <label class="compact">Orden
+            <select id="act-sort">
+              <option value="nivel">nivel de prioridad</option>
+              <option value="reciente">más recientes</option>
+            </select>
+          </label>
+        </div>
+        <ol id="act-list" class="cards"></ol>
+        <p id="act-criteria" class="hint"></p>
+      </section>
+
+      <!-- MAPA: fondo, capas, filtros, estado -->
+      <section class="tabpanel" data-panel="mapa" role="tabpanel">
+        <h2>Mapa de fondo</h2>
+        <div id="basemaps" class="radio-list"></div>
+
+        <h2>Capas</h2>
+        <div id="overlays" class="check-list"></div>
+
+        <h2>Filtros</h2>
+        <div class="grid2">
+          <label>Incendios: periodo
+            <select id="f-fire-period"></select>
+          </label>
+          <label>Confianza mínima
+            <select id="f-fire-conf">
+              <option value="low">baja</option>
+              <option value="nominal">nominal</option>
+              <option value="high">alta</option>
+            </select>
+          </label>
+          <label>FRP mínimo (MW)
+            <input id="f-fire-frp" type="number" min="0" step="any" inputmode="decimal">
+          </label>
+          <label>Deforestación: periodo
+            <select id="f-defo-period"></select>
+          </label>
+        </div>
+        <fieldset class="inline">
+          <legend>Niveles</legend>
+          <div id="f-levels" class="check-row"></div>
+        </fieldset>
+
+        <h2>Estado de las fuentes</h2>
+        <ul id="status-list" class="status-list"></ul>
+
+        <h2>Sobre los datos</h2>
+        <ul class="notes">
+          <li><b>Incendios</b>: focos de calor de NASA FIRMS (VIIRS 375 m, MODIS 1 km). Pueden ser quemas agrícolas, industria o falsos positivos: verificar en campo.</li>
+          <li><b>Deforestación</b>: alertas integradas y DIST-ALERT de Global Forest Watch; la fecha es la de detección satelital y se publican con días de retraso.</li>
+          <li><b>Riesgo</b>: índice meteorológico de Fosberg (FFWI) con el pronóstico de Open-Meteo. Indica condiciones favorables a la propagación, no un incendio.</li>
+          <li>Coordenadas CRTM05 (EPSG:5367) y ASP calculadas con las capas oficiales (SINAC 2023, IGN). Los polígonos del mapa están simplificados solo para dibujarlos.</li>
+          <li><a id="download-json" href="data/alertas.json" download>Descargar los datos (JSON)</a></li>
+        </ul>
+      </section>
+
+      <!-- INCENDIOS -->
+      <section class="tabpanel" data-panel="incendios" role="tabpanel" hidden>
+        <div class="list-head">
+          <p id="fires-summary" class="muted"></p>
+          <label class="compact">Orden
+            <select id="fires-sort">
+              <option value="reciente">más recientes</option>
+              <option value="nivel">nivel de prioridad</option>
+              <option value="frp">mayor FRP</option>
+            </select>
+          </label>
+        </div>
+        <ol id="fires-list" class="cards"></ol>
+      </section>
+
+      <!-- DEFORESTACIÓN -->
+      <section class="tabpanel" data-panel="deforestacion" role="tabpanel" hidden>
+        <div class="list-head">
+          <p id="defo-summary" class="muted"></p>
+          <label class="compact">Orden
+            <select id="defo-sort">
+              <option value="reciente">más recientes</option>
+              <option value="nivel">nivel de prioridad</option>
+              <option value="tamano">más píxeles</option>
+            </select>
+          </label>
+        </div>
+        <ol id="defo-list" class="cards"></ol>
+      </section>
+
+      <!-- RIESGO -->
+      <section class="tabpanel" data-panel="riesgo" role="tabpanel" hidden>
+        <p id="risk-info" class="muted"></p>
+        <div id="risk-days" class="day-strip" role="group" aria-label="Día del pronóstico"></div>
+        <h2>Por nivel (día seleccionado)</h2>
+        <table class="table" id="risk-levels"></table>
+        <h2>Puntos con mayor riesgo</h2>
+        <ol id="risk-list" class="cards"></ol>
+      </section>
+
+      <!-- AJUSTES -->
+      <section class="tabpanel" data-panel="ajustes" role="tabpanel" hidden>
+        <p class="muted" id="aj-origin">Ajustes de las alertas (archivo <code>ajustes.yaml</code> del repositorio).</p>
+        <form id="aj-form" novalidate>
+          <fieldset>
+            <legend>🔥 Incendios (NASA FIRMS)</legend>
+            <label class="check"><input type="checkbox" name="incendios.activar"> Avisar incendios</label>
+            <div class="grid2">
+              <label>Confianza mínima
+                <select name="incendios.confianza_minima">
+                  <option value="low">baja</option><option value="nominal">nominal</option><option value="high">alta</option>
+                </select>
+              </label>
+              <label>FRP mínimo (MW)
+                <input name="incendios.frp_minimo" type="number" min="0" max="10000" step="any" required>
+              </label>
+              <label>Días en el mapa
+                <select name="incendios.dias_mapa">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>🌳 Deforestación (Global Forest Watch)</legend>
+            <label class="check"><input type="checkbox" name="deforestacion.activar"> Avisar deforestación</label>
+            <div class="grid2">
+              <label>Confianza mínima
+                <select name="deforestacion.confianza_minima">
+                  <option value="nominal">nominal</option><option value="high">alta</option><option value="highest">máxima</option>
+                </select>
+              </label>
+              <label>Días de revisión (7-180)
+                <input name="deforestacion.dias_revision" type="number" min="7" max="180" step="1" required>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>⚠️ Riesgo pronosticado (FFWI)</legend>
+            <label class="check"><input type="checkbox" name="riesgo.activar"> Avisar riesgo pronosticado</label>
+            <div class="grid2">
+              <label>Días vigilados (1-7)
+                <select name="riesgo.dias_pronostico">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option>
+                </select>
+              </label>
+              <label>Umbral ALTO
+                <input name="riesgo.umbral_alto" type="number" min="1" max="200" step="any" required>
+              </label>
+              <label>Umbral MUY ALTO
+                <input name="riesgo.umbral_muy_alto" type="number" min="1" max="200" step="any" required>
+              </label>
+            </div>
+            <div class="check-row">
+              <span>Avisar en:</span>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="PRIORITARIA"> PRIORITARIA</label>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="INTERMEDIA"> INTERMEDIA</label>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="BAJA"> BAJA</label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>📣 Enviar mensajes por nivel</legend>
+            <div class="check-row">
+              <label class="check"><input type="checkbox" name="avisar_niveles.PRIORITARIA"> PRIORITARIA</label>
+              <label class="check"><input type="checkbox" name="avisar_niveles.INTERMEDIA"> INTERMEDIA</label>
+              <label class="check"><input type="checkbox" name="avisar_niveles.BAJA"> BAJA</label>
+            </div>
+            <p class="hint">Un nivel desactivado no envía mensajes; el mapa lo sigue mostrando.</p>
+          </fieldset>
+
+          <p id="aj-error" class="error" role="alert" hidden></p>
+
+          <details id="gh-box" class="gh-box">
+            <summary>Guardar en GitHub</summary>
+            <p class="hint">Se necesita un <b>token de acceso fino</b> de GitHub limitado a este repositorio, con permisos
+              <i>Contents: Read and write</i> y <i>Actions: Read and write</i>.
+              <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Crear token</a>.
+              El token solo se envía a api.github.com.</p>
+            <label>Token
+              <input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+            </label>
+            <label class="check"><input id="gh-remember" type="checkbox"> Recordar en este navegador
+              <span class="hint">(no lo marque en equipos compartidos)</span></label>
+            <label class="check"><input id="gh-dispatch" type="checkbox" checked> Ejecutar y actualizar el mapa al guardar</label>
+            <div class="btn-row">
+              <button id="gh-save" class="btn primary" type="button">Guardar ajustes</button>
+              <button id="gh-run" class="btn" type="button">Actualizar ahora</button>
+            </div>
+          </details>
+          <div class="btn-row">
+            <button id="aj-reload" class="btn ghost" type="button">Recargar desde GitHub</button>
+            <button id="aj-copy" class="btn ghost" type="button">Copiar YAML</button>
+            <a id="aj-edit" class="btn ghost" target="_blank" rel="noopener" hidden>Editar en GitHub</a>
+          </div>
+          <p id="aj-msg" class="msg" role="status" aria-live="polite"></p>
+        </form>
+
+        <h2>Qué se avisa ahora</h2>
+        <p class="hint">Según la última ejecución.</p>
+        <table class="table" id="aj-areas"></table>
+      </section>
+    </aside>
+  </main>
+
+  <script src="vendor/leaflet.js"></script>
+  <script src="vendor/js-yaml.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

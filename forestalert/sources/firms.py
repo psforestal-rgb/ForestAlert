@@ -4,8 +4,11 @@ Con MAP_KEY (gratuita, https://firms.modaps.eosdis.nasa.gov/api/map_key/) se usa
 la API de área:
   /api/area/csv/{MAP_KEY}/{SOURCE}/{oeste,sur,este,norte}/{DAY_RANGE}
 
-Sin MAP_KEY se usan los CSV globales públicos de las últimas 24 h y se filtran
-localmente (descarga mayor, pero sin registro).
+Sin MAP_KEY se usan los CSV globales públicos (últimas 24 h, 48 h o 7 días) y
+se filtran localmente (descarga mayor, pero sin registro). En cada ejecución se
+descarga como mucho un archivo por producto: si ya se descargó uno que cubre
+más días (p. ej. el de 7 días para el mapa), los demás periodos se obtienen de
+él filtrando por la hora de adquisición.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..geo import Area, haversine_km
@@ -26,13 +29,23 @@ API_BASE = "https://firms.modaps.eosdis.nasa.gov"
 
 DEFAULT_PRODUCTS = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT"]
 
-# CSV globales de 24 h (sin clave). Se usan solo si no hay MAP_KEY.
-PUBLIC_24H = {
-    "MODIS_NRT": f"{API_BASE}/data/active_fire/modis-c6.1/csv/MODIS_C6_1_Global_24h.csv",
-    "VIIRS_SNPP_NRT": f"{API_BASE}/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv",
-    "VIIRS_NOAA20_NRT": f"{API_BASE}/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv",
-    "VIIRS_NOAA21_NRT": f"{API_BASE}/data/active_fire/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Global_24h.csv",
+# CSV globales públicos (sin clave). Se usan solo si no hay MAP_KEY.
+_PUBLIC_FILES = {
+    "MODIS_NRT": ("modis-c6.1", "MODIS_C6_1_Global"),
+    "VIIRS_SNPP_NRT": ("suomi-npp-viirs-c2", "SUOMI_VIIRS_C2_Global"),
+    "VIIRS_NOAA20_NRT": ("noaa-20-viirs-c2", "J1_VIIRS_C2_Global"),
+    "VIIRS_NOAA21_NRT": ("noaa-21-viirs-c2", "J2_VIIRS_C2_Global"),
 }
+PUBLIC_WINDOWS = ((1, "24h"), (2, "48h"), (7, "7d"))  # (días que cubre, sufijo del archivo)
+MAX_PUBLIC_DAYS = 7
+
+
+def public_url(product: str, window: str) -> str:
+    folder, prefix = _PUBLIC_FILES[product]
+    return f"{API_BASE}/data/active_fire/{folder}/csv/{prefix}_{window}.csv"
+
+
+PUBLIC_24H = {p: public_url(p, "24h") for p in _PUBLIC_FILES}
 
 CONF_RANK = {"low": 0, "nominal": 1, "high": 2}
 _VIIRS_CONF = {"l": "low", "low": "low", "n": "nominal", "nominal": "nominal", "h": "high", "high": "high"}
@@ -120,7 +133,7 @@ def parse_csv(text: str, product: str) -> list[Event]:
 class FirmsSource:
     name = "firms"
 
-    def __init__(self, cfg: dict[str, Any], http: Http) -> None:
+    def __init__(self, cfg: dict[str, Any], http: Http, now: datetime | None = None) -> None:
         self.http = http
         self.map_key = (cfg.get("map_key") or "").strip()
         self.products = [str(p) for p in (cfg.get("products") or DEFAULT_PRODUCTS)]
@@ -133,12 +146,29 @@ class FirmsSource:
         for item in cfg.get("exclude_points") or []:
             lat, lon, radius = (float(x) for x in item)
             self.exclude.append((lat, lon, radius))
-        self._public_cache: dict[str, list[Event]] = {}
+        self._now = now
+        # Caché por ejecución: CSV públicos por (producto, días del archivo) y
+        # consultas de la API por (producto, bbox, días).
+        self._public_cache: dict[tuple[str, int], list[Event]] = {}
+        self._api_cache: dict[tuple[str, tuple[float, ...], int], list[Event]] = {}
         if not self.map_key:
-            unknown = [p for p in self.products if p not in PUBLIC_24H]
+            unknown = [p for p in self.products if p not in _PUBLIC_FILES]
             if unknown:
-                raise ValueError(f"Sin MAP_KEY solo se admiten {sorted(PUBLIC_24H)}; sobran {unknown}")
-            log.warning("FIRMS sin MAP_KEY: se usarán los CSV globales de 24 h (descarga grande)")
+                raise ValueError(f"Sin MAP_KEY solo se admiten {sorted(_PUBLIC_FILES)}; sobran {unknown}")
+            if self.day_range > MAX_PUBLIC_DAYS:
+                log.warning("FIRMS sin MAP_KEY: day_range %d > %d; se usan %d días", self.day_range,
+                            MAX_PUBLIC_DAYS, MAX_PUBLIC_DAYS)
+                self.day_range = MAX_PUBLIC_DAYS
+            log.warning("FIRMS sin MAP_KEY: se usarán los CSV globales públicos (descarga grande)")
+
+    @property
+    def mode(self) -> str:
+        return "API de área (MAP_KEY)" if self.map_key else "CSV globales públicos (sin MAP_KEY)"
+
+    def begin_run(self) -> None:
+        # Los CSV y las consultas se descargan una vez por ejecución (no entre ciclos).
+        self._public_cache.clear()
+        self._api_cache.clear()
 
     def check_key(self) -> dict[str, Any]:
         if not self.map_key:
@@ -150,21 +180,50 @@ class FirmsSource:
         except ValueError:
             return {"respuesta": r.text[:300]}
 
-    def _fetch_area(self, area: Area, product: str) -> list[Event]:
-        w, s, e, n = area.bbox
-        url = f"{API_BASE}/api/area/csv/{self.map_key}/{product}/{w},{s},{e},{n}/{self.day_range}"
-        r = self.http.get(url)
-        if r.status_code != 200:
-            raise RuntimeError(f"FIRMS {product}: HTTP {r.status_code}: {r.text[:200]!r}")
-        return parse_csv(r.text, product)
-
-    def _fetch_public(self, product: str) -> list[Event]:
-        if product not in self._public_cache:
-            r = self.http.get(PUBLIC_24H[product])
+    def _fetch_bbox(self, bbox: tuple[float, float, float, float], product: str, days: int) -> list[Event]:
+        key = (product, tuple(bbox), days)
+        if key not in self._api_cache:
+            w, s, e, n = bbox
+            url = f"{API_BASE}/api/area/csv/{self.map_key}/{product}/{w},{s},{e},{n}/{days}"
+            r = self.http.get(url)
             if r.status_code != 200:
-                raise RuntimeError(f"FIRMS público {product}: HTTP {r.status_code}")
-            self._public_cache[product] = parse_csv(r.text, product)
-        return self._public_cache[product]
+                raise RuntimeError(f"FIRMS {product}: HTTP {r.status_code}: {r.text[:200]!r}")
+            self._api_cache[key] = parse_csv(r.text, product)
+        return self._api_cache[key]
+
+    def _fetch_area(self, area: Area, product: str) -> list[Event]:
+        return self._fetch_bbox(area.bbox, product, self.day_range)
+
+    def _fetch_public(self, product: str, days: int | None = None) -> list[Event]:
+        """Detecciones del CSV global que cubren `days` días (por defecto day_range)."""
+        days = min(MAX_PUBLIC_DAYS, max(1, int(days or self.day_range)))
+        # ¿Hay ya en caché un archivo que cubra el periodo? Se usa el más pequeño.
+        cached = sorted(wd for (p, wd) in self._public_cache if p == product and wd >= days)
+        if cached:
+            wd = cached[0]
+            events = self._public_cache[(product, wd)]
+            if wd == days:
+                return events
+            # Archivo más largo: se recorta por hora de adquisición.
+            now = self._now or datetime.now(timezone.utc)
+            since = now - timedelta(days=days)
+            return [e for e in events if e.when is None or e.when >= since]
+        wd, suffix = next((d, sfx) for d, sfx in PUBLIC_WINDOWS if d >= days)
+        r = self.http.get(public_url(product, suffix))
+        if r.status_code != 200:
+            raise RuntimeError(f"FIRMS público {product} ({suffix}): HTTP {r.status_code}")
+        events = parse_csv(r.text, product)
+        if not events:
+            # Un archivo GLOBAL vacío indica que el producto no está publicando
+            # (satélite o procesamiento detenido), no que no haya fuegos.
+            log.warning("FIRMS %s: el archivo global (%s) no contiene detecciones; producto sin datos", product, suffix)
+        self._public_cache[(product, wd)] = events
+        if wd == days:
+            return events
+        return self._fetch_public(product, days)
+
+    def _excluded(self, ev: Event) -> bool:
+        return any(haversine_km(ev.lat, ev.lon, lat, lon) <= radius for lat, lon, radius in self.exclude)
 
     def _keep(self, ev: Event, area: Area) -> bool:
         if not area.contains(ev.lat, ev.lon):
@@ -174,10 +233,7 @@ class FirmsSource:
         frp = ev.attrs.get("frp")
         if self.min_frp > 0 and (frp is None or frp < self.min_frp):
             return False
-        for lat, lon, radius in self.exclude:
-            if haversine_km(ev.lat, ev.lon, lat, lon) <= radius:
-                return False
-        return True
+        return not self._excluded(ev)
 
     def fetch(self, area: Area) -> tuple[list[Event], list[str]]:
         events: list[Event] = []
@@ -190,4 +246,26 @@ class FirmsSource:
                 errors.append(f"FIRMS {product}: {exc}")
                 continue
             events.extend(ev for ev in raw if self._keep(ev, area))
+        return events, errors
+
+    def fetch_window(self, bbox: tuple[float, float, float, float], days: int) -> tuple[list[Event], list[str]]:
+        """Todas las detecciones de `days` días dentro del bbox (para el mapa).
+
+        No aplica los filtros de aviso (confianza, FRP): el mapa los aplica en
+        pantalla. Sí descarta los puntos de exclude_points (fuentes fijas).
+        """
+        days = max(1, min(MAX_PUBLIC_DAYS if not self.map_key else 10, int(days)))
+        w, s, e, n = bbox
+        events: list[Event] = []
+        errors: list[str] = []
+        for product in self.products:
+            try:
+                raw = self._fetch_bbox(bbox, product, days) if self.map_key else self._fetch_public(product, days)
+            except Exception as exc:  # noqa: BLE001
+                log.error("FIRMS %s (mapa): %s", product, exc)
+                errors.append(f"FIRMS {product}: {exc}")
+                continue
+            events.extend(
+                ev for ev in raw if w <= ev.lon <= e and s <= ev.lat <= n and not self._excluded(ev)
+            )
         return events, errors

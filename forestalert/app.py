@@ -6,14 +6,17 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .config import Config, as_bool
+from .dashboard import DashboardBuilder, copy_static, write_site
 from .geo import Area
 from .http import Http
 from .messages import Formatter
 from .models import Event, Message
 from .notifiers import Notifier, build_notifiers
+from .protected import ProtectedAreas
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
@@ -23,6 +26,7 @@ log = logging.getLogger(__name__)
 
 SOURCE_CLASSES = {"firms": FirmsSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
 BOOTSTRAP_SOURCES = {"firms", "gfw"}  # el riesgo meteorológico se avisa siempre
+POINT_SOURCES = {"firms", "gfw"}  # fuentes con detecciones puntuales
 
 
 @dataclass
@@ -31,13 +35,17 @@ class RunReport:
     new_events: int = 0
     source_errors: list[str] = field(default_factory=list)
     delivery_errors: list[str] = field(default_factory=list)
+    site_error: str | None = None
 
     @property
     def exit_code(self) -> int:
-        # 2 = alguna alerta no pudo entregarse por algún canal. Los fallos de
-        # fuentes (caídas temporales de las APIs) se registran y, si
-        # notify_errors=true, se avisan una vez al día, sin marcar error de salida.
-        return 2 if self.delivery_errors else 0
+        # 2 = alguna alerta no pudo entregarse por algún canal; 3 = no se pudo generar
+        # la página. Los fallos de fuentes (caídas temporales de las APIs) se
+        # registran y, si notify_errors=true, se avisan una vez al día, sin marcar
+        # error de salida.
+        if self.delivery_errors:
+            return 2
+        return 3 if self.site_error else 0
 
 
 def build_sources(cfg: Config, http: Http) -> list[Any]:
@@ -65,9 +73,23 @@ class App:
         self.notifiers: dict[str, Notifier] = (
             notifiers if notifiers is not None else build_notifiers(cfg.raw.get("notifiers") or {}, self.http)
         )
-        self.fmt = Formatter(cfg.timezone, cfg.max_items_per_message)
+        pa_cfg = cfg.section("protected_areas")
+        protected = ProtectedAreas.from_config(pa_cfg, cfg.base_dir) if pa_cfg.get("layers") else None
+        self.fmt = Formatter(
+            cfg.timezone,
+            cfg.max_items_per_message,
+            protected=protected,
+            show_crtm05=as_bool(cfg.raw.get("show_crtm05"), False),
+        )
         self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
         self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
+        for src in self.sources:
+            if hasattr(src, "prepare"):
+                cache = cfg.section("sources", src.name).get("cache_file")
+                cache_path = Path(cache) if cache else cfg.state_file.parent / "forecast.json"
+                if not cache_path.is_absolute():
+                    cache_path = cfg.base_dir / cache_path
+                src.prepare(cfg.areas, cfg.exclusive_areas, cfg.timezone, cache_path)
 
     # ------------------------------------------------------------------ envío
     def deliver(self, area: Area | None, msg: Message, report: RunReport, dry_run: bool) -> bool:
@@ -101,8 +123,8 @@ class App:
         fires = [e for e in events if e.kind == "fire"]
         defo = [e for e in events if e.kind == "deforestation"]
         weather = [e for e in events if e.kind == "fire_weather"]
-        for ev in weather:
-            msgs.append(self.fmt.fire_weather_message(area, ev))
+        if weather:
+            msgs.append(self.fmt.fire_weather_message(area, weather))
         if fires:
             msgs.append(self.fmt.fire_message(area, fires, self.cluster_km))
         if defo:
@@ -110,32 +132,79 @@ class App:
         return msgs
 
     # -------------------------------------------------------------- ejecución
-    def run_once(self, dry_run: bool = False) -> RunReport:
+    def _begin_run(self, dry_run: bool) -> None:
+        for src in self.sources:
+            if hasattr(src, "begin_run"):
+                src.begin_run()
+            if hasattr(src, "persist_cache"):
+                src.persist_cache = not dry_run
+
+    def run_once(self, dry_run: bool = False, site_dir: Path | None = None) -> RunReport:
+        """Una ejecución: alertas y, si se indica site_dir, la página web."""
         report = RunReport()
+        self._begin_run(dry_run)
+        builder = DashboardBuilder(self) if site_dir is not None else None
+        if builder is not None:
+            # Antes de las alertas: sin MAP_KEY, las alertas reutilizan el CSV del mapa.
+            try:
+                builder.collect_fires()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Página: no se pudieron obtener los incendios del mapa")
+                builder.add_errors("firms", [str(exc)])
         state = State(self.cfg.state_file, self.cfg.retention_days)
         pruned = state.prune()
         if pruned:
             log.info("Estado: %d registros antiguos eliminados", pruned)
         try:
-            for area in self.cfg.areas:
-                self._run_area(area, state, report, dry_run)
+            # Primero las áreas de mayor prioridad (1 = máxima).
+            for area in sorted(self.cfg.areas, key=lambda a: a.priority):
+                self._run_area(area, state, report, dry_run, builder)
         finally:
             if not dry_run:
                 state.save()
+        if builder is not None:
+            self._write_site(builder, site_dir, report)
         return report
 
-    def _run_area(self, area: Area, state: State, report: RunReport, dry_run: bool) -> None:
+    def build_site(self, site_dir: Path) -> RunReport:
+        """Solo la página (sin alertas ni estado): útil para verla en local."""
+        report = RunReport()
+        self._begin_run(dry_run=True)
+        builder = DashboardBuilder(self)
+        builder.collect_fires()
+        self._write_site(builder, site_dir, report)
+        return report
+
+    def _write_site(self, builder: DashboardBuilder, site_dir: Path, report: RunReport) -> None:
+        try:
+            builder.collect_deforestation()
+            static = self.cfg.raw.get("site_static") or "site"
+            static_dir = Path(static) if Path(static).is_absolute() else self.cfg.base_dir / static
+            copy_static(static_dir, site_dir)
+            write_site(builder, site_dir)
+        except Exception as exc:  # noqa: BLE001 - las alertas ya se procesaron
+            log.exception("No se pudo generar la página web")
+            report.site_error = str(exc)
+
+    def _run_area(
+        self, area: Area, state: State, report: RunReport, dry_run: bool, builder: DashboardBuilder | None = None
+    ) -> None:
         to_notify: list[Event] = []
         to_mark: list[str] = []
         bootstrap_counts: dict[str, int] = {}
         area_errors: list[str] = []
         for src in self.sources:
+            if not area.uses_source(src.name):
+                continue
             try:
                 events, errors = src.fetch(area)
             except Exception as exc:  # noqa: BLE001
                 events, errors = [], [f"{src.name}: {exc}"]
                 log.exception("Fuente %s falló en %s", src.name, area.id)
             area_errors.extend(errors)
+            if builder is not None:
+                builder.add_errors(src.name, errors)
+            events = self._drop_owned_by_higher_priority(area, src.name, events)
             uniq: dict[str, Event] = {}
             for e in events:
                 uniq.setdefault(e.key, e)
@@ -159,6 +228,15 @@ class App:
             to_notify.extend(new)
 
         report.source_errors.extend(f"[{area.id}] {e}" for e in area_errors)
+
+        if not area.notify:
+            # Nivel silenciado en los ajustes: se registra lo detectado para que, al
+            # reactivarlo, no se envíe en bloque lo ya ocurrido.
+            if not dry_run:
+                state.mark(to_mark + [e.key for e in to_notify])
+            if to_notify:
+                log.info("Área %s silenciada: %d evento(s) registrados sin avisar", area.id, len(to_notify))
+            return
         report.new_events += len(to_notify)
 
         if to_mark and not dry_run:
@@ -176,6 +254,20 @@ class App:
             if not state.is_seen(day_key):
                 if self.deliver(area, self.fmt.error_message(area.id, area_errors), report, dry_run):
                     state.mark([day_key])
+
+    def _drop_owned_by_higher_priority(self, area: Area, source_name: str, events: list[Event]) -> list[Event]:
+        """Con exclusive_areas, una detección se avisa solo en el área de mayor
+        prioridad que la contiene (y que vigila esa misma fuente), para que un
+        foco dentro de la zona prioritaria no se repita en la zona general."""
+        if not self.cfg.exclusive_areas or source_name not in POINT_SOURCES:
+            return events
+        higher = [
+            a for a in self.cfg.areas
+            if a.id != area.id and a.priority < area.priority and a.uses_source(source_name)
+        ]
+        if not higher:
+            return events
+        return [e for e in events if not any(h.contains(e.lat, e.lon) for h in higher)]
 
     def loop(self, interval_s: int) -> None:
         interval_s = max(300, int(interval_s))

@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -50,3 +51,42 @@ def test_multipolygon_parsing():
 def test_area_requires_geometry(tmp_path):
     with pytest.raises(ValueError):
         Area.from_config({"id": "x"}, tmp_path)
+
+
+def test_overlapping_polygons_are_a_union(tmp_path):
+    # Dos polígonos solapados (como ASP superpuestas): el solape debe contar como dentro.
+    gj = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]}},
+        {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [[[1, 1], [3, 1], [3, 3], [1, 3], [1, 1]]]}},
+    ]}
+    (tmp_path / "o.geojson").write_text(json.dumps(gj))
+    area = Area.from_config({"id": "o", "geojson": "o.geojson"}, tmp_path)
+    assert area.contains(1.5, 1.5)  # en ambos
+    assert area.contains(0.5, 0.5) and area.contains(2.5, 2.5)
+    assert not area.contains(2.5, 0.5)
+
+
+def test_geometrycollection_ignores_lines():
+    gj = {"type": "GeometryCollection", "geometries": [
+        {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]},
+        {"type": "LineString", "coordinates": [[0, 0], [5, 5]]},
+    ]}
+    assert len(polygons_from_geojson(gj)) == 1
+
+
+def test_polygon_index_matches_ray_casting():
+    import random
+
+    from forestalert.geo import PolygonIndex
+
+    random.seed(4)
+    ring = [(math.cos(t) * (1 + 0.3 * math.sin(7 * t)), math.sin(t) * (1 + 0.3 * math.sin(7 * t)))
+            for t in [2 * math.pi * i / 500 for i in range(500)]]
+    ring.append(ring[0])
+    hole = [(0.2 * math.cos(t), 0.2 * math.sin(t)) for t in [2 * math.pi * i / 50 for i in range(50)]]
+    hole.append(hole[0])
+    poly = [ring, hole]
+    idx = PolygonIndex([poly])
+    for _ in range(5000):
+        x, y = random.uniform(-1.5, 1.5), random.uniform(-1.5, 1.5)
+        assert idx.contains(x, y) == point_in_polygon(x, y, poly)

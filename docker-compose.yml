@@ -1,9 +1,7 @@
-# Autoalojamiento (PC, Raspberry Pi o VM gratuita). Necesario para WhatsApp,
-# porque la sesión de WhatsApp debe permanecer conectada.
+# Autoalojamiento (PC, Raspberry Pi o VM gratuita), alternativa a GitHub Actions.
 #
 #   cp .env.example .env   # y rellenar
-#   docker compose --profile whatsapp up -d --build
-#   docker compose logs -f whatsapp   # escanear el QR la primera vez
+#   docker compose up -d --build
 services:
   forestalert:
     build: .
@@ -12,17 +10,5 @@ services:
     volumes:
       - ./state:/app/state
       - ./config.yaml:/app/config.yaml:ro
+      - ./ajustes.yaml:/app/ajustes.yaml:ro
       - ./areas:/app/areas:ro
-
-  whatsapp:
-    build: ./whatsapp-gateway
-    profiles: ["whatsapp"]
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      WA_GATEWAY_HOST: 0.0.0.0
-      WA_AUTH_DIR: /data/auth
-    volumes:
-      - ./data/whatsapp:/data
-    ports:
-      - "127.0.0.1:3000:3000"   # solo accesible desde la propia máquina (para /groups)

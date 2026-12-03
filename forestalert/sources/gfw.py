@@ -13,6 +13,7 @@ indiquen en la configuración (date_field / confidence_field).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -113,6 +114,12 @@ class GfwSource:
             )
         self._today = today
         self._fields_cache: dict[str, tuple[str, str | None]] = {}
+        # Caché por ejecución: varias áreas con la misma geometría de consulta
+        # (p. ej. todo el país) hacen una sola petición por dataset.
+        self._query_cache: dict[tuple[str, str], list[dict[str, Any]] | Exception] = {}
+
+    def begin_run(self) -> None:
+        self._query_cache.clear()
 
     @property
     def headers(self) -> dict[str, str]:
@@ -150,10 +157,23 @@ class GfwSource:
         return f"SELECT {', '.join(cols)} FROM {self.table} WHERE {date_f} >= '{since.isoformat()}'"
 
     def query(self, ds: dict[str, Any], area: Area) -> list[dict[str, Any]]:
+        geometry = area.geojson_geometry()
+        key = (ds["id"], json.dumps(geometry, sort_keys=True))
+        if key not in self._query_cache:
+            try:
+                self._query_cache[key] = self._query(ds, geometry)
+            except Exception as exc:  # noqa: BLE001 - también se cachea el fallo
+                self._query_cache[key] = exc
+        cached = self._query_cache[key]
+        if isinstance(cached, Exception):
+            raise cached
+        return cached
+
+    def _query(self, ds: dict[str, Any], geometry: dict[str, Any]) -> list[dict[str, Any]]:
         date_f, conf_f = self._resolve_fields(ds)
         today = self._today or datetime.now(timezone.utc).date()
         since = today - timedelta(days=self.lookback_days)
-        body = {"sql": self.build_sql(date_f, conf_f, since), "geometry": area.geojson_geometry()}
+        body = {"sql": self.build_sql(date_f, conf_f, since), "geometry": geometry}
         url = f"{API_BASE}/dataset/{ds['id']}/{ds['version']}/query/json"
         r = self.http.post(url, json=body, headers=self.headers)
         if r.status_code != 200:

@@ -6,6 +6,7 @@ ${NOMBRE} o ${NOMBRE:-valor_por_defecto} y se leen del entorno.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -14,7 +15,12 @@ from typing import Any
 
 import yaml
 
+from . import ajustes as ajustes_mod
 from .geo import Area
+
+log = logging.getLogger(__name__)
+
+KNOWN_SOURCES = set(ajustes_mod.SOURCES)
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -50,6 +56,9 @@ class Config:
     send_on_first_run: bool
     timezone: str
     max_items_per_message: int
+    exclusive_areas: bool = True
+    ajustes: dict[str, Any] | None = None  # ajustes.yaml validado (None si no existe)
+    ajustes_file: Path | None = None
 
     def section(self, *path: str) -> dict[str, Any]:
         node: Any = self.raw
@@ -67,6 +76,18 @@ def load_config(path: str | Path) -> Config:
     raw = _interpolate(raw)
     base_dir = path.parent
 
+    # Ajustes sencillos (ajustes.yaml junto a config.yaml, o la ruta de 'ajustes_file').
+    aj_value = os.environ.get("FORESTALERT_AJUSTES") or raw.get("ajustes_file") or "ajustes.yaml"
+    aj_file = Path(str(aj_value))
+    if not aj_file.is_absolute():
+        aj_file = base_dir / aj_file
+    aj = ajustes_mod.load(aj_file)
+    if aj is not None:
+        raw = ajustes_mod.apply(raw, aj)
+        log.info("Ajustes aplicados desde %s", aj_file)
+    elif raw.get("ajustes_file") or os.environ.get("FORESTALERT_AJUSTES"):
+        raise FileNotFoundError(f"No existe el archivo de ajustes {aj_file}")
+
     areas_cfg = raw.get("areas") or []
     if not areas_cfg:
         raise ValueError("Defina al menos un área en 'areas'")
@@ -75,6 +96,10 @@ def load_config(path: str | Path) -> Config:
     dup = {i for i in ids if ids.count(i) > 1}
     if dup:
         raise ValueError(f"IDs de área duplicados: {sorted(dup)}")
+    for a in areas:
+        unknown = set(a.sources or []) - KNOWN_SOURCES
+        if unknown:
+            raise ValueError(f"El área {a.id!r} usa fuentes desconocidas {sorted(unknown)}; opciones: {sorted(KNOWN_SOURCES)}")
 
     state_file = Path(raw.get("state_file") or "state/state.json")
     if not state_file.is_absolute():
@@ -89,4 +114,7 @@ def load_config(path: str | Path) -> Config:
         send_on_first_run=as_bool(raw.get("send_on_first_run"), False),
         timezone=str(raw.get("timezone") or "UTC"),
         max_items_per_message=max(1, int(raw.get("max_items_per_message", 10))),
+        exclusive_areas=as_bool(raw.get("exclusive_areas"), True),
+        ajustes=aj,
+        ajustes_file=aj_file if aj is not None else None,
     )

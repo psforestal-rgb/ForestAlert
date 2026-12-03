@@ -87,35 +87,6 @@ class TelegramNotifier(Notifier):
                     raise RuntimeError(f"Telegram {chat}: HTTP {r.status_code} {str(data or r.text)[:200]}")
 
 
-class WhatsAppNotifier(Notifier):
-    """Envía a través del gateway propio (carpeta whatsapp-gateway/, Baileys)."""
-
-    name = "whatsapp"
-    LIMIT = 4000
-
-    def __init__(self, cfg: dict[str, Any], http: Http) -> None:
-        self.http = http
-        self.url = (cfg.get("gateway_url") or "").rstrip("/")
-        self.token = (cfg.get("token") or "").strip()
-        self.targets = _list(cfg.get("to"))
-        if not self.url or not self.token or not self.targets:
-            raise ValueError("whatsapp necesita gateway_url, token y to (JID del grupo)")
-
-    def send(self, msg: Message) -> None:
-        body = "\n".join(msg.lines)
-        parts = split_text(body, self.LIMIT - len(msg.title) - 20)
-        for to in self.targets:
-            for i, part in enumerate(parts):
-                head = msg.title if i == 0 else f"{msg.title} ({i + 1}/{len(parts)})"
-                r = self.http.post(
-                    f"{self.url}/send",
-                    json={"to": to, "text": f"*{head}*\n\n{part}"},
-                    headers={"Authorization": f"Bearer {self.token}"},
-                )
-                if r.status_code != 200:
-                    raise RuntimeError(f"WhatsApp gateway {to}: HTTP {r.status_code} {r.text[:200]}")
-
-
 class EmailNotifier(Notifier):
     name = "email"
 
@@ -197,16 +168,20 @@ class DiscordNotifier(Notifier):
 
 REGISTRY = {
     "telegram": TelegramNotifier,
-    "whatsapp": WhatsAppNotifier,
     "email": EmailNotifier,
     "ntfy": NtfyNotifier,
     "discord": DiscordNotifier,
 }
 
 
+RETIRED = {"whatsapp", "callmebot"}
+
+
 def build_notifiers(cfg: dict[str, Any], http: Http) -> dict[str, Notifier]:
     out: dict[str, Notifier] = {}
     for name, ncfg in (cfg or {}).items():
+        if name in RETIRED:
+            raise ValueError(f"El canal {name!r} (WhatsApp) se retiró de ForestAlert: quite esa sección de 'notifiers'")
         if name not in REGISTRY:
             raise ValueError(f"Notificador desconocido: {name!r}. Opciones: {sorted(REGISTRY)}")
         ncfg = ncfg or {}
