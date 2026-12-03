@@ -217,3 +217,81 @@ def test_real_config_layers(tmp_path):
     assert areas["cr-prioritaria"]["geometry"]["type"] == "MultiPolygon"
     size = len(json.dumps(layers["asp.geojson"])) + len(json.dumps(layers["areas.geojson"]))
     assert size < 2_000_000  # ligeras para el navegador
+
+
+def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
+    from forestalert.dashboard import keep_previous_deforestation, load_previous_alerts, write_site
+
+    previous = {
+        "generado": "2026-12-03T20:22:59Z",
+        "deforestacion": {
+            "dias": 45,
+            "zonas": [{"id": 0}],
+            "puntos": [{"lat": 9.5, "lon": -83.7, "fecha": "2026-11-20"}],
+            "truncado": False,
+        },
+    }
+    payload = {
+        "repositorio": {"nombre": "dueno/repo"},
+        "deforestacion": {"dias": 45, "zonas": [], "puntos": [], "truncado": False},
+        "fuentes": {"gfw": {"estado": "error", "detalle": "gfw_integrated_alerts", "errores": ["HTTP 422"]}},
+        "incendios": {"puntos": []},
+        "riesgo": None,
+    }
+    kept = keep_previous_deforestation(payload, previous)
+    assert kept["deforestacion"]["puntos"][0]["lat"] == 9.5
+    assert kept["fuentes"]["gfw"]["conservado_desde"] == "2026-12-03T20:22:59Z"
+    assert "última publicación correcta" in kept["fuentes"]["gfw"]["detalle"]
+
+    again_payload = {
+        "deforestacion": {"dias": 45, "zonas": [], "puntos": [], "truncado": False},
+        "fuentes": {"gfw": {"estado": "error", "detalle": "gfw_integrated_alerts", "errores": ["HTTP 422"]}},
+    }
+    again_previous = {
+        "generado": "2026-12-03T22:42:53Z",
+        "deforestacion": previous["deforestacion"],
+        "fuentes": {"gfw": {"estado": "error", "conservado_desde": "2026-12-03T20:22:59Z"}},
+    }
+    again = keep_previous_deforestation(again_payload, again_previous)
+    assert again["fuentes"]["gfw"]["conservado_desde"] == "2026-12-03T20:22:59Z"
+    assert "2026-12-03T22:42:53Z" not in again["fuentes"]["gfw"]["detalle"]
+
+    fresh = keep_previous_deforestation(
+        {"deforestacion": {"puntos": []}, "fuentes": {"gfw": {"estado": "ok", "detalle": "x"}}},
+        previous,
+    )
+    assert fresh["deforestacion"]["puntos"] == []
+
+    partial = keep_previous_deforestation(
+        {"deforestacion": {"puntos": [{"lat": 8.0}]}, "fuentes": {"gfw": {"estado": "error", "detalle": "x"}}},
+        previous,
+    )
+    assert partial["deforestacion"]["puntos"] == [{"lat": 8.0}]
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "alertas.json").write_text(json.dumps(previous), encoding="utf-8")
+    assert load_previous_alerts(tmp_path, {"nombre": "dueno/repo"})["generado"] == "2026-12-03T20:22:59Z"
+
+    class Builder:
+        def build(self):
+            return {
+                "repositorio": None,
+                "deforestacion": {"dias": 45, "zonas": [], "puntos": [], "truncado": False},
+                "fuentes": {"gfw": {"estado": "error", "detalle": "gfw", "errores": ["HTTP 422"]}},
+                "incendios": {"puntos": []},
+                "riesgo": None,
+            }
+
+        def build_layers(self):
+            return {}
+
+    out = tmp_path / "site"
+    # El archivo anterior está en otro directorio: se siembra en la salida.
+    out.mkdir()
+    (out / "data").mkdir()
+    (out / "data" / "alertas.json").write_text(json.dumps(previous), encoding="utf-8")
+    written = write_site(Builder(), out)
+    saved = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert written["deforestacion"]["zonas"] == [{"id": 0}]
+    assert saved["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
+    assert saved["fuentes"]["gfw"]["estado"] == "error"
