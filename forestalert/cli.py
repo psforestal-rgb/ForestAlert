@@ -1,0 +1,150 @@
+"""Interfaz de línea de comandos.
+
+  python -m forestalert run          # una ejecución (ideal para cron / GitHub Actions)
+  python -m forestalert run --dry-run
+  python -m forestalert loop --interval 1800
+  python -m forestalert check        # valida configuración y claves
+  python -m forestalert test-notify  # envía un mensaje de prueba a todos los canales
+  python -m forestalert gfw-key      # crea una API key de Global Forest Watch
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import logging
+import os
+import sys
+
+from . import __version__
+from .app import App, build_sources
+from .config import load_config
+from .http import Http
+from .models import Message
+from .notifiers import build_notifiers
+from .sources.firms import FirmsSource
+from .sources.gfw import GfwSource, create_api_key
+
+
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def cmd_run(args) -> int:
+    app = App(load_config(args.config))
+    rep = app.run_once(dry_run=args.dry_run)
+    logging.info(
+        "Fin: %d eventos nuevos, %d mensajes enviados, %d errores de fuente, %d errores de envío",
+        rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
+    )
+    for e in rep.source_errors + rep.delivery_errors:
+        logging.warning("  %s", e)
+    return rep.exit_code
+
+
+def cmd_loop(args) -> int:
+    App(load_config(args.config)).loop(args.interval)
+    return 0
+
+
+def cmd_check(args) -> int:
+    cfg = load_config(args.config)
+    http = Http()
+    ok = True
+    print(f"Configuración OK: {len(cfg.areas)} área(s): " + ", ".join(f"{a.id} {a.bbox}" for a in cfg.areas))
+    try:
+        sources = build_sources(cfg, http)
+        print("Fuentes activas:", ", ".join(s.name for s in sources))
+    except Exception as exc:  # noqa: BLE001
+        print("ERROR en fuentes:", exc)
+        return 1
+    try:
+        notifiers = build_notifiers(cfg.raw.get("notifiers") or {}, http)
+        print("Canales activos:", ", ".join(notifiers) or "(ninguno: se imprimirá en consola)")
+    except Exception as exc:  # noqa: BLE001
+        print("ERROR en canales:", exc)
+        ok = False
+    for s in sources:
+        if isinstance(s, FirmsSource):
+            try:
+                print("FIRMS MAP_KEY:", json.dumps(s.check_key(), ensure_ascii=False))
+            except Exception as exc:  # noqa: BLE001
+                print("FIRMS MAP_KEY: no verificable:", exc)
+                ok = False
+        if isinstance(s, GfwSource):
+            for ds in s.datasets:
+                try:
+                    date_f, conf_f = s._resolve_fields(ds)
+                    print(f"GFW {ds['id']}: fecha={date_f} confianza={conf_f}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"GFW {ds['id']}: ERROR {exc}")
+                    ok = False
+    return 0 if ok else 1
+
+
+def cmd_test_notify(args) -> int:
+    cfg = load_config(args.config)
+    notifiers = build_notifiers(cfg.raw.get("notifiers") or {}, Http())
+    if not notifiers:
+        print("No hay canales activos en 'notifiers'.")
+        return 1
+    msg = Message(
+        title="🧪 Prueba de ForestAlert",
+        lines=["Si recibe este mensaje, el canal está bien configurado.", f"Versión {__version__}"],
+        area_id="test",
+    )
+    rc = 0
+    for name, n in notifiers.items():
+        try:
+            n.send(msg)
+            print(f"{name}: OK")
+        except Exception as exc:  # noqa: BLE001
+            print(f"{name}: ERROR {exc}")
+            rc = 1
+    return rc
+
+
+def cmd_gfw_key(args) -> int:
+    print("Cree antes una cuenta gratuita en https://www.globalforestwatch.org (Mi GFW).")
+    user = os.environ.get("GFW_USERNAME") or input("Email/usuario GFW: ").strip()
+    pwd = os.environ.get("GFW_PASSWORD") or getpass.getpass("Contraseña GFW: ")
+    org = input("Organización (texto libre): ").strip() or "Particular"
+    key = create_api_key(Http(), user, pwd, alias=args.alias, organization=org, email=user)
+    print("\nAPI key creada. Guárdela como secreto GFW_API_KEY:\n" + key)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="forestalert", description="Alertas de incendios y deforestación")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("-c", "--config", default=os.environ.get("FORESTALERT_CONFIG", "config.yaml"))
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="Una ejecución")
+    r.add_argument("--dry-run", action="store_true", help="Muestra los mensajes sin enviar ni guardar estado")
+    r.set_defaults(func=cmd_run)
+    lp = sub.add_parser("loop", help="Ejecución continua")
+    lp.add_argument("--interval", type=int, default=int(os.environ.get("FORESTALERT_INTERVAL", 1800)))
+    lp.set_defaults(func=cmd_loop)
+    sub.add_parser("check", help="Valida configuración y claves").set_defaults(func=cmd_check)
+    sub.add_parser("test-notify", help="Mensaje de prueba").set_defaults(func=cmd_test_notify)
+    g = sub.add_parser("gfw-key", help="Crea una API key de GFW")
+    g.add_argument("--alias", default="forestalert")
+    g.set_defaults(func=cmd_gfw_key)
+    args = p.parse_args(argv)
+    _setup_logging(args.verbose)
+    try:
+        return args.func(args)
+    except (ValueError, FileNotFoundError) as exc:
+        logging.error("%s", exc)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

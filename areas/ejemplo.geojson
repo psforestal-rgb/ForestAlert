@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "nombre": "Polígono de ejemplo (sustituir por su área)" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-63.4, -10.4], [-62.6, -10.4], [-62.6, -9.6], [-63.4, -9.6], [-63.4, -10.4]]]
+      }
+    }
+  ]
+}

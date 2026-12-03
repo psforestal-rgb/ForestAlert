@@ -1,0 +1,173 @@
+"""Geometría mínima sin dependencias: áreas por bbox o GeoJSON."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+EARTH_RADIUS_KM = 6371.0088
+
+Ring = list[tuple[float, float]]  # (lon, lat)
+Polygon = list[Ring]  # anillo exterior + huecos
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _point_in_ring(lon: float, lat: float, ring: Ring) -> bool:
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > lat) != (yj > lat):
+            x_cross = (xj - xi) * (lat - yi) / (yj - yi) + xi
+            if lon < x_cross:
+                inside = not inside
+        j = i
+    return inside
+
+
+def point_in_polygon(lon: float, lat: float, poly: Polygon) -> bool:
+    if not poly or not _point_in_ring(lon, lat, poly[0]):
+        return False
+    return not any(_point_in_ring(lon, lat, hole) for hole in poly[1:])
+
+
+def _polygons_from_geometry(geom: dict[str, Any]) -> list[Polygon]:
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+    if gtype == "Polygon":
+        return [[[(float(x), float(y)) for x, y, *_ in ring] for ring in coords]]
+    if gtype == "MultiPolygon":
+        return [[[(float(x), float(y)) for x, y, *_ in ring] for ring in poly] for poly in coords]
+    if gtype == "GeometryCollection":
+        out: list[Polygon] = []
+        for g in geom.get("geometries", []):
+            out.extend(_polygons_from_geometry(g))
+        return out
+    raise ValueError(f"Tipo de geometría no soportado para áreas: {gtype!r} (use Polygon/MultiPolygon)")
+
+
+def polygons_from_geojson(data: dict[str, Any]) -> list[Polygon]:
+    t = data.get("type")
+    if t == "FeatureCollection":
+        out: list[Polygon] = []
+        for feat in data.get("features", []):
+            out.extend(polygons_from_geojson(feat))
+        return out
+    if t == "Feature":
+        geom = data.get("geometry")
+        if not geom:
+            return []
+        return _polygons_from_geometry(geom)
+    return _polygons_from_geometry(data)
+
+
+def validate_bbox(bbox: list[float] | tuple[float, ...]) -> tuple[float, float, float, float]:
+    if len(bbox) != 4:
+        raise ValueError("bbox debe ser [oeste, sur, este, norte]")
+    w, s, e, n = (float(v) for v in bbox)
+    if not (-180 <= w <= 180 and -180 <= e <= 180 and -90 <= s <= 90 and -90 <= n <= 90):
+        raise ValueError(f"bbox fuera de rango: {bbox}")
+    if w >= e or s >= n:
+        raise ValueError(f"bbox inválido (oeste<este y sur<norte): {bbox}")
+    return w, s, e, n
+
+
+@dataclass
+class Area:
+    id: str
+    name: str
+    bbox: tuple[float, float, float, float]  # oeste, sur, este, norte
+    polygons: list[Polygon] = field(default_factory=list)
+    channels: list[str] | None = None  # None = todos los canales activos
+
+    @classmethod
+    def from_config(cls, cfg: dict[str, Any], base_dir: Path) -> "Area":
+        area_id = str(cfg.get("id") or "").strip()
+        if not area_id:
+            raise ValueError("Cada área necesita un 'id'")
+        name = str(cfg.get("name") or area_id)
+        polygons: list[Polygon] = []
+        if cfg.get("geojson"):
+            path = Path(cfg["geojson"])
+            if not path.is_absolute():
+                path = base_dir / path
+            with open(path, encoding="utf-8") as fh:
+                polygons = polygons_from_geojson(json.load(fh))
+            if not polygons:
+                raise ValueError(f"El GeoJSON {path} no contiene polígonos")
+        if cfg.get("bbox") is not None:
+            bbox = validate_bbox(cfg["bbox"])
+        elif polygons:
+            xs = [x for p in polygons for x, _ in p[0]]
+            ys = [y for p in polygons for _, y in p[0]]
+            bbox = validate_bbox([min(xs), min(ys), max(xs), max(ys)])
+        else:
+            raise ValueError(f"El área {area_id!r} necesita 'bbox' o 'geojson'")
+        channels = cfg.get("channels")
+        if channels is not None:
+            channels = [str(c) for c in channels]
+        return cls(id=area_id, name=name, bbox=bbox, polygons=polygons, channels=channels)
+
+    def contains(self, lat: float, lon: float) -> bool:
+        w, s, e, n = self.bbox
+        if not (w <= lon <= e and s <= lat <= n):
+            return False
+        if not self.polygons:
+            return True
+        return any(point_in_polygon(lon, lat, p) for p in self.polygons)
+
+    def geojson_geometry(self) -> dict[str, Any]:
+        """Geometría a enviar a GFW (MultiPolygon o rectángulo del bbox)."""
+        if self.polygons:
+            return {
+                "type": "MultiPolygon",
+                "coordinates": [[[list(pt) for pt in ring] for ring in poly] for poly in self.polygons],
+            }
+        w, s, e, n = self.bbox
+        return {
+            "type": "Polygon",
+            "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]],
+        }
+
+    def center(self) -> tuple[float, float]:
+        w, s, e, n = self.bbox
+        return (s + n) / 2, (w + e) / 2
+
+    def sample_points(self, max_points: int) -> list[tuple[float, float]]:
+        """Rejilla regular (lat, lon) dentro del área, como máximo max_points."""
+        max_points = max(1, int(max_points))
+        if max_points == 1:
+            return [self._inside_or_center(*self.center())]
+        side = max(1, int(math.isqrt(max_points)))
+        w, s, e, n = self.bbox
+        pts: list[tuple[float, float]] = []
+        for i in range(side):
+            for j in range(side):
+                lat = s + (i + 0.5) * (n - s) / side
+                lon = w + (j + 0.5) * (e - w) / side
+                if self.contains(lat, lon):
+                    pts.append((round(lat, 4), round(lon, 4)))
+        if not pts:
+            pts = [self._inside_or_center(*self.center())]
+        return pts[:max_points]
+
+    def _inside_or_center(self, lat: float, lon: float) -> tuple[float, float]:
+        if self.contains(lat, lon) or not self.polygons:
+            return round(lat, 4), round(lon, 4)
+        # Centroide de vértices del primer anillo como alternativa
+        ring = self.polygons[0][0]
+        clat = sum(y for _, y in ring) / len(ring)
+        clon = sum(x for x, _ in ring) / len(ring)
+        return round(clat, 4), round(clon, 4)

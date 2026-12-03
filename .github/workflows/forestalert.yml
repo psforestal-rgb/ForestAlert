@@ -1,0 +1,83 @@
+name: ForestAlert
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # cada hora (minuto 17 para evitar la congestión de :00)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simulación (no envía ni guarda estado)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: forestalert
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      # El estado (alertas ya enviadas) se conserva entre ejecuciones con la caché de Actions.
+      - name: Restaurar estado
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: forestalert-state-${{ github.run_id }}
+          restore-keys: forestalert-state-
+
+      - name: Ejecutar
+        env:
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          GFW_API_KEY: ${{ secrets.GFW_API_KEY }}
+          FORESTALERT_TZ: ${{ vars.FORESTALERT_TZ }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WA_GATEWAY_URL: ${{ secrets.WA_GATEWAY_URL }}
+          WA_GATEWAY_TOKEN: ${{ secrets.WA_GATEWAY_TOKEN }}
+          WA_GROUP_JID: ${{ secrets.WA_GROUP_JID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python -m forestalert run --dry-run
+          else
+            python -m forestalert run
+          fi
+
+      - name: Guardar estado
+        if: always() && inputs.dry_run != true
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: forestalert-state-${{ github.run_id }}-${{ github.run_attempt }}

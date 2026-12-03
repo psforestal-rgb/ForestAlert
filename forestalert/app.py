@@ -1,0 +1,193 @@
+"""Orquestación: consulta fuentes, deduplica, agrupa y notifica."""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+from .config import Config, as_bool
+from .geo import Area
+from .http import Http
+from .messages import Formatter
+from .models import Event, Message
+from .notifiers import Notifier, build_notifiers
+from .sources.fireweather import FireWeatherSource
+from .sources.firms import FirmsSource
+from .sources.gfw import GfwSource
+from .state import State
+
+log = logging.getLogger(__name__)
+
+SOURCE_CLASSES = {"firms": FirmsSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
+BOOTSTRAP_SOURCES = {"firms", "gfw"}  # el riesgo meteorológico se avisa siempre
+
+
+@dataclass
+class RunReport:
+    messages_sent: int = 0
+    new_events: int = 0
+    source_errors: list[str] = field(default_factory=list)
+    delivery_errors: list[str] = field(default_factory=list)
+
+    @property
+    def exit_code(self) -> int:
+        # 2 = alguna alerta no pudo entregarse por algún canal. Los fallos de
+        # fuentes (caídas temporales de las APIs) se registran y, si
+        # notify_errors=true, se avisan una vez al día, sin marcar error de salida.
+        return 2 if self.delivery_errors else 0
+
+
+def build_sources(cfg: Config, http: Http) -> list[Any]:
+    sources = []
+    for name, cls in SOURCE_CLASSES.items():
+        scfg = cfg.section("sources", name)
+        enabled = str(scfg.get("enabled", "false")).strip().lower()
+        if enabled == "auto":
+            try:
+                sources.append(cls(scfg, http))
+            except ValueError as exc:
+                log.warning("Fuente %s desactivada (auto): %s", name, exc)
+        elif as_bool(enabled, False):
+            sources.append(cls(scfg, http))
+    if not sources:
+        raise ValueError("No hay ninguna fuente activada en 'sources'")
+    return sources
+
+
+class App:
+    def __init__(self, cfg: Config, http: Http | None = None, sources=None, notifiers=None) -> None:
+        self.cfg = cfg
+        self.http = http or Http()
+        self.sources = sources if sources is not None else build_sources(cfg, self.http)
+        self.notifiers: dict[str, Notifier] = (
+            notifiers if notifiers is not None else build_notifiers(cfg.raw.get("notifiers") or {}, self.http)
+        )
+        self.fmt = Formatter(cfg.timezone, cfg.max_items_per_message)
+        self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
+        self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
+
+    # ------------------------------------------------------------------ envío
+    def deliver(self, area: Area | None, msg: Message, report: RunReport, dry_run: bool) -> bool:
+        """True si al menos un canal entregó el mensaje (o si es simulación)."""
+        if dry_run or not self.notifiers:
+            print("\n" + "=" * 60 + f"\n[{'SIMULACIÓN' if dry_run else 'CONSOLA'}]\n" + msg.plain())
+            return True
+        targets = self.notifiers
+        if area is not None and area.channels is not None:
+            targets = {k: v for k, v in self.notifiers.items() if k in area.channels}
+            if not targets:
+                log.warning("El área %s no tiene canales activos de %s", area.id, area.channels)
+                print("\n" + "=" * 60 + "\n" + msg.plain())
+                return True
+        ok = False
+        for name, notifier in targets.items():
+            try:
+                notifier.send(msg)
+                ok = True
+                log.info("Enviado por %s: %s (%s)", name, msg.title, msg.area_id)
+            except Exception as exc:  # noqa: BLE001
+                log.error("Fallo enviando por %s: %s", name, exc)
+                report.delivery_errors.append(f"{name}: {exc}")
+        if ok:
+            report.messages_sent += 1
+        return ok
+
+    # ---------------------------------------------------------------- mensajes
+    def build_messages(self, area: Area, events: list[Event]) -> list[Message]:
+        msgs: list[Message] = []
+        fires = [e for e in events if e.kind == "fire"]
+        defo = [e for e in events if e.kind == "deforestation"]
+        weather = [e for e in events if e.kind == "fire_weather"]
+        for ev in weather:
+            msgs.append(self.fmt.fire_weather_message(area, ev))
+        if fires:
+            msgs.append(self.fmt.fire_message(area, fires, self.cluster_km))
+        if defo:
+            msgs.append(self.fmt.deforestation_message(area, defo, self.cluster_km))
+        return msgs
+
+    # -------------------------------------------------------------- ejecución
+    def run_once(self, dry_run: bool = False) -> RunReport:
+        report = RunReport()
+        state = State(self.cfg.state_file, self.cfg.retention_days)
+        pruned = state.prune()
+        if pruned:
+            log.info("Estado: %d registros antiguos eliminados", pruned)
+        try:
+            for area in self.cfg.areas:
+                self._run_area(area, state, report, dry_run)
+        finally:
+            if not dry_run:
+                state.save()
+        return report
+
+    def _run_area(self, area: Area, state: State, report: RunReport, dry_run: bool) -> None:
+        to_notify: list[Event] = []
+        to_mark: list[str] = []
+        bootstrap_counts: dict[str, int] = {}
+        area_errors: list[str] = []
+        for src in self.sources:
+            try:
+                events, errors = src.fetch(area)
+            except Exception as exc:  # noqa: BLE001
+                events, errors = [], [f"{src.name}: {exc}"]
+                log.exception("Fuente %s falló en %s", src.name, area.id)
+            area_errors.extend(errors)
+            uniq: dict[str, Event] = {}
+            for e in events:
+                uniq.setdefault(e.key, e)
+            new = [e for k, e in uniq.items() if not state.is_seen(k)]
+            scope = f"{area.id}:{src.name}"
+            if (
+                src.name in BOOTSTRAP_SOURCES
+                and state.needs_bootstrap(scope)
+                and not self.cfg.send_on_first_run
+            ):
+                # Arranque: lo existente se registra sin notificarlo. Solo se da por
+                # completado (y se anuncia) si la fuente respondió sin errores.
+                to_mark.extend(e.key for e in new)
+                if not errors:
+                    bootstrap_counts[src.name] = len(new)
+                    if not dry_run:
+                        state.set_bootstrapped(scope)
+                continue
+            if src.name in BOOTSTRAP_SOURCES and not errors and not dry_run:
+                state.set_bootstrapped(scope)
+            to_notify.extend(new)
+
+        report.source_errors.extend(f"[{area.id}] {e}" for e in area_errors)
+        report.new_events += len(to_notify)
+
+        if to_mark and not dry_run:
+            state.mark(to_mark)
+        if bootstrap_counts:
+            self.deliver(area, self.fmt.bootstrap_message(area, bootstrap_counts), report, dry_run)
+
+        for msg in self.build_messages(area, to_notify):
+            keys = [e.key for e in to_notify if msg.kind == e.kind]
+            if self.deliver(area, msg, report, dry_run) and not dry_run:
+                state.mark(keys)
+
+        if area_errors and self.notify_errors and not dry_run:
+            day_key = f"err:{area.id}:{datetime.now(timezone.utc).date().isoformat()}"
+            if not state.is_seen(day_key):
+                if self.deliver(area, self.fmt.error_message(area.id, area_errors), report, dry_run):
+                    state.mark([day_key])
+
+    def loop(self, interval_s: int) -> None:
+        interval_s = max(300, int(interval_s))
+        log.info("Modo continuo: cada %d s", interval_s)
+        while True:
+            started = time.monotonic()
+            try:
+                rep = self.run_once()
+                log.info(
+                    "Ciclo terminado: %d eventos nuevos, %d mensajes, %d errores de fuente, %d de envío",
+                    rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("Error inesperado en el ciclo; se reintentará")
+            time.sleep(max(30, interval_s - (time.monotonic() - started)))

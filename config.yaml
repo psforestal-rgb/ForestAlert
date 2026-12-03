@@ -1,0 +1,77 @@
+# ForestAlert – configuración.
+# Los secretos se leen de variables de entorno: ${NOMBRE} o ${NOMBRE:-por_defecto}.
+# NO escriba claves ni tokens directamente en este archivo.
+#
+# enabled admite: true | false | auto  (auto = se activa solo si están los datos/secretos necesarios)
+
+timezone: "${FORESTALERT_TZ:-America/Bogota}"   # zona horaria para mostrar fechas (IANA)
+state_file: "state/state.json"                   # registro de alertas ya enviadas
+retention_days: 120                              # olvidar registros más antiguos que esto
+send_on_first_run: false   # false = la 1.ª ejecución solo registra lo existente y avisa "monitoreo iniciado"
+notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla
+cluster_km: 2.0            # detecciones a menos de esta distancia se agrupan en un foco/zona
+max_items_per_message: 10
+
+# Áreas vigiladas. Use bbox [oeste, sur, este, norte] en grados decimales
+# o un GeoJSON (Polygon/MultiPolygon). Con GeoJSON se filtra por el polígono exacto.
+areas:
+  - id: ejemplo
+    name: "Área de ejemplo (cámbiela)"
+    geojson: "areas/ejemplo.geojson"
+    # bbox: [-63.4, -10.4, -62.6, -9.6]
+    # channels: [telegram, whatsapp]   # opcional: limitar canales para esta área
+
+sources:
+  firms:                       # NASA FIRMS – focos activos (incendios)
+    enabled: true
+    map_key: "${FIRMS_MAP_KEY}"  # gratis: https://firms.modaps.eosdis.nasa.gov/api/map_key/  (sin clave: CSV global 24 h)
+    products: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT]
+    day_range: 2               # días hacia atrás en cada consulta (1-10); el estado evita duplicados
+    min_confidence: nominal    # low | nominal | high
+    min_frp: 0                 # potencia radiativa mínima (MW); 0 = sin filtro
+    exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
+
+  gfw:                         # Global Forest Watch – alertas de deforestación/perturbación
+    enabled: auto              # se activa si existe GFW_API_KEY
+    api_key: "${GFW_API_KEY}"
+    lookback_days: 45          # las alertas se publican con retraso: se revisa una ventana amplia
+    datasets:
+      - id: gfw_integrated_alerts   # GLAD-L + GLAD-S2 + RADD
+        min_confidence: high        # nominal | high | highest
+      - id: umd_glad_dist_alerts    # DIST-ALERT (todas las coberturas vegetales)
+        min_confidence: high
+
+  fire_weather:                # Riesgo meteorológico (Open-Meteo, sin clave)
+    enabled: true
+    forecast_hours: 48
+    sample_points: 4           # puntos de muestreo dentro del área
+    levels:                    # umbrales del índice de Fosberg (FFWI)
+      alto: 50
+      muy alto: 75
+
+notifiers:
+  telegram:
+    enabled: auto
+    bot_token: "${TELEGRAM_BOT_TOKEN}"
+    chat_id: "${TELEGRAM_CHAT_ID}"          # uno o varios separados por comas (grupo: número negativo)
+  whatsapp:
+    enabled: auto
+    gateway_url: "${WA_GATEWAY_URL}"        # p. ej. http://whatsapp:3000 (docker compose)
+    token: "${WA_GATEWAY_TOKEN}"
+    to: "${WA_GROUP_JID}"                   # JID del grupo, p. ej. 120363012345678901@g.us
+  email:
+    enabled: auto
+    smtp_host: "${SMTP_HOST}"
+    smtp_port: "${SMTP_PORT:-587}"
+    username: "${SMTP_USER}"
+    password: "${SMTP_PASSWORD}"
+    from: "${SMTP_FROM}"
+    to: "${ALERT_EMAILS}"                   # separados por comas
+  ntfy:
+    enabled: auto
+    server: "${NTFY_SERVER:-https://ntfy.sh}"
+    topic: "${NTFY_TOPIC}"                  # use un nombre largo y difícil de adivinar
+    token: "${NTFY_TOKEN}"
+  discord:
+    enabled: auto
+    webhook_url: "${DISCORD_WEBHOOK_URL}"
