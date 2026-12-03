@@ -110,10 +110,34 @@ def _clip_ring(ring: list[tuple[float, float]], box: tuple[float, float, float, 
     pts = clip(pts, lambda p: p[1] <= n, lambda a, b: y_at(a, b, n))
     if len(pts) < 3:
         return None
-    rnd = [(round(x, 5), round(y, 5)) for x, y in pts]
-    if rnd[0] != rnd[-1]:
-        rnd.append(rnd[0])
-    return rnd
+    return _clean_ring(pts)
+
+
+def _ring_area(ring: list[tuple[float, float]]) -> float:
+    pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+    area = 0.0
+    for i, (x, y) in enumerate(pts):
+        x2, y2 = pts[(i + 1) % len(pts)]
+        area += x * y2 - x2 * y
+    return abs(area) / 2
+
+
+def _clean_ring(pts: list[tuple[float, float]]) -> list[tuple[float, float]] | None:
+    """Quita vértices repetidos tras redondear y descarta anillos sin área."""
+    cleaned: list[tuple[float, float]] = []
+    for x, y in pts:
+        point = (round(x, 5), round(y, 5))
+        if not cleaned or cleaned[-1] != point:
+            cleaned.append(point)
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1]:
+        cleaned = cleaned[:-1]
+    distinct = set(cleaned)
+    if len(distinct) < 3:
+        return None
+    closed = cleaned + [cleaned[0]]
+    if _ring_area(closed) <= 1e-12:
+        return None
+    return closed
 
 
 def _polygons_of(geometry: dict[str, Any]) -> list[list[list[tuple[float, float]]]]:
@@ -138,10 +162,13 @@ def split_geometry(geometry: dict[str, Any]) -> list[dict[str, Any]]:
         polys = []
         for poly in _polygons_of(geometry):
             clipped = []
-            for ring in poly:
+            for index, ring in enumerate(poly):
                 part = _clip_ring([(float(x), float(y)) for x, y in ring], box)
                 if part:
                     clipped.append([[x, y] for x, y in part])
+                elif index == 0:
+                    clipped = []
+                    break
             if clipped:
                 polys.append(clipped)
         if polys:
@@ -279,9 +306,17 @@ class GfwSource:
         where = f"{date_f} >= '{since.isoformat()}'"
         if until is not None:
             where += f" AND {date_f} < '{until.isoformat()}'"
-        if conf_f and min_confidence in CONF_RANK and CONF_RANK[min_confidence] > 0:
-            allowed = [name for name, rank in CONF_RANK.items() if rank >= CONF_RANK[min_confidence]]
-            where += f" AND {conf_f} IN ({', '.join(repr(name) for name in allowed)})"
+        # Solo se excluyen las confianzas conocidas por debajo del umbral. NULL y los
+        # valores no reconocidos se conservan: rows_to_events hace lo mismo.
+        below = [name for name, rank in CONF_RANK.items() if min_confidence in CONF_RANK and rank < CONF_RANK[min_confidence]]
+        if conf_f and below:
+            labels: list[str] = []
+            for name in below:
+                for variant in (name, name.upper(), name.capitalize()):
+                    if variant not in labels:
+                        labels.append(variant)
+            quoted = ", ".join(f"'{label}'" for label in labels)
+            where += f" AND ({conf_f} IS NULL OR {conf_f} NOT IN ({quoted}))"
         return f"SELECT {', '.join(cols)} FROM {self.table} WHERE {where}"
 
     def _step_days(self, geometry: dict[str, Any]) -> int:

@@ -53,7 +53,8 @@ def test_query_and_filter(fake_http):
         "SELECT latitude, longitude, gfw_integrated_alerts__date, gfw_integrated_alerts__confidence "
         "FROM results WHERE gfw_integrated_alerts__date >= '2026-11-23' "
         "AND gfw_integrated_alerts__date < '2026-12-04' "
-        "AND gfw_integrated_alerts__confidence IN ('high', 'highest')"
+        "AND (gfw_integrated_alerts__confidence IS NULL OR gfw_integrated_alerts__confidence "
+        "NOT IN ('low', 'LOW', 'Low', 'nominal', 'NOMINAL', 'Nominal'))"
     )
     assert captured["json"]["geometry"]["type"] == "Polygon"
     assert events[0].when.date() == date(2026, 11, 20)
@@ -153,6 +154,26 @@ def test_chunk_error_keeps_other_chunks(fake_http):
     events, errors = src.fetch(big)
     assert len(events) == 1
     assert errors and "HTTP 422" in errors[0]
+
+
+def test_split_of_costa_rica_has_no_degenerate_rings():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    raw = json.loads((root / "areas" / "costa-rica-consulta.geojson").read_text(encoding="utf-8"))
+    geom = raw["features"][0]["geometry"]
+    pieces = split_geometry(geom)
+    assert pieces
+    for piece in pieces:
+        for poly in piece["coordinates"]:
+            for ring in poly:
+                distinct = {tuple(pt) for pt in ring[:-1]}
+                assert len(distinct) >= 3
+                area = 0.0
+                for i, (x, y) in enumerate(ring[:-1]):
+                    x2, y2 = ring[(i + 1) % (len(ring) - 1)]
+                    area += x * y2 - x2 * y
+                assert abs(area) > 1e-8
 
 
 def test_split_geometry_clips_and_stops_when_small():
