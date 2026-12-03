@@ -17,7 +17,7 @@ conversación previa archivada en `docs/conversation-archive/`):
 
 | Nivel | Zona | Capa (`areas/`) |
 |---|---|---|
-| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson` |
+| PRIORITARIA (1) | Unión de **PN Tapantí-Macizo de la Muerte, PN Los Quetzales, RF Río Macho y RB Cerro Las Vueltas** (sin RF Los Santos) **+ franja exterior de 2 km** | `cr-prioritaria-buffer-2km.geojson` |
 | INTERMEDIA (2) | Todas las demás áreas silvestres protegidas (SINAC 2023, 173 entidades) | `cr-asp-sinac-2023.geojson` |
 | BAJA (3) | Resto del territorio terrestre, incluidas islas e Isla del Coco | `cr-limite-terrestre-ign.geojson` (IGN 1:5000) |
 
@@ -26,10 +26,11 @@ Origen y verificación de las capas:
 - **Límite terrestre**: IGN `limiteprovincial_5k` (versión 20240703002), 7 provincias
   disueltas, obtenido de una **copia en ArcGIS Online** (los servidores del SNIT no eran
   accesibles); conviene volver a verificarlo contra el WFS del IGN cuando sea posible.
-- **BTMM + franja**: calculada en CRTM05 a partir de la capa de ASP (versión de atributos
-  2019-11-19, la misma que tienen los cinco componentes en la capa de 2023: el BTMM de 2023
-  difiere 3,8 ha / 1,0 ha y queda entero dentro de la zona prioritaria).
-- Detalles en `areas/CR_CAPAS_OFICIALES_METADATOS.txt` y `areas/BTMM_LEEME.txt`.
+- **Zona prioritaria**: unión de P24, P28, R07 y B08 de la capa SINAC 2023 con una franja de
+  2 km, calculada en CRTM05 (124 381 ha, un solo polígono sin huecos). RF Los Santos no forma
+  parte del núcleo, pero 10 311 ha suyas (18 %) quedan dentro de la franja de 2 km; el resto
+  de Los Santos se avisa como INTERMEDIA.
+- Detalles en `areas/CR_CAPAS_OFICIALES_METADATOS.txt` y `areas/PRIORITARIA_LEEME.txt`.
 Nada fuera de Costa Rica genera alertas: las detecciones se filtran con el polígono del país.
 Cada detección se avisa una sola vez, en la zona de mayor prioridad que la contiene.
 
@@ -59,7 +60,7 @@ Ejemplo de mensaje:
 ```
 🔥 ALERTA: posibles incendios activos · PRIORITARIA
 
-Área: BTMM + franja de 1500 m (Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas – Los Santos)
+Área: Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km
 Nivel de prioridad: PRIORITARIA
 Detecciones nuevas: 3 (confianza alta: 3) en 2 foco(s)
 
@@ -156,7 +157,7 @@ un mensaje claro.
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
-  prioritaria (299 puntos). Una consulta multipunto a Open-Meteo con 8 días de pronóstico
+  prioritaria (281 puntos). Una consulta multipunto a Open-Meteo con 8 días de pronóstico
   horario; el índice de Fosberg (FFWI) se calcula para cada hora.
 - Para cada área y cada día de los próximos `dias_pronostico` (hora de Costa Rica, solo horas
   futuras) se toma el FFWI máximo de sus puntos. Si alcanza un umbral se envía **un mensaje
@@ -245,10 +246,10 @@ Edite `config.yaml`. Cada área se define por rectángulo, polígono o punto con
 exclusive_areas: true          # cada detección solo en el área de mayor prioridad que la contiene
 areas:
   - id: cr-prioritaria
-    name: "BTMM + franja de 1500 m"
+    name: "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km"
     level: PRIORITARIA         # aparece en el título del mensaje
     priority: 1                # 1 = máxima; se procesa y envía primero
-    geojson: "areas/cr-btmm-buffer-1500m.geojson"
+    geojson: "areas/cr-prioritaria-buffer-2km.geojson"
     sources: [firms, gfw, fire_weather]
   - id: torre-vigilancia       # ejemplo de círculo alrededor de un punto
     point: [9.60, -83.80]      # [lat, lon]
@@ -395,9 +396,6 @@ reintentos de envío y troceado de mensajes.
   descubren en vivo (`/fields`); ejecute `python -m forestalert check` y
   `run --dry-run` tras configurar las claves para confirmarlo con sus datos reales.
 
-- **Hueco de la zona prioritaria**: la capa BTMM + franja tiene un hueco de 14,7 ha (cerca
-  de 9,694 N, −83,907 O) geométricamente correcto: todos sus puntos están a más de 1500 m
-  del BTMM. Lo que ocurra ahí se avisa como nivel BAJO (o INTERMEDIO si cae en una ASP).
 - **Focos en la costa**: el límite terrestre excluye el mar. Un píxel de incendio costero cuyo
   centro caiga en el agua no se avisaría como nivel BAJO (sí como INTERMEDIO si cae en una
   ASP con parte marina).
@@ -414,7 +412,7 @@ reintentos de envío y troceado de mensajes.
   CallMeBot) y Discord se retiraron del proyecto; siguen en el historial de git por si se necesitan.
 - `forest_alert_monitor_from_conversation.py` es solo un marcador: imprime dos líneas y no
   contiene el script de 294 líneas que describe. Ya no es necesario para las coordenadas:
-  la zona prioritaria usa los polígonos reales del BTMM.
+  la zona prioritaria usa los polígonos oficiales de SINAC.
 - **Kanari.io** no se ha integrado: no se ha podido verificar su API ni sus condiciones, y
   NASA FIRMS (su fuente principal) ya está integrada directamente.
 
@@ -450,7 +448,7 @@ forestalert/
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4 y js-yaml 4.1.0 en site/vendor/)
-areas/cr-btmm-buffer-1500m.geojson   BTMM + franja de 1500 m (zona prioritaria)
+areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
 areas/cr-limite-terrestre-ign.geojson límite terrestre IGN 1:5000 (zona baja)
 areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar GFW
