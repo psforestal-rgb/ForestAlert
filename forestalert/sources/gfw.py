@@ -38,6 +38,154 @@ DATASET_LABELS = {
 }
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Por debajo de esto no se parte más la geometría (~0,4° ≈ 45 km).
+_MIN_SPLIT_DEG = 0.4
+# Tope de peticiones de un dataset y una geometría, para no entrar en bucle.
+_MAX_REQUESTS = 80
+
+
+class PayloadTooLarge(RuntimeError):
+    """La respuesta de GFW supera el tamaño que acepta su función."""
+
+
+def _is_payload_too_large(text: str) -> bool:
+    t = (text or "").lower()
+    return "responsesizetoolarge" in t or "payload size" in t or "maximum allowed payload" in t
+
+
+def _walk_coords(obj: Any, acc: list[tuple[float, float]]) -> None:
+    if isinstance(obj, (list, tuple)):
+        if len(obj) >= 2 and isinstance(obj[0], (int, float)) and isinstance(obj[1], (int, float)):
+            acc.append((float(obj[0]), float(obj[1])))
+        else:
+            for item in obj:
+                _walk_coords(item, acc)
+
+
+def geometry_bbox(geometry: dict[str, Any]) -> tuple[float, float, float, float]:
+    acc: list[tuple[float, float]] = []
+    _walk_coords(geometry.get("coordinates"), acc)
+    if not acc:
+        raise ValueError("geometría sin coordenadas")
+    xs = [p[0] for p in acc]
+    ys = [p[1] for p in acc]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _clip_ring(ring: list[tuple[float, float]], box: tuple[float, float, float, float]) -> list[tuple[float, float]] | None:
+    """Recorta un anillo contra un rectángulo (Sutherland–Hodgman)."""
+    w, s, e, n = box
+
+    def clip(points: list[tuple[float, float]], inside, cross) -> list[tuple[float, float]]:
+        if not points:
+            return []
+        out: list[tuple[float, float]] = []
+        prev = points[-1]
+        for cur in points:
+            if inside(cur):
+                if not inside(prev):
+                    out.append(cross(prev, cur))
+                out.append(cur)
+            elif inside(prev):
+                out.append(cross(prev, cur))
+            prev = cur
+        return out
+
+    def x_at(p, q, x):
+        dx = q[0] - p[0]
+        t = 0.0 if dx == 0 else (x - p[0]) / dx
+        return (x, p[1] + t * (q[1] - p[1]))
+
+    def y_at(p, q, y):
+        dy = q[1] - p[1]
+        t = 0.0 if dy == 0 else (y - p[1]) / dy
+        return (p[0] + t * (q[0] - p[0]), y)
+
+    pts = list(ring)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts = pts[:-1]
+    pts = clip(pts, lambda p: p[0] >= w, lambda a, b: x_at(a, b, w))
+    pts = clip(pts, lambda p: p[0] <= e, lambda a, b: x_at(a, b, e))
+    pts = clip(pts, lambda p: p[1] >= s, lambda a, b: y_at(a, b, s))
+    pts = clip(pts, lambda p: p[1] <= n, lambda a, b: y_at(a, b, n))
+    if len(pts) < 3:
+        return None
+    return _clean_ring(pts)
+
+
+def _ring_area(ring: list[tuple[float, float]]) -> float:
+    pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+    area = 0.0
+    for i, (x, y) in enumerate(pts):
+        x2, y2 = pts[(i + 1) % len(pts)]
+        area += x * y2 - x2 * y
+    return abs(area) / 2
+
+
+def _clean_ring(pts: list[tuple[float, float]]) -> list[tuple[float, float]] | None:
+    """Quita vértices repetidos tras redondear y descarta anillos sin área."""
+    cleaned: list[tuple[float, float]] = []
+    for x, y in pts:
+        point = (round(x, 5), round(y, 5))
+        if not cleaned or cleaned[-1] != point:
+            cleaned.append(point)
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1]:
+        cleaned = cleaned[:-1]
+    distinct = set(cleaned)
+    if len(distinct) < 3:
+        return None
+    closed = cleaned + [cleaned[0]]
+    if _ring_area(closed) <= 1e-12:
+        return None
+    return closed
+
+
+def _polygons_of(geometry: dict[str, Any]) -> list[list[list[tuple[float, float]]]]:
+    gtype = geometry.get("type")
+    coords = geometry.get("coordinates") or []
+    if gtype == "Polygon":
+        return [[ring for ring in coords]]
+    if gtype == "MultiPolygon":
+        return [[ring for ring in poly] for poly in coords]
+    raise ValueError(f"geometría {gtype} no admitida para partir")
+
+
+def split_geometry(geometry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parte la geometría en hasta cuatro trozos. Vacío si ya es pequeña."""
+    w, s, e, n = geometry_bbox(geometry)
+    if (e - w) < _MIN_SPLIT_DEG and (n - s) < _MIN_SPLIT_DEG:
+        return []
+    mx, my = (w + e) / 2, (s + n) / 2
+    boxes = [(w, s, mx, my), (mx, s, e, my), (w, my, mx, n), (mx, my, e, n)]
+    pieces: list[dict[str, Any]] = []
+    for box in boxes:
+        polys = []
+        for poly in _polygons_of(geometry):
+            clipped = []
+            for index, ring in enumerate(poly):
+                part = _clip_ring([(float(x), float(y)) for x, y in ring], box)
+                if part:
+                    clipped.append([[x, y] for x, y in part])
+                elif index == 0:
+                    clipped = []
+                    break
+            if clipped:
+                polys.append(clipped)
+        if polys:
+            pieces.append({"type": "MultiPolygon", "coordinates": polys})
+    return pieces if len(pieces) >= 2 else []
+
+
+def _dedupe_rows(rows: list[dict[str, Any]], date_f: str) -> list[dict[str, Any]]:
+    seen: set[tuple] = set()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        key = (row.get("latitude"), row.get("longitude"), row.get(date_f))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
 
 
 def _ident(name: str) -> str:
@@ -152,11 +300,36 @@ class GfwSource:
         self._fields_cache[dsid] = result
         return result
 
-    def build_sql(self, date_f: str, conf_f: str | None, since: date) -> str:
+    def build_sql(self, date_f: str, conf_f: str | None, since: date, until: date | None = None,
+                  min_confidence: str | None = None) -> str:
         cols = ["latitude", "longitude", date_f] + ([conf_f] if conf_f else [])
-        return f"SELECT {', '.join(cols)} FROM {self.table} WHERE {date_f} >= '{since.isoformat()}'"
+        where = f"{date_f} >= '{since.isoformat()}'"
+        if until is not None:
+            where += f" AND {date_f} < '{until.isoformat()}'"
+        # Solo se excluyen las confianzas conocidas por debajo del umbral. NULL y los
+        # valores no reconocidos se conservan: rows_to_events hace lo mismo.
+        below = [name for name, rank in CONF_RANK.items() if min_confidence in CONF_RANK and rank < CONF_RANK[min_confidence]]
+        if conf_f and below:
+            labels: list[str] = []
+            for name in below:
+                for variant in (name, name.upper(), name.capitalize()):
+                    if variant not in labels:
+                        labels.append(variant)
+            quoted = ", ".join(f"'{label}'" for label in labels)
+            where += f" AND ({conf_f} IS NULL OR {conf_f} NOT IN ({quoted}))"
+        return f"SELECT {', '.join(cols)} FROM {self.table} WHERE {where}"
 
-    def query(self, ds: dict[str, Any], area: Area) -> list[dict[str, Any]]:
+    def _step_days(self, geometry: dict[str, Any]) -> int:
+        """Ventana inicial: el país entero no cabe de una vez; un área pequeña sí."""
+        w, s, e, n = geometry_bbox(geometry)
+        span = max(e - w, n - s)
+        if span > 2:
+            return 7
+        if span > 1:
+            return 15
+        return 10_000
+
+    def query(self, ds: dict[str, Any], area: Area) -> tuple[list[dict[str, Any]], list[str]]:
         geometry = area.geojson_geometry()
         key = (ds["id"], json.dumps(geometry, sort_keys=True))
         if key not in self._query_cache:
@@ -169,18 +342,74 @@ class GfwSource:
             raise cached
         return cached
 
-    def _query(self, ds: dict[str, Any], geometry: dict[str, Any]) -> list[dict[str, Any]]:
+    def _query(self, ds: dict[str, Any], geometry: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         date_f, conf_f = self._resolve_fields(ds)
         today = self._today or datetime.now(timezone.utc).date()
         since = today - timedelta(days=self.lookback_days)
-        body = {"sql": self.build_sql(date_f, conf_f, since), "geometry": geometry}
+        until = today + timedelta(days=1)
+        step = self._step_days(geometry)
+        rows: list[dict[str, Any]] = []
+        errors: list[str] = []
+        budget = [_MAX_REQUESTS]
+        cur = since
+        while cur < until:
+            nxt = min(until, cur + timedelta(days=step))
+            part_rows, part_errors = self._fetch_window(ds, geometry, date_f, conf_f, cur, nxt, 0, budget)
+            rows.extend(part_rows)
+            errors.extend(part_errors)
+            cur = nxt
+        return _dedupe_rows(rows, date_f), errors
+
+    def _fetch_window(self, ds, geometry, date_f, conf_f, start, end, depth, budget):
+        label = f"GFW {ds['id']} {start.isoformat()} a {end.isoformat()}"
+        if budget[0] <= 0:
+            return [], [f"{label}: se alcanzó el límite de consultas; este tramo no se pidió"]
+        budget[0] -= 1
+        try:
+            return self._post_query(ds, geometry, date_f, conf_f, start, end), []
+        except PayloadTooLarge as exc:
+            span = (end - start).days
+            if depth < 8 and span > 1:
+                mid = start + timedelta(days=span // 2)
+                left, lerr = self._fetch_window(ds, geometry, date_f, conf_f, start, mid, depth + 1, budget)
+                right, rerr = self._fetch_window(ds, geometry, date_f, conf_f, mid, end, depth + 1, budget)
+                return left + right, lerr + rerr
+            pieces = split_geometry(geometry) if depth < 8 else []
+            if len(pieces) >= 2:
+                rows: list[dict[str, Any]] = []
+                errors: list[str] = []
+                for piece in pieces:
+                    prows, perrs = self._fetch_window(ds, piece, date_f, conf_f, start, end, depth + 1, budget)
+                    rows.extend(prows)
+                    errors.extend(perrs)
+                return rows, errors
+            return [], [f"{label}: {exc}"]
+        except Exception as exc:  # noqa: BLE001 - un tramo caído no anula los demás
+            return [], [f"{label}: {exc}"]
+
+    def _post_query(self, ds, geometry, date_f, conf_f, start, end) -> list[dict[str, Any]]:
+        body = {
+            "sql": self.build_sql(date_f, conf_f, start, end, ds["min_confidence"]),
+            "geometry": geometry,
+        }
         url = f"{API_BASE}/dataset/{ds['id']}/{ds['version']}/query/json"
-        r = self.http.post(url, json=body, headers=self.headers)
+        # Sin reintentos automáticos: un payload demasiado grande se parte, no se repite.
+        r = self.http.post(url, json=body, headers=self.headers, once=True)
+        text = r.text or ""
         if r.status_code != 200:
-            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]!r}")
-        payload = r.json()
+            msg = f"HTTP {r.status_code}: {text[:400]}"
+            if _is_payload_too_large(text):
+                raise PayloadTooLarge(msg)
+            raise RuntimeError(msg)
+        try:
+            payload = r.json()
+        except ValueError as exc:
+            raise RuntimeError(f"Respuesta GFW no es JSON: {text[:300]!r}") from exc
         if isinstance(payload, dict) and payload.get("status") not in (None, "success"):
-            raise RuntimeError(f"Respuesta GFW: {str(payload)[:300]}")
+            msg = f"Respuesta GFW: {str(payload)[:400]}"
+            if _is_payload_too_large(str(payload)):
+                raise PayloadTooLarge(msg)
+            raise RuntimeError(msg)
         rows = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(rows, list):
             raise RuntimeError(f"Respuesta GFW sin 'data': {str(payload)[:300]}")
@@ -223,11 +452,14 @@ class GfwSource:
         errors: list[str] = []
         for ds in self.datasets:
             try:
-                rows = self.query(ds, area)
+                rows, chunk_errors = self.query(ds, area)
             except Exception as exc:  # noqa: BLE001
                 log.error("GFW %s (%s): %s", ds["id"], area.id, exc)
                 errors.append(f"GFW {ds['id']}: {exc}")
                 continue
+            for msg in chunk_errors:
+                log.error("%s (%s)", msg, area.id)
+            errors.extend(chunk_errors)
             events.extend(self.rows_to_events(ds, area, rows))
         return events, errors
 
