@@ -40,6 +40,17 @@ class Formatter:
         return local.strftime("%Y-%m-%d %H:%M") + f" ({self.tz_name})" if with_time else local.strftime("%Y-%m-%d")
 
     @staticmethod
+    def header(area: Area) -> list[str]:
+        lines = [f"Área: {area.name}"]
+        if area.level:
+            lines.append(f"Nivel de prioridad: {area.level}")
+        return lines
+
+    @staticmethod
+    def title(base: str, area: Area) -> str:
+        return f"{base} · {area.level}" if area.level else base
+
+    @staticmethod
     def _conf(c: Cluster) -> str:
         cs = c.confidences()
         return "/".join(CONF_ES.get(x, x) for x in cs) if cs else "s/d"
@@ -51,8 +62,7 @@ class Formatter:
             reverse=True,
         )
         n_high = sum(1 for e in events if e.confidence == "high")
-        lines = [
-            f"Área: {area.name}",
+        lines = self.header(area) + [
             f"Detecciones nuevas: {len(events)} (confianza alta: {n_high}) en {len(clusters)} foco(s)",
             "",
         ]
@@ -74,11 +84,17 @@ class Formatter:
             f"Mapa FIRMS: {firms_map_link(top.lat, top.lon)}",
             "Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.",
         ]
-        sev = "critical" if n_high or (top.max_attr("frp") or 0) >= 50 else "warning"
-        return Message(title="🔥 ALERTA: posibles incendios activos", lines=lines, area_id=area.id, severity=sev, kind="fire")
+        sev = "critical" if n_high or (top.max_attr("frp") or 0) >= 50 or area.priority == 1 else "warning"
+        return Message(
+            title=self.title("🔥 ALERTA: posibles incendios activos", area),
+            lines=lines,
+            area_id=area.id,
+            severity=sev,
+            kind="fire",
+        )
 
     def deforestation_message(self, area: Area, events: list[Event], cluster_km: float) -> Message:
-        lines = [f"Área: {area.name}", f"Alertas nuevas: {len(events)} píxel(es)", ""]
+        lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)", ""]
         by_ds: dict[str, list[Event]] = {}
         for e in events:
             by_ds.setdefault(e.attrs.get("label", e.source), []).append(e)
@@ -105,18 +121,17 @@ class Formatter:
         ]
         high = any(e.confidence in ("high", "highest") for e in events)
         return Message(
-            title="🌳 ALERTA: posible deforestación",
+            title=self.title("🌳 ALERTA: posible deforestación", area),
             lines=lines,
             area_id=area.id,
-            severity="critical" if high else "warning",
+            severity="critical" if high or area.priority == 1 else "warning",
             kind="deforestation",
         )
 
     def fire_weather_message(self, area: Area, ev: Event) -> Message:
         a = ev.attrs
-        lines = [
-            f"Área: {area.name}",
-            f"Nivel: {str(a['level']).upper()} (FFWI {a['ffwi']})",
+        lines = self.header(area) + [
+            f"Riesgo: {str(a['level']).upper()} (FFWI {a['ffwi']})",
             f"Máximo previsto: {self.fmt_dt(ev.when)}",
             f"Temp. {a['temp_c']} °C · Humedad {a['rh']} % · Viento {a['wind_kmh']} km/h",
             f"Punto: {maps_link(ev.lat, ev.lon)}",
@@ -126,12 +141,12 @@ class Formatter:
         ]
         sev = "warning" if a["level"] == a.get("lowest_level") else "critical"
         return Message(
-            title="⚠️ RIESGO de incendio por meteorología", lines=lines, area_id=area.id, severity=sev,
+            title=self.title("⚠️ RIESGO de incendio por meteorología", area), lines=lines, area_id=area.id, severity=sev,
             kind="fire_weather",
         )
 
     def bootstrap_message(self, area: Area, counts: dict[str, int]) -> Message:
-        lines = [f"Área: {area.name}", "Monitoreo iniciado. Registros existentes marcados como ya vistos:"]
+        lines = self.header(area) + ["Monitoreo iniciado. Registros existentes marcados como ya vistos:"]
         lines += [f"  • {k}: {v}" for k, v in counts.items()]
         lines.append("Desde ahora solo se notificarán detecciones nuevas.")
         return Message(title="✅ ForestAlert activo", lines=lines, area_id=area.id)

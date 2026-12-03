@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 SOURCE_CLASSES = {"firms": FirmsSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
 BOOTSTRAP_SOURCES = {"firms", "gfw"}  # el riesgo meteorológico se avisa siempre
+POINT_SOURCES = {"firms", "gfw"}  # fuentes con detecciones puntuales
 
 
 @dataclass
@@ -117,7 +118,8 @@ class App:
         if pruned:
             log.info("Estado: %d registros antiguos eliminados", pruned)
         try:
-            for area in self.cfg.areas:
+            # Primero las áreas de mayor prioridad (1 = máxima).
+            for area in sorted(self.cfg.areas, key=lambda a: a.priority):
                 self._run_area(area, state, report, dry_run)
         finally:
             if not dry_run:
@@ -130,12 +132,15 @@ class App:
         bootstrap_counts: dict[str, int] = {}
         area_errors: list[str] = []
         for src in self.sources:
+            if not area.uses_source(src.name):
+                continue
             try:
                 events, errors = src.fetch(area)
             except Exception as exc:  # noqa: BLE001
                 events, errors = [], [f"{src.name}: {exc}"]
                 log.exception("Fuente %s falló en %s", src.name, area.id)
             area_errors.extend(errors)
+            events = self._drop_owned_by_higher_priority(area, src.name, events)
             uniq: dict[str, Event] = {}
             for e in events:
                 uniq.setdefault(e.key, e)
@@ -176,6 +181,20 @@ class App:
             if not state.is_seen(day_key):
                 if self.deliver(area, self.fmt.error_message(area.id, area_errors), report, dry_run):
                     state.mark([day_key])
+
+    def _drop_owned_by_higher_priority(self, area: Area, source_name: str, events: list[Event]) -> list[Event]:
+        """Con exclusive_areas, una detección se avisa solo en el área de mayor
+        prioridad que la contiene (y que vigila esa misma fuente), para que un
+        foco dentro de la zona prioritaria no se repita en la zona general."""
+        if not self.cfg.exclusive_areas or source_name not in POINT_SOURCES:
+            return events
+        higher = [
+            a for a in self.cfg.areas
+            if a.id != area.id and a.priority < area.priority and a.uses_source(source_name)
+        ]
+        if not higher:
+            return events
+        return [e for e in events if not any(h.contains(e.lat, e.lon) for h in higher)]
 
     def loop(self, interval_s: int) -> None:
         interval_s = max(300, int(interval_s))

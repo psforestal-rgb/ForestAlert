@@ -4,7 +4,7 @@
 #
 # enabled admite: true | false | auto  (auto = se activa solo si están los datos/secretos necesarios)
 
-timezone: "${FORESTALERT_TZ:-America/Bogota}"   # zona horaria para mostrar fechas (IANA)
+timezone: "${FORESTALERT_TZ:-America/Costa_Rica}"   # zona horaria para mostrar fechas (IANA)
 state_file: "state/state.json"                   # registro de alertas ya enviadas
 retention_days: 120                              # olvidar registros más antiguos que esto
 send_on_first_run: false   # false = la 1.ª ejecución solo registra lo existente y avisa "monitoreo iniciado"
@@ -12,14 +12,52 @@ notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla
 cluster_km: 2.0            # detecciones a menos de esta distancia se agrupan en un foco/zona
 max_items_per_message: 10
 
-# Áreas vigiladas. Use bbox [oeste, sur, este, norte] en grados decimales
-# o un GeoJSON (Polygon/MultiPolygon). Con GeoJSON se filtra por el polígono exacto.
+# Áreas vigiladas. Formas de definirlas:
+#   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
+#   geojson: "areas/archivo.geojson"         Polygon / MultiPolygon (filtro exacto)
+#   point: [lat, lon]  +  radius_km: 1.5     círculo alrededor de un punto
+# Opcionales por área:
+#   level: "PRIORITARIA"     etiqueta que aparece en el título del mensaje
+#   priority: 1              1 = máxima. Con exclusive_areas, cada detección se avisa
+#                            solo en el área de mayor prioridad que la contiene.
+#   sources: [firms, gfw, fire_weather]   fuentes que se consultan para esta área
+#   channels: [telegram, whatsapp]        canales por los que se avisa esta área
+exclusive_areas: true
+
 areas:
-  - id: ejemplo
-    name: "Área de ejemplo (cámbiela)"
-    geojson: "areas/ejemplo.geojson"
-    # bbox: [-63.4, -10.4, -62.6, -9.6]
-    # channels: [telegram, whatsapp]   # opcional: limitar canales para esta área
+  # --- Nivel PRIORITARIO -------------------------------------------------------
+  # 1,5 km alrededor de la unión de PN Tapantí-Macizo de la Muerte, PN Los Quetzales,
+  # RF Río Macho y RB Cerro Vueltas (zona de Cerro de la Muerte).
+  # PENDIENTE: falta la coordenada exacta del punto de unión. Escríbala como
+  # [latitud, longitud] (p. ej. desde el visor del SNIT o Google Maps) y descomente.
+  # - id: cr-prioritaria
+  #   name: "Unión Tapantí – Los Quetzales – Río Macho – Cerro Vueltas"
+  #   level: PRIORITARIA
+  #   priority: 1
+  #   point: [LATITUD, LONGITUD]
+  #   radius_km: 1.5
+  #   sources: [firms, gfw, fire_weather]
+
+  # --- Nivel INTERMEDIO --------------------------------------------------------
+  # Resto de áreas silvestres protegidas de Costa Rica. Requiere sus polígonos:
+  # descárguelos del SNIT/SINAC o de Protected Planet (WDPA) en GeoJSON, guárdelos
+  # como areas/cr-areas-protegidas.geojson y descomente.
+  # - id: cr-areas-protegidas
+  #   name: "Áreas silvestres protegidas de Costa Rica"
+  #   level: INTERMEDIA
+  #   priority: 2
+  #   geojson: "areas/cr-areas-protegidas.geojson"
+  #   sources: [firms, gfw]
+
+  # --- Nivel BAJO --------------------------------------------------------------
+  # Resto del territorio nacional (incluye Isla del Coco). Nada fuera de Costa Rica:
+  # se filtra con el límite oficial del país (geoBoundaries, CC BY 4.0).
+  - id: costa-rica
+    name: "Costa Rica (resto del país)"
+    level: BAJA
+    priority: 3
+    geojson: "areas/costa-rica.geojson"
+    sources: [firms, gfw]
 
 sources:
   firms:                       # NASA FIRMS – focos activos (incendios)
@@ -54,6 +92,9 @@ notifiers:
     enabled: auto
     bot_token: "${TELEGRAM_BOT_TOKEN}"
     chat_id: "${TELEGRAM_CHAT_ID}"          # uno o varios separados por comas (grupo: número negativo)
+  callmebot:                                # WhatsApp a su número personal (no grupos), oficial de CallMeBot
+    enabled: auto
+    recipients: "${CALLMEBOT_RECIPIENTS}"   # "50688887777:apikey" (varios separados por comas)
   whatsapp:
     enabled: auto
     gateway_url: "${WA_GATEWAY_URL}"        # p. ej. http://whatsapp:3000 (docker compose)

@@ -84,6 +84,22 @@ def validate_bbox(bbox: list[float] | tuple[float, ...]) -> tuple[float, float, 
     return w, s, e, n
 
 
+def circle_polygon(lat: float, lon: float, radius_km: float, segments: int = 64) -> Polygon:
+    """Polígono que aproxima un círculo geodésico (válido para radios pequeños/medios)."""
+    if radius_km <= 0:
+        raise ValueError("radius_km debe ser > 0")
+    d = radius_km / EARTH_RADIUS_KM
+    p1, l1 = math.radians(lat), math.radians(lon)
+    ring: Ring = []
+    for i in range(segments):
+        brg = 2 * math.pi * i / segments
+        p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(brg))
+        l2 = l1 + math.atan2(math.sin(brg) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * math.sin(p2))
+        ring.append((round(math.degrees(l2), 6), round(math.degrees(p2), 6)))
+    ring.append(ring[0])
+    return [ring]
+
+
 @dataclass
 class Area:
     id: str
@@ -91,6 +107,9 @@ class Area:
     bbox: tuple[float, float, float, float]  # oeste, sur, este, norte
     polygons: list[Polygon] = field(default_factory=list)
     channels: list[str] | None = None  # None = todos los canales activos
+    priority: int = 3  # 1 = máxima prioridad
+    level: str | None = None  # etiqueta visible, p. ej. "PRIORITARIA"
+    sources: list[str] | None = None  # None = todas las fuentes activas
 
     @classmethod
     def from_config(cls, cfg: dict[str, Any], base_dir: Path) -> "Area":
@@ -99,6 +118,18 @@ class Area:
             raise ValueError("Cada área necesita un 'id'")
         name = str(cfg.get("name") or area_id)
         polygons: list[Polygon] = []
+        if cfg.get("point") is not None:
+            if cfg.get("geojson"):
+                raise ValueError(f"El área {area_id!r}: use 'point' o 'geojson', no ambos")
+            pt = cfg["point"]
+            if len(pt) != 2:
+                raise ValueError(f"El área {area_id!r}: 'point' debe ser [lat, lon]")
+            plat, plon = float(pt[0]), float(pt[1])
+            if not (-90 <= plat <= 90 and -180 <= plon <= 180):
+                raise ValueError(f"El área {area_id!r}: 'point' fuera de rango")
+            if cfg.get("radius_km") is None:
+                raise ValueError(f"El área {area_id!r}: 'point' requiere 'radius_km'")
+            polygons = [circle_polygon(plat, plon, float(cfg["radius_km"]))]
         if cfg.get("geojson"):
             path = Path(cfg["geojson"])
             if not path.is_absolute():
@@ -118,7 +149,26 @@ class Area:
         channels = cfg.get("channels")
         if channels is not None:
             channels = [str(c) for c in channels]
-        return cls(id=area_id, name=name, bbox=bbox, polygons=polygons, channels=channels)
+        sources = cfg.get("sources")
+        if sources is not None:
+            sources = [str(x) for x in sources]
+        priority = int(cfg.get("priority", 3))
+        if priority < 1:
+            raise ValueError(f"El área {area_id!r}: 'priority' debe ser >= 1 (1 = máxima)")
+        level = cfg.get("level")
+        return cls(
+            id=area_id,
+            name=name,
+            bbox=bbox,
+            polygons=polygons,
+            channels=channels,
+            priority=priority,
+            level=str(level) if level else None,
+            sources=sources,
+        )
+
+    def uses_source(self, source_name: str) -> bool:
+        return self.sources is None or source_name in self.sources
 
     def contains(self, lat: float, lon: float) -> bool:
         w, s, e, n = self.bbox

@@ -1,8 +1,8 @@
 # ForestAlert 🔥🌳
 
 Sistema gratuito de **alertas de incendios forestales y deforestación** que consulta
-servicios satelitales públicos y envía mensajes a **Telegram, WhatsApp (grupo, con su
-cuenta), email, ntfy (push al móvil) y Discord**.
+servicios satelitales públicos y envía mensajes a **Telegram, WhatsApp (grupo con su cuenta,
+o a su número con CallMeBot), email, ntfy (push al móvil) y Discord**.
 
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
@@ -11,6 +11,18 @@ cuenta), email, ntfy (push al móvil) y Discord**.
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
 Todo funciona con planes gratuitos: no hace falta pagar ningún servicio.
+
+**Configuración incluida: Costa Rica**, con tres niveles de prioridad (decisión tomada en la
+conversación previa archivada en `docs/conversation-archive/`):
+
+| Nivel | Zona | Estado en `config.yaml` |
+|---|---|---|
+| PRIORITARIA (1) | 1,5 km alrededor de la unión PN Tapantí – PN Los Quetzales – RF Río Macho – RB Cerro Vueltas | **Pendiente**: falta la coordenada exacta del punto de unión |
+| INTERMEDIA (2) | Resto de áreas silvestres protegidas | **Pendiente**: requiere los polígonos (SNIT/SINAC o WDPA) |
+| BAJA (3) | Resto del país, incluida la Isla del Coco | ✅ Activa, con el límite nacional de geoBoundaries |
+
+Nada fuera de Costa Rica genera alertas: las detecciones se filtran con el polígono del país.
+Cada detección se avisa una sola vez, en la zona de mayor prioridad que la contiene.
 
 ---
 
@@ -36,17 +48,18 @@ Todo funciona con planes gratuitos: no hace falta pagar ningún servicio.
 Ejemplo de mensaje:
 
 ```
-🔥 ALERTA: posibles incendios activos
+🔥 ALERTA: posibles incendios activos · BAJA
 
-Área: Reserva El Bosque
+Área: Costa Rica (resto del país)
+Nivel de prioridad: BAJA
 Detecciones nuevas: 9 (confianza alta: 4) en 2 foco(s)
 
 1) 7 detección(es) · FRP máx 38.5 MW · conf. alta/nominal
-   Última: 2026-12-03 13:42 (America/Bogota) · VIIRS_NOAA20_NRT, VIIRS_SNPP_NRT
-   https://www.google.com/maps/search/?api=1&query=-9.98112,-63.00410
+   Última: 2026-12-03 13:42 (America/Costa_Rica) · VIIRS_NOAA20_NRT, VIIRS_SNPP_NRT
+   https://www.google.com/maps/search/?api=1&query=10.63460,-85.43770
 2) 2 detección(es) · FRP máx 6.1 MW · conf. nominal
    ...
-Mapa FIRMS: https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@-63.0041,-9.9811,11.0z
+Mapa FIRMS: https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@-85.4377,10.6346,11.0z
 Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.
 ```
 
@@ -102,6 +115,14 @@ No necesita clave (uso no comercial gratuito).
 3. Abra `https://api.telegram.org/bot<TOKEN>/getUpdates` y copie `chat.id`
    (en grupos es un número negativo, p. ej. `-1001234567890`) → `TELEGRAM_CHAT_ID`.
 
+### WhatsApp a su propio número con CallMeBot (gratis, sin riesgo de bloqueo)
+Servicio gratuito que envía mensajes de WhatsApp **a su número personal** (no a grupos).
+1. Siga las instrucciones de <https://www.callmebot.com/blog/free-api-whatsapp-messages/>:
+   añada el número del bot a sus contactos y envíele `I allow callmebot to send me messages`.
+2. Le responde con su `apikey`. Configure `CALLMEBOT_RECIPIENTS=50688887777:SU_APIKEY`
+   (número con prefijo de país; varios destinatarios separados por comas, cada uno con su apikey).
+3. Funciona desde GitHub Actions (no requiere máquina encendida).
+
 ### WhatsApp (grupo, con su cuenta) – requiere opción B
 1. Genere un token para la pasarela: `openssl rand -hex 24` → `WA_GATEWAY_TOKEN`.
 2. Arranque la pasarela (ver opción B) y vincule su teléfono:
@@ -133,18 +154,37 @@ Todos los canales usan `enabled: auto`: se activan solos cuando sus datos están
 
 ## Paso 3 – Definir sus áreas
 
-Edite `config.yaml`. Cada área se define por rectángulo o por polígono:
+Edite `config.yaml`. Cada área se define por rectángulo, polígono o punto con radio:
 
 ```yaml
+exclusive_areas: true          # cada detección solo en el área de mayor prioridad que la contiene
 areas:
+  - id: cr-prioritaria
+    name: "Unión Tapantí – Los Quetzales – Río Macho – Cerro Vueltas"
+    level: PRIORITARIA         # aparece en el título del mensaje
+    priority: 1                # 1 = máxima; se procesa y envía primero
+    point: [9.60, -83.80]      # [lat, lon] – sustituir por la coordenada real
+    radius_km: 1.5
+    sources: [firms, gfw, fire_weather]
+  - id: costa-rica
+    name: "Costa Rica (resto del país)"
+    level: BAJA
+    priority: 3
+    geojson: "areas/costa-rica.geojson"   # Polygon / MultiPolygon
+    sources: [firms, gfw]
+    channels: [telegram]                  # opcional: solo estos canales
   - id: reserva
-    name: "Reserva El Bosque"
-    bbox: [-74.20, 4.50, -73.90, 4.80]      # [oeste, sur, este, norte] en grados decimales
-  - id: finca
-    name: "Finca La Esperanza"
-    geojson: "areas/finca.geojson"           # Polygon / MultiPolygon
-    channels: [telegram]                      # opcional: solo estos canales
+    bbox: [-84.20, 9.50, -83.90, 9.80]    # [oeste, sur, este, norte] en grados decimales
 ```
+
+Para completar los niveles pendientes de Costa Rica:
+- **Prioritaria**: obtenga la coordenada del punto de unión de las cuatro áreas (visor del
+  SNIT <https://www.snitcr.go.cr>, o clic derecho en Google Maps → copiar coordenadas) y
+  descomente el bloque `cr-prioritaria`. Es la única área donde conviene activar
+  `fire_weather` (el pronóstico se calcula para la zona, no tiene sentido para todo el país).
+- **Intermedia**: descargue las áreas silvestres protegidas en GeoJSON (SNIT/SINAC, o Costa
+  Rica en <https://www.protectedplanet.net>), guárdelas como `areas/cr-areas-protegidas.geojson`
+  y descomente el bloque `cr-areas-protegidas`.
 
 Para dibujar un polígono y descargarlo como GeoJSON puede usar <https://geojson.io>.
 Recomendación: áreas de hasta unos miles de km² por entrada; GFW limita el tamaño de las
@@ -162,7 +202,7 @@ Otros ajustes útiles en `config.yaml`:
 ### Opción A: GitHub Actions (sin servidor)
 1. En el repositorio: *Settings → Secrets and variables → Actions → New repository secret*
    y cree los secretos que vaya a usar: `FIRMS_MAP_KEY`, `GFW_API_KEY`, `TELEGRAM_BOT_TOKEN`,
-   `TELEGRAM_CHAT_ID`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
+   `TELEGRAM_CHAT_ID`, `CALLMEBOT_RECIPIENTS`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
    Opcional: en *Variables*, `FORESTALERT_TZ`.
 2. Suba su `config.yaml` (no contiene secretos).
 3. *Actions → ForestAlert → Run workflow*. Marque "Simulación" la primera vez para ver los
@@ -239,6 +279,21 @@ reintentos de envío y troceado de mensajes.
   descubren en vivo (`/fields`); ejecute `python -m forestalert check` y
   `run --dry-run` tras configurar las claves para confirmarlo con sus datos reales.
 
+- **GFW sobre todo el país**: la consulta de deforestación para el polígono completo de Costa
+  Rica (~3 800 vértices, ~51 000 km²) puede superar los límites de tamaño o tiempo de la API
+  de GFW. Si `check`/`run` muestra ese error, quite `gfw` de `sources` en el área
+  `costa-rica` y úselo solo en las zonas prioritaria e intermedia.
+
+## Sobre los materiales de la sesión con Grok (`docs/conversation-archive/`)
+
+- Las decisiones de esa conversación (zonas de Costa Rica por niveles, Telegram como canal
+  principal, CallMeBot, GFW) están integradas aquí.
+- `forest_alert_monitor_from_conversation.py` es solo un marcador: imprime dos líneas y no
+  contiene el script de 294 líneas que describe. Si conserva ese script, súbalo para
+  recuperar sus coordenadas (`PRIORITY_BBOX`).
+- **Kanari.io** no se ha integrado: no se ha podido verificar su API ni sus condiciones, y
+  NASA FIRMS (su fuente principal) ya está integrada directamente.
+
 ## Otros servicios útiles (no integrados todavía)
 
 | Servicio | Ámbito | Utilidad |
@@ -258,7 +313,7 @@ forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV global 24 h)
   sources/gfw.py          Global Forest Watch Data API
   sources/fireweather.py  Open-Meteo + índice de Fosberg
-  notifiers/__init__.py   Telegram, WhatsApp, email, ntfy, Discord
+  notifiers/__init__.py   Telegram, WhatsApp, CallMeBot, email, ntfy, Discord
   app.py                  orquestación, deduplicación, arranque, reintentos
   messages.py             redacción de mensajes en español
   grouping.py             agrupación de detecciones en focos
@@ -266,7 +321,9 @@ forestalert/
 whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
+areas/costa-rica.geojson  límite de Costa Rica (geoBoundaries gbOpen, CC BY 4.0)
+docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
 Datos: NASA FIRMS (LANCE/EOSDIS), Global Forest Watch (WRI, UMD, Wageningen University),
-Open-Meteo (CC BY 4.0). Cite las fuentes si difunde las alertas.
+Open-Meteo (CC BY 4.0), límites de geoBoundaries (Runfola et al., 2020; CC BY 4.0). Cite las fuentes si difunde las alertas.

@@ -16,6 +16,8 @@ import yaml
 
 from .geo import Area
 
+KNOWN_SOURCES = {"firms", "gfw", "fire_weather"}
+
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
@@ -50,6 +52,7 @@ class Config:
     send_on_first_run: bool
     timezone: str
     max_items_per_message: int
+    exclusive_areas: bool = True
 
     def section(self, *path: str) -> dict[str, Any]:
         node: Any = self.raw
@@ -75,6 +78,10 @@ def load_config(path: str | Path) -> Config:
     dup = {i for i in ids if ids.count(i) > 1}
     if dup:
         raise ValueError(f"IDs de área duplicados: {sorted(dup)}")
+    for a in areas:
+        unknown = set(a.sources or []) - KNOWN_SOURCES
+        if unknown:
+            raise ValueError(f"El área {a.id!r} usa fuentes desconocidas {sorted(unknown)}; opciones: {sorted(KNOWN_SOURCES)}")
 
     state_file = Path(raw.get("state_file") or "state/state.json")
     if not state_file.is_absolute():
@@ -89,4 +96,5 @@ def load_config(path: str | Path) -> Config:
         send_on_first_run=as_bool(raw.get("send_on_first_run"), False),
         timezone=str(raw.get("timezone") or "UTC"),
         max_items_per_message=max(1, int(raw.get("max_items_per_message", 10))),
+        exclusive_areas=as_bool(raw.get("exclusive_areas"), True),
     )
