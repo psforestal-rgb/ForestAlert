@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .crtm05 import format_crtm05
 from .geo import Area
 from .grouping import Cluster, cluster_events
 from .models import Event, Message
+from .protected import ProtectedAreas
 
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta", "highest": "máxima"}
 
@@ -25,13 +27,21 @@ def gfw_map_link() -> str:
 
 
 class Formatter:
-    def __init__(self, tz_name: str, max_items: int) -> None:
+    def __init__(
+        self,
+        tz_name: str,
+        max_items: int,
+        protected: ProtectedAreas | None = None,
+        show_crtm05: bool = False,
+    ) -> None:
         try:
             self.tz = ZoneInfo(tz_name)
         except (ZoneInfoNotFoundError, ValueError):
             self.tz = ZoneInfo("UTC")
         self.tz_name = tz_name if self.tz.key == tz_name else "UTC"
         self.max_items = max_items
+        self.protected = protected
+        self.show_crtm05 = show_crtm05
 
     def fmt_dt(self, dt: datetime | None, with_time: bool = True) -> str:
         if dt is None:
@@ -47,25 +57,20 @@ class Formatter:
         return lines
 
     @staticmethod
-    def zone_of(area: Area, c: Cluster) -> str | None:
-        if not area.subzones:
-            return None
-        names = sorted({z for z in (area.subzone(e.lat, e.lon) for e in c.events) if z})
-        return " / ".join(names) if names else None
-
-    @staticmethod
-    def zone_summary(area: Area, events: list[Event]) -> list[str]:
-        if not area.subzones:
-            return []
-        counts: dict[str, int] = {}
-        for e in events:
-            z = area.subzone(e.lat, e.lon) or "sin subzona"
-            counts[z] = counts.get(z, 0) + 1
-        return ["Por zona: " + " · ".join(f"{k}: {v}" for k, v in sorted(counts.items()))]
-
-    @staticmethod
     def title(base: str, area: Area) -> str:
         return f"{base} · {area.level}" if area.level else base
+
+    def location_lines(self, lat: float, lon: float, indent: str = "   ") -> list[str]:
+        """Punto central: coordenadas CRTM05, relación con ASP y enlace a Google Maps."""
+        lines: list[str] = []
+        if self.show_crtm05:
+            lines.append(f"{indent}Punto central CRTM05 (EPSG:5367): {format_crtm05(lat, lon)}")
+        else:
+            lines.append(f"{indent}Punto central: {lat:.5f}, {lon:.5f}")
+        if self.protected is not None:
+            lines.append(f"{indent}{self.protected.describe(lat, lon)}")
+        lines.append(f"{indent}Google Maps: {maps_link(lat, lon)}")
+        return lines
 
     @staticmethod
     def _conf(c: Cluster) -> str:
@@ -81,7 +86,8 @@ class Formatter:
         n_high = sum(1 for e in events if e.confidence == "high")
         lines = self.header(area) + [
             f"Detecciones nuevas: {len(events)} (confianza alta: {n_high}) en {len(clusters)} foco(s)",
-        ] + self.zone_summary(area, events) + [""]
+            "",
+        ]
         for i, c in enumerate(clusters[: self.max_items], 1):
             frp = c.max_attr("frp")
             sats = ", ".join(s.replace("FIRMS ", "") for s in c.sources())
@@ -91,10 +97,7 @@ class Formatter:
                 else f"{i}) {c.size} detección(es) · conf. {self._conf(c)}"
             )
             lines.append(f"   Última: {self.fmt_dt(c.last)} · {sats}")
-            zone = self.zone_of(area, c)
-            if zone:
-                lines.append(f"   Zona: {zone}")
-            lines.append(f"   {maps_link(c.lat, c.lon)}")
+            lines += self.location_lines(c.lat, c.lon)
         if len(clusters) > self.max_items:
             lines.append(f"… y {len(clusters) - self.max_items} foco(s) más.")
         top = clusters[0]
@@ -113,26 +116,25 @@ class Formatter:
         )
 
     def deforestation_message(self, area: Area, events: list[Event], cluster_km: float) -> Message:
-        lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)"] + self.zone_summary(area, events) + [""]
+        lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)", ""]
         by_ds: dict[str, list[Event]] = {}
         for e in events:
             by_ds.setdefault(e.attrs.get("label", e.source), []).append(e)
         shown = 0
+        total_clusters = 0
         for label, evs in by_ds.items():
             clusters = sorted(cluster_events(evs, cluster_km), key=lambda c: c.size, reverse=True)
+            total_clusters += len(clusters)
             lines.append(f"▸ {label}: {len(evs)} píxel(es) en {len(clusters)} zona(s)")
             for c in clusters:
                 if shown >= self.max_items:
                     break
                 shown += 1
                 # Cada píxel ~10-30 m; el número de píxeles orienta sobre el tamaño, no es superficie exacta.
-                zone = self.zone_of(area, c)
                 lines.append(
                     f"   • {c.size} px · conf. {self._conf(c)} · fecha {self.fmt_dt(c.last, with_time=False)}"
-                    + (f" · {zone}" if zone else "")
                 )
-                lines.append(f"     {maps_link(c.lat, c.lon)}")
-        total_clusters = sum(len(cluster_events(v, cluster_km)) for v in by_ds.values())
+                lines += self.location_lines(c.lat, c.lon, indent="     ")
         if total_clusters > shown:
             lines.append(f"… y {total_clusters - shown} zona(s) más.")
         lines += [
@@ -155,14 +157,20 @@ class Formatter:
             f"Riesgo: {str(a['level']).upper()} (FFWI {a['ffwi']})",
             f"Máximo previsto: {self.fmt_dt(ev.when)}",
             f"Temp. {a['temp_c']} °C · Humedad {a['rh']} % · Viento {a['wind_kmh']} km/h",
-            f"Punto: {maps_link(ev.lat, ev.lon)}",
+            "Punto de pronóstico con el valor máximo:",
+        ]
+        lines += self.location_lines(ev.lat, ev.lon)
+        lines += [
             "",
             "Índice meteorológico (Fosberg) con pronóstico Open-Meteo: indica condiciones favorables "
             "a la propagación, no la existencia de un incendio. Extreme precauciones y evite quemas.",
         ]
         sev = "warning" if a["level"] == a.get("lowest_level") else "critical"
         return Message(
-            title=self.title("⚠️ RIESGO de incendio por meteorología", area), lines=lines, area_id=area.id, severity=sev,
+            title=self.title("⚠️ RIESGO de incendio por meteorología", area),
+            lines=lines,
+            area_id=area.id,
+            severity=sev,
             kind="fire_weather",
         )
 
@@ -176,4 +184,3 @@ class Formatter:
         lines = ["Algunas fuentes fallaron en esta ejecución (se reintentará):"]
         lines += [f"  • {e[:300]}" for e in errors[:10]]
         return Message(title="⚙️ ForestAlert: incidencia técnica", lines=lines, area_id=area_id, severity="info")
-

@@ -14,6 +14,7 @@ from .http import Http
 from .messages import Formatter
 from .models import Event, Message
 from .notifiers import Notifier, build_notifiers
+from .protected import ProtectedAreas
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
@@ -66,7 +67,14 @@ class App:
         self.notifiers: dict[str, Notifier] = (
             notifiers if notifiers is not None else build_notifiers(cfg.raw.get("notifiers") or {}, self.http)
         )
-        self.fmt = Formatter(cfg.timezone, cfg.max_items_per_message)
+        pa_cfg = cfg.section("protected_areas")
+        protected = ProtectedAreas.from_config(pa_cfg, cfg.base_dir) if pa_cfg.get("layers") else None
+        self.fmt = Formatter(
+            cfg.timezone,
+            cfg.max_items_per_message,
+            protected=protected,
+            show_crtm05=as_bool(cfg.raw.get("show_crtm05"), False),
+        )
         self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
         self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
 

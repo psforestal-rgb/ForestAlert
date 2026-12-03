@@ -17,7 +17,7 @@ conversación previa archivada en `docs/conversation-archive/`):
 
 | Nivel | Zona | Capa (`areas/`) | Estado |
 |---|---|---|---|
-| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson`; `cr-btmm.geojson` para indicar si el foco está dentro del ASP o en la franja | ✅ Activa |
+| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson` (zona vigilada); `cr-btmm.geojson` (capa de ASP) | ✅ Activa |
 | INTERMEDIA (2) | ASP vecinas Z15 y Z10, fuera de la zona prioritaria | `cr-asp-vecinas-parcial.geojson` | ✅ Activa, **parcial**: faltan las demás ASP del país |
 | BAJA (3) | Resto del país, incluida la Isla del Coco | `costa-rica.geojson` (geoBoundaries) | ✅ Activa |
 
@@ -50,18 +50,24 @@ Cada detección se avisa una sola vez, en la zona de mayor prioridad que la cont
 Ejemplo de mensaje:
 
 ```
-🔥 ALERTA: posibles incendios activos · BAJA
+🔥 ALERTA: posibles incendios activos · PRIORITARIA
 
-Área: Costa Rica (resto del país)
-Nivel de prioridad: BAJA
-Detecciones nuevas: 9 (confianza alta: 4) en 2 foco(s)
+Área: BTMM + franja de 1500 m (Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas – Los Santos)
+Nivel de prioridad: PRIORITARIA
+Detecciones nuevas: 3 (confianza alta: 3) en 2 foco(s)
 
-1) 7 detección(es) · FRP máx 38.5 MW · conf. alta/nominal
-   Última: 2026-12-03 13:42 (America/Costa_Rica) · VIIRS_NOAA20_NRT, VIIRS_SNPP_NRT
-   https://www.google.com/maps/search/?api=1&query=10.63460,-85.43770
-2) 2 detección(es) · FRP máx 6.1 MW · conf. nominal
-   ...
-Mapa FIRMS: https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@-85.4377,10.6346,11.0z
+1) 2 detección(es) · FRP máx 22.4 MW · conf. alta
+   Última: 2026-12-03 13:40 (America/Costa_Rica) · VIIRS_NOAA20_NRT
+   Punto central CRTM05 (EPSG:5367): E 527385 · N 1061571
+   Dentro de ASP: BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río Macho, R03 Los Santos)
+   Google Maps: https://www.google.com/maps/search/?api=1&query=9.60050,-83.75050
+2) 1 detección(es) · FRP máx 5.2 MW · conf. alta
+   Última: 2026-12-03 13:40 (America/Costa_Rica) · VIIRS_NOAA20_NRT
+   Punto central CRTM05 (EPSG:5367): E 518230 · N 1040719
+   Fuera de ASP; más cercana: BTMM (...) a 1,4 km (capa de ASP parcial)
+   Google Maps: https://www.google.com/maps/search/?api=1&query=9.41200,-83.83400
+
+Mapa FIRMS: https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@-83.7505,9.6005,11.0z
 Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.
 ```
 
@@ -167,10 +173,6 @@ areas:
     priority: 1                # 1 = máxima; se procesa y envía primero
     geojson: "areas/cr-btmm-buffer-1500m.geojson"
     sources: [firms, gfw, fire_weather]
-    subzones:                  # opcional: etiqueta dónde cae cada foco
-      - name: "Dentro del BTMM (ASP)"
-        geojson: "areas/cr-btmm.geojson"
-    default_subzone: "Franja exterior de 1500 m"
   - id: torre-vigilancia       # ejemplo de círculo alrededor de un punto
     point: [9.60, -83.80]      # [lat, lon]
     radius_km: 3
@@ -191,8 +193,36 @@ Para cubrir todas las ASP, descargue la capa nacional en GeoJSON (SNIT/SINAC, o 
 solapes (no es imprescindible: con `exclusive_areas` cada detección va a la zona de mayor
 prioridad) y añádala como otra área de `priority: 2`.
 
-Las **subzonas** (`subzones` + `default_subzone`) no cambian qué se vigila: solo indican en
-el mensaje dónde cae cada foco (p. ej. "Dentro del BTMM (ASP)" o "Franja exterior de 1500 m").
+### Ubicación en cada alerta: CRTM05, área protegida y Google Maps
+
+Para cada foco (o zona de deforestación) el mensaje indica, sobre su **punto central**
+(media de las detecciones agrupadas):
+
+- **Coordenadas CRTM05 (EPSG:5367)** en metros (`show_crtm05: true`). Se calculan con la
+  transformación oficial "CR05 to WGS 84 (2)" y las series de Krüger: coinciden con
+  PROJ/QGIS al milímetro (verificado en 20 000 puntos de todo el país).
+- **Área silvestre protegida (ASP)**: en cuál está o, si no está en ninguna, la más cercana
+  y la distancia en el terreno (verificado contra Shapely/PROJ: diferencia 0,000 m).
+- **Enlace a Google Maps** del punto central.
+
+```yaml
+show_crtm05: true
+protected_areas:
+  complete: false          # true cuando la capa incluya todas las ASP del país
+  max_distance_km: 20      # con capa parcial, no nombrar una "más cercana" lejana (puede ser falsa)
+  layers:
+    - geojson: "areas/asp_costa_rica.geojson"
+      name_field: "nombre_asp"   # campo con el nombre de cada ASP
+      code_field: "codigo"       # opcional: se antepone el código (p. ej. "P24")
+    - geojson: "areas/cr-btmm.geojson"
+      name: "BTMM (...)"         # alternativa: nombre fijo para toda la capa
+```
+
+**Limitación actual**: la capa del BTMM está disuelta, así que la alerta dice "Dentro de ASP:
+BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río
+Macho, R03 Los Santos)" sin poder precisar en cuál de las cinco cae; tampoco se sabe cuál de
+los dos polígonos vecinos es Z15 y cuál Z10. Con una capa de ASP sin disolver y con nombre
+por polígono, la alerta nombrará el ASP exacto.
 
 Para dibujar un polígono y descargarlo como GeoJSON puede usar <https://geojson.io>.
 Recomendación: áreas de hasta unos miles de km² por entrada; GFW limita el tamaño de las
@@ -330,6 +360,8 @@ forestalert/
   notifiers/__init__.py   Telegram, WhatsApp, CallMeBot, email, ntfy, Discord
   app.py                  orquestación, deduplicación, arranque, reintentos
   messages.py             redacción de mensajes en español
+  crtm05.py               proyección CRTM05 (EPSG:5367) con datum CR05
+  protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
   geo.py, state.py, config.py, cli.py
 whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)

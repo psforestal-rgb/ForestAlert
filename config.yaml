@@ -12,6 +12,28 @@ notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla
 cluster_km: 2.0            # detecciones a menos de esta distancia se agrupan en un foco/zona
 max_items_per_message: 10
 
+# Ubicación del punto central de cada foco/zona en los mensajes:
+show_crtm05: true          # coordenadas en CRTM05 (EPSG:5367), además del enlace a Google Maps
+
+# Áreas silvestres protegidas (ASP) para indicar en cada alerta en cuál cae el punto
+# central o cuál es la más cercana y a qué distancia. Cada capa: GeoJSON con
+#   name_field: campo con el nombre de cada ASP (y opcional code_field: código), o
+#   name: nombre fijo para todos los polígonos de la capa.
+# complete: false -> los mensajes advierten que la capa es parcial (puede existir
+#   una ASP más cercana que no está cargada).
+# max_distance_km: más allá de esta distancia no se nombra la "más cercana" (evita datos
+#   engañosos con una capa parcial). Con la capa nacional completa puede quitarse.
+protected_areas:
+  complete: false
+  max_distance_km: 20
+  layers:
+    - geojson: "areas/cr-btmm.geojson"
+      # Capa disuelta: no distingue entre las cinco ASP que forman el BTMM.
+      name: "BTMM (P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapantí-Macizo de la Muerte, R07 Río Macho, R03 Los Santos)"
+    - geojson: "areas/cr-asp-vecinas-parcial.geojson"
+      # La capa no indica cuál de los dos polígonos es Z15 y cuál Z10.
+      name: "ASP vecina Z15 o Z10"
+
 # Áreas vigiladas. Formas de definirlas:
 #   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
 #   geojson: "areas/archivo.geojson"         Polygon / MultiPolygon (filtro exacto)
@@ -36,10 +58,6 @@ areas:
     priority: 1
     geojson: "areas/cr-btmm-buffer-1500m.geojson"
     sources: [firms, gfw, fire_weather]
-    subzones:                                 # solo para indicar en el mensaje dónde cae cada foco
-      - name: "Dentro del BTMM (ASP)"
-        geojson: "areas/cr-btmm.geojson"
-    default_subzone: "Franja exterior de 1500 m"
 
   # --- Nivel INTERMEDIO (PARCIAL) ----------------------------------------------
   # Solo las dos ASP vecinas disponibles en la capa de origen (códigos Z15 y Z10),
