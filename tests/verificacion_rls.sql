@@ -63,6 +63,12 @@ grant execute on function auth.uid() to anon, authenticated;
 grant execute on function auth.role() to anon, authenticated;
 grant select on public._jwt to anon, authenticated;
 
+-- Igual que Supabase: las funciones nuevas en public quedan ejecutables por
+-- anon y authenticated aunque luego se revoque PUBLIC.
+create schema if not exists forestalert_privado;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+alter default privileges in schema forestalert_privado grant execute on functions to anon, authenticated, service_role;
+
 -- @@MIGRATION@@
 
 create or replace function public._expect_error(p_sql text, p_fragment text)
@@ -324,7 +330,20 @@ begin
   end if;
 end $$;
 
--- La API no puede nombrar al primer coordinador.
+-- Ni el visitante ni una sesión normal pueden nombrar al primer coordinador,
+-- aunque Supabase les haya dado EXECUTE al crear la función.
+select public._as('', 'anon');
+set role anon;
+select public._expect_error(
+  $$select public.preparar_cuenta_inicial('intruso@forestalert.test')$$,
+  'permission denied'
+);
+select public._expect_error(
+  $$select forestalert_privado.aplicar_rol('intruso@forestalert.test', 'coordinador', null)$$,
+  'permission denied'
+);
+reset role;
+
 select public._as('11111111-1111-4111-8111-111111111111', 'authenticated');
 set role authenticated;
 select public._expect_error(

@@ -327,13 +327,15 @@ $$;
 comment on function public.preparar_cuenta_inicial(text, text) is
   'Nombra al primer coordinador. Ejecutar una vez en el editor SQL.';
 
-revoke all on function public.handle_new_user() from public;
-revoke all on function public.preparar_cuenta(text, text) from public;
-revoke all on function public.preparar_cuenta_inicial(text, text) from public;
-revoke all on function forestalert_privado.validar_estado() from public;
-revoke all on function forestalert_privado.registrar_historial() from public;
-revoke all on function forestalert_privado.proteger_perfil() from public;
-revoke all on function forestalert_privado.aplicar_rol(text, text, uuid) from public;
+-- En Supabase, anon y authenticated reciben EXECUTE por privilegios por
+-- defecto, aparte de PUBLIC. Revocar solo PUBLIC no se lo quita.
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+revoke all on function public.preparar_cuenta(text, text) from public, anon, authenticated;
+revoke all on function public.preparar_cuenta_inicial(text, text) from public, anon, authenticated;
+revoke all on function forestalert_privado.validar_estado() from public, anon, authenticated;
+revoke all on function forestalert_privado.registrar_historial() from public, anon, authenticated;
+revoke all on function forestalert_privado.proteger_perfil() from public, anon, authenticated;
+revoke all on function forestalert_privado.aplicar_rol(text, text, uuid) from public, anon, authenticated;
 
 grant execute on function public.preparar_cuenta(text, text) to authenticated;
 grant usage on schema forestalert_privado to authenticated;
