@@ -408,7 +408,9 @@ reintentos de envío y troceado de mensajes.
   ASP con parte marina).
 - **GFW sobre todo el país**: la superficie (~52 000 km²) en 45 días supera el tamaño de
   respuesta de la API. Cada dataset se pide por tramos de fechas y, si un tramo sigue siendo
-  grande, por trozos de geometría. Un tramo que falla no descarta los demás.
+  grande, por trozos de geometría. La confianza se filtra en el programa: la API no acepta
+  `IS NULL`. Si la consulta falla por completo, el mapa conserva la deforestación de la
+  última publicación que sí tenía píxeles.
 - **Rendimiento**: la carga de las capas oficiales (≈800 000 vértices) tarda ~2 s por
   ejecución y ~200 MB de memoria; cada consulta de ASP, ~3 ms.
 

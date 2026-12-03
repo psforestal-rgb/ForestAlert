@@ -306,17 +306,9 @@ class GfwSource:
         where = f"{date_f} >= '{since.isoformat()}'"
         if until is not None:
             where += f" AND {date_f} < '{until.isoformat()}'"
-        # Solo se excluyen las confianzas conocidas por debajo del umbral. NULL y los
-        # valores no reconocidos se conservan: rows_to_events hace lo mismo.
-        below = [name for name, rank in CONF_RANK.items() if min_confidence in CONF_RANK and rank < CONF_RANK[min_confidence]]
-        if conf_f and below:
-            labels: list[str] = []
-            for name in below:
-                for variant in (name, name.upper(), name.capitalize()):
-                    if variant not in labels:
-                        labels.append(variant)
-            quoted = ", ".join(f"'{label}'" for label in labels)
-            where += f" AND ({conf_f} IS NULL OR {conf_f} NOT IN ({quoted}))"
+        # La confianza no se filtra aquí. `IS NULL` lo traduce la API a un operador
+        # "missing" y responde HTTP 422. rows_to_events aplica el umbral.
+        del conf_f, min_confidence
         return f"SELECT {', '.join(cols)} FROM {self.table} WHERE {where}"
 
     def _step_days(self, geometry: dict[str, Any]) -> int:

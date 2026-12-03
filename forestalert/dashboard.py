@@ -477,8 +477,76 @@ def copy_static(src: Path, out_dir: Path) -> None:
     shutil.copytree(src, out_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns("data"))
 
 
+def pages_alerts_url(repo_name: str | None) -> str | None:
+    """URL del alertas.json publicado en GitHub Pages para este repositorio."""
+    if not repo_name or "/" not in repo_name:
+        return None
+    owner, name = repo_name.split("/", 1)
+    if not owner or not name:
+        return None
+    if name.lower() == f"{owner}.github.io".lower():
+        return f"https://{owner}.github.io/data/alertas.json"
+    return f"https://{owner}.github.io/{name}/data/alertas.json"
+
+
+def _with_deforestation(data: Any) -> dict[str, Any] | None:
+    if isinstance(data, dict) and (data.get("deforestacion") or {}).get("puntos"):
+        return data
+    return None
+
+
+def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Última publicación que todavía tiene píxeles de deforestación."""
+    local = out_dir / "data" / "alertas.json"
+    if local.is_file():
+        try:
+            found = _with_deforestation(json.loads(local.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError) as exc:
+            log.info("No se pudo leer %s (%s)", local, exc)
+            found = None
+        if found:
+            return found
+    url = pages_alerts_url((repo or {}).get("nombre"))
+    if not url:
+        return None
+    try:
+        import requests
+        response = requests.get(url, timeout=20)
+        if response.status_code != 200:
+            log.info("Publicación anterior HTTP %s (%s)", response.status_code, url)
+            return None
+        return _with_deforestation(response.json())
+    except Exception as exc:  # noqa: BLE001 - no impedir la publicación nueva
+        log.info("No se pudo leer la publicación anterior (%s)", exc)
+        return None
+
+
+def keep_previous_deforestation(payload: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
+    """Si GFW falla y no hay píxeles nuevos, conserva los de la publicación anterior."""
+    if not previous:
+        return payload
+    new = payload.get("deforestacion") or {}
+    old = previous.get("deforestacion") or {}
+    gfw = (payload.get("fuentes") or {}).get("gfw") or {}
+    if gfw.get("estado") != "error" or new.get("puntos") or not old.get("puntos"):
+        return payload
+    payload["deforestacion"] = old
+    when = previous.get("generado")
+    note = "se conservan las alertas de la última publicación correcta"
+    if when:
+        note += f" ({when})"
+    detalle = gfw.get("detalle") or ""
+    gfw["detalle"] = f"{detalle} · {note}" if detalle else note
+    gfw["conservado_desde"] = when
+    log.warning("GFW no devolvió alertas; se conservan %d píxeles publicados antes", len(old.get("puntos") or []))
+    return payload
+
+
 def write_site(builder: DashboardBuilder, out_dir: Path) -> dict[str, Any]:
     payload = builder.build()
+    gfw = (payload.get("fuentes") or {}).get("gfw") or {}
+    if gfw.get("estado") == "error" and not (payload.get("deforestacion") or {}).get("puntos"):
+        payload = keep_previous_deforestation(payload, load_previous_alerts(out_dir, payload.get("repositorio")))
     _write_json(out_dir / "data" / "alertas.json", payload)
     for name, fc in builder.build_layers().items():
         _write_json(out_dir / "capas" / name, fc)

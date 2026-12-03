@@ -52,10 +52,10 @@ def test_query_and_filter(fake_http):
     assert captured["json"]["sql"] == (
         "SELECT latitude, longitude, gfw_integrated_alerts__date, gfw_integrated_alerts__confidence "
         "FROM results WHERE gfw_integrated_alerts__date >= '2026-11-23' "
-        "AND gfw_integrated_alerts__date < '2026-12-04' "
-        "AND (gfw_integrated_alerts__confidence IS NULL OR gfw_integrated_alerts__confidence "
-        "NOT IN ('low', 'LOW', 'Low', 'nominal', 'NOMINAL', 'Nominal'))"
+        "AND gfw_integrated_alerts__date < '2026-12-04'"
     )
+    assert "IS NULL" not in captured["json"]["sql"]
+    assert "missing" not in captured["json"]["sql"].lower()
     assert captured["json"]["geometry"]["type"] == "Polygon"
     assert events[0].when.date() == date(2026, 11, 20)
 
