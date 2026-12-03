@@ -119,6 +119,13 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - Estado de cada fuente (correcta, con error, desactivada) y aviso si los datos tienen más
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
+En el teléfono el mapa ocupa toda la pantalla. Una hoja en la parte inferior empieza
+recogida («14 alertas») y se arrastra para ver las listas. La barra de abajo lleva a
+Alertas, Incendios, Deforestación y Riesgo; Mapa y Ajustes están en el menú. Al tocar
+una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
+La página se puede instalar: un service worker guarda la aplicación para abrirla desde
+la pantalla de inicio y volver a verla si la red falla después de haberla cargado.
+
 **Activarla (una sola vez)**: *Settings → Pages → Build and deployment → Source:*
 **GitHub Actions**. Hasta entonces el trabajo `deploy` del workflow fallará (las alertas no se
 ven afectadas).
