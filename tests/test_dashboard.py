@@ -243,6 +243,19 @@ def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
     assert kept["fuentes"]["gfw"]["conservado_desde"] == "2026-12-03T20:22:59Z"
     assert "última publicación correcta" in kept["fuentes"]["gfw"]["detalle"]
 
+    again_payload = {
+        "deforestacion": {"dias": 45, "zonas": [], "puntos": [], "truncado": False},
+        "fuentes": {"gfw": {"estado": "error", "detalle": "gfw_integrated_alerts", "errores": ["HTTP 422"]}},
+    }
+    again_previous = {
+        "generado": "2026-12-03T22:42:53Z",
+        "deforestacion": previous["deforestacion"],
+        "fuentes": {"gfw": {"estado": "error", "conservado_desde": "2026-12-03T20:22:59Z"}},
+    }
+    again = keep_previous_deforestation(again_payload, again_previous)
+    assert again["fuentes"]["gfw"]["conservado_desde"] == "2026-12-03T20:22:59Z"
+    assert "2026-12-03T22:42:53Z" not in again["fuentes"]["gfw"]["detalle"]
+
     fresh = keep_previous_deforestation(
         {"deforestacion": {"puntos": []}, "fuentes": {"gfw": {"estado": "ok", "detalle": "x"}}},
         previous,

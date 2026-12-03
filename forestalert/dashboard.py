@@ -531,7 +531,10 @@ def keep_previous_deforestation(payload: dict[str, Any], previous: dict[str, Any
     if gfw.get("estado") != "error" or new.get("puntos") or not old.get("puntos"):
         return payload
     payload["deforestacion"] = old
-    when = previous.get("generado")
+    # Si la publicación anterior ya conservaba datos, su generado es el de un fallo,
+    # no el de la última consulta correcta.
+    prev_gfw = (previous.get("fuentes") or {}).get("gfw") or {}
+    when = prev_gfw.get("conservado_desde") or previous.get("generado")
     note = "se conservan las alertas de la última publicación correcta"
     if when:
         note += f" ({when})"
