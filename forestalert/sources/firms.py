@@ -167,7 +167,12 @@ class FirmsSource:
             r = self.http.get(PUBLIC_24H[product])
             if r.status_code != 200:
                 raise RuntimeError(f"FIRMS público {product}: HTTP {r.status_code}")
-            self._public_cache[product] = parse_csv(r.text, product)
+            events = parse_csv(r.text, product)
+            if not events:
+                # Un archivo GLOBAL de 24 h vacío indica que el producto no está publicando
+                # (satélite o procesamiento detenido), no que no haya fuegos.
+                log.warning("FIRMS %s: el archivo global de 24 h no contiene detecciones; producto sin datos", product)
+            self._public_cache[product] = events
         return self._public_cache[product]
 
     def _keep(self, ev: Event, area: Area) -> bool:
