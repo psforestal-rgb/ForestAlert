@@ -26,28 +26,31 @@ exclusive_areas: true
 
 areas:
   # --- Nivel PRIORITARIO -------------------------------------------------------
-  # 1,5 km alrededor de la unión de PN Tapantí-Macizo de la Muerte, PN Los Quetzales,
-  # RF Río Macho y RB Cerro Vueltas (zona de Cerro de la Muerte).
-  # PENDIENTE: falta la coordenada exacta del punto de unión. Escríbala como
-  # [latitud, longitud] (p. ej. desde el visor del SNIT o Google Maps) y descomente.
-  # - id: cr-prioritaria
-  #   name: "Unión Tapantí – Los Quetzales – Río Macho – Cerro Vueltas"
-  #   level: PRIORITARIA
-  #   priority: 1
-  #   point: [LATITUD, LONGITUD]
-  #   radius_km: 1.5
-  #   sources: [firms, gfw, fire_weather]
+  # BTMM = unión de las ASP P28 Los Quetzales, B08 Cerro Las Vueltas,
+  # P24 Tapantí-Macizo de la Muerte, R07 Río Macho y R03 Los Santos, más una franja
+  # exterior de 1500 m (calculada en CRTM05/EPSG:5367). Fuente: capa de ASP con
+  # atributos de 2019-11-19 (ver areas/BTMM_LEEME.txt).
+  - id: cr-prioritaria
+    name: "BTMM + franja de 1500 m (Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas – Los Santos)"
+    level: PRIORITARIA
+    priority: 1
+    geojson: "areas/cr-btmm-buffer-1500m.geojson"
+    sources: [firms, gfw, fire_weather]
+    subzones:                                 # solo para indicar en el mensaje dónde cae cada foco
+      - name: "Dentro del BTMM (ASP)"
+        geojson: "areas/cr-btmm.geojson"
+    default_subzone: "Franja exterior de 1500 m"
 
-  # --- Nivel INTERMEDIO --------------------------------------------------------
-  # Resto de áreas silvestres protegidas de Costa Rica. Requiere sus polígonos:
-  # descárguelos del SNIT/SINAC o de Protected Planet (WDPA) en GeoJSON, guárdelos
-  # como areas/cr-areas-protegidas.geojson y descomente.
-  # - id: cr-areas-protegidas
-  #   name: "Áreas silvestres protegidas de Costa Rica"
-  #   level: INTERMEDIA
-  #   priority: 2
-  #   geojson: "areas/cr-areas-protegidas.geojson"
-  #   sources: [firms, gfw]
+  # --- Nivel INTERMEDIO (PARCIAL) ----------------------------------------------
+  # Solo las dos ASP vecinas disponibles en la capa de origen (códigos Z15 y Z10),
+  # recortadas fuera de la zona prioritaria. NO representa todas las ASP del país:
+  # añada el resto cuando disponga de la capa nacional completa (SNIT/SINAC o WDPA).
+  - id: cr-intermedia
+    name: "ASP vecinas al BTMM (Z15 y Z10; capa parcial)"
+    level: INTERMEDIA
+    priority: 2
+    geojson: "areas/cr-asp-vecinas-parcial.geojson"
+    sources: [firms, gfw]
 
   # --- Nivel BAJO --------------------------------------------------------------
   # Resto del territorio nacional (incluye Isla del Coco). Nada fuera de Costa Rica:

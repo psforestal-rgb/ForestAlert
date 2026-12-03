@@ -1,0 +1,6 @@
+ENTREGA PARCIAL — 02/12/2026
+Fuente: BTMM Áreas Silvestres Protegidas(5).gpkg, versión de atributos 2019-11-19-001. No se pudo verificar actualización en vivo.
+Códigos disueltos: P28 Los Quetzales, B08 Cerro Las Vueltas, P24 Tapanti-Macizo de la Muerte, R07 Rio Macho, R03 Los Santos.
+Buffer de 1500 m calculado en EPSG:5367, exportado en WGS84 longitud/latitud (GeoJSON). Se corrigieron microautointersecciones originadas al reproyectar mediante make_valid, conservando componentes poligonales.
+01 núcleo, 02 anillo exterior, 03 núcleo+anillo (capa alternativa que se superpone con 01 y 02), 04 únicamente las dos ASP vecinas presentes en la fuente (Z15 y Z10), recortadas fuera de 03.
+No se dispone de la capa nacional completa de ASP ni del límite terrestre nacional: no se incluye el resto de Costa Rica ni se afirma que 04 represente todas las ASP nacionales.

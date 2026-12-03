@@ -47,6 +47,23 @@ class Formatter:
         return lines
 
     @staticmethod
+    def zone_of(area: Area, c: Cluster) -> str | None:
+        if not area.subzones:
+            return None
+        names = sorted({z for z in (area.subzone(e.lat, e.lon) for e in c.events) if z})
+        return " / ".join(names) if names else None
+
+    @staticmethod
+    def zone_summary(area: Area, events: list[Event]) -> list[str]:
+        if not area.subzones:
+            return []
+        counts: dict[str, int] = {}
+        for e in events:
+            z = area.subzone(e.lat, e.lon) or "sin subzona"
+            counts[z] = counts.get(z, 0) + 1
+        return ["Por zona: " + " · ".join(f"{k}: {v}" for k, v in sorted(counts.items()))]
+
+    @staticmethod
     def title(base: str, area: Area) -> str:
         return f"{base} · {area.level}" if area.level else base
 
@@ -64,8 +81,7 @@ class Formatter:
         n_high = sum(1 for e in events if e.confidence == "high")
         lines = self.header(area) + [
             f"Detecciones nuevas: {len(events)} (confianza alta: {n_high}) en {len(clusters)} foco(s)",
-            "",
-        ]
+        ] + self.zone_summary(area, events) + [""]
         for i, c in enumerate(clusters[: self.max_items], 1):
             frp = c.max_attr("frp")
             sats = ", ".join(s.replace("FIRMS ", "") for s in c.sources())
@@ -75,6 +91,9 @@ class Formatter:
                 else f"{i}) {c.size} detección(es) · conf. {self._conf(c)}"
             )
             lines.append(f"   Última: {self.fmt_dt(c.last)} · {sats}")
+            zone = self.zone_of(area, c)
+            if zone:
+                lines.append(f"   Zona: {zone}")
             lines.append(f"   {maps_link(c.lat, c.lon)}")
         if len(clusters) > self.max_items:
             lines.append(f"… y {len(clusters) - self.max_items} foco(s) más.")
@@ -94,7 +113,7 @@ class Formatter:
         )
 
     def deforestation_message(self, area: Area, events: list[Event], cluster_km: float) -> Message:
-        lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)", ""]
+        lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)"] + self.zone_summary(area, events) + [""]
         by_ds: dict[str, list[Event]] = {}
         for e in events:
             by_ds.setdefault(e.attrs.get("label", e.source), []).append(e)
@@ -107,8 +126,10 @@ class Formatter:
                     break
                 shown += 1
                 # Cada píxel ~10-30 m; el número de píxeles orienta sobre el tamaño, no es superficie exacta.
+                zone = self.zone_of(area, c)
                 lines.append(
                     f"   • {c.size} px · conf. {self._conf(c)} · fecha {self.fmt_dt(c.last, with_time=False)}"
+                    + (f" · {zone}" if zone else "")
                 )
                 lines.append(f"     {maps_link(c.lat, c.lon)}")
         total_clusters = sum(len(cluster_events(v, cluster_km)) for v in by_ds.values())

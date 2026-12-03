@@ -73,6 +73,17 @@ def polygons_from_geojson(data: dict[str, Any]) -> list[Polygon]:
     return _polygons_from_geometry(data)
 
 
+def load_geojson_polygons(path_value: str | Path, base_dir: Path) -> list[Polygon]:
+    path = Path(path_value)
+    if not path.is_absolute():
+        path = base_dir / path
+    with open(path, encoding="utf-8") as fh:
+        polygons = polygons_from_geojson(json.load(fh))
+    if not polygons:
+        raise ValueError(f"El GeoJSON {path} no contiene polígonos")
+    return polygons
+
+
 def validate_bbox(bbox: list[float] | tuple[float, ...]) -> tuple[float, float, float, float]:
     if len(bbox) != 4:
         raise ValueError("bbox debe ser [oeste, sur, este, norte]")
@@ -110,6 +121,9 @@ class Area:
     priority: int = 3  # 1 = máxima prioridad
     level: str | None = None  # etiqueta visible, p. ej. "PRIORITARIA"
     sources: list[str] | None = None  # None = todas las fuentes activas
+    # Subzonas solo para etiquetar (p. ej. "dentro del área protegida" frente a "franja").
+    subzones: list[tuple[str, list[Polygon]]] = field(default_factory=list)
+    default_subzone: str | None = None
 
     @classmethod
     def from_config(cls, cfg: dict[str, Any], base_dir: Path) -> "Area":
@@ -131,13 +145,7 @@ class Area:
                 raise ValueError(f"El área {area_id!r}: 'point' requiere 'radius_km'")
             polygons = [circle_polygon(plat, plon, float(cfg["radius_km"]))]
         if cfg.get("geojson"):
-            path = Path(cfg["geojson"])
-            if not path.is_absolute():
-                path = base_dir / path
-            with open(path, encoding="utf-8") as fh:
-                polygons = polygons_from_geojson(json.load(fh))
-            if not polygons:
-                raise ValueError(f"El GeoJSON {path} no contiene polígonos")
+            polygons = load_geojson_polygons(cfg["geojson"], base_dir)
         if cfg.get("bbox") is not None:
             bbox = validate_bbox(cfg["bbox"])
         elif polygons:
@@ -156,6 +164,12 @@ class Area:
         if priority < 1:
             raise ValueError(f"El área {area_id!r}: 'priority' debe ser >= 1 (1 = máxima)")
         level = cfg.get("level")
+        subzones: list[tuple[str, list[Polygon]]] = []
+        for sz in cfg.get("subzones") or []:
+            if not sz.get("name") or not sz.get("geojson"):
+                raise ValueError(f"El área {area_id!r}: cada subzona necesita 'name' y 'geojson'")
+            subzones.append((str(sz["name"]), load_geojson_polygons(sz["geojson"], base_dir)))
+        default_subzone = cfg.get("default_subzone")
         return cls(
             id=area_id,
             name=name,
@@ -165,7 +179,16 @@ class Area:
             priority=priority,
             level=str(level) if level else None,
             sources=sources,
+            subzones=subzones,
+            default_subzone=str(default_subzone) if default_subzone else None,
         )
+
+    def subzone(self, lat: float, lon: float) -> str | None:
+        """Nombre de la primera subzona que contiene el punto, o la subzona por defecto."""
+        for name, polys in self.subzones:
+            if any(point_in_polygon(lon, lat, p) for p in polys):
+                return name
+        return self.default_subzone if self.subzones else None
 
     def uses_source(self, source_name: str) -> bool:
         return self.sources is None or source_name in self.sources

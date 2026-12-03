@@ -15,12 +15,14 @@ Todo funciona con planes gratuitos: no hace falta pagar ningún servicio.
 **Configuración incluida: Costa Rica**, con tres niveles de prioridad (decisión tomada en la
 conversación previa archivada en `docs/conversation-archive/`):
 
-| Nivel | Zona | Estado en `config.yaml` |
-|---|---|---|
-| PRIORITARIA (1) | 1,5 km alrededor de la unión PN Tapantí – PN Los Quetzales – RF Río Macho – RB Cerro Vueltas | **Pendiente**: falta la coordenada exacta del punto de unión |
-| INTERMEDIA (2) | Resto de áreas silvestres protegidas | **Pendiente**: requiere los polígonos (SNIT/SINAC o WDPA) |
-| BAJA (3) | Resto del país, incluida la Isla del Coco | ✅ Activa, con el límite nacional de geoBoundaries |
+| Nivel | Zona | Capa (`areas/`) | Estado |
+|---|---|---|---|
+| PRIORITARIA (1) | **BTMM** (unión de PN Los Quetzales, RB Cerro Las Vueltas, PN Tapantí-Macizo de la Muerte, RF Río Macho y RF Los Santos) **+ franja exterior de 1500 m** | `cr-btmm-buffer-1500m.geojson`; `cr-btmm.geojson` para indicar si el foco está dentro del ASP o en la franja | ✅ Activa |
+| INTERMEDIA (2) | ASP vecinas Z15 y Z10, fuera de la zona prioritaria | `cr-asp-vecinas-parcial.geojson` | ✅ Activa, **parcial**: faltan las demás ASP del país |
+| BAJA (3) | Resto del país, incluida la Isla del Coco | `costa-rica.geojson` (geoBoundaries) | ✅ Activa |
 
+Las capas del BTMM proceden de la capa de ASP con atributos de 2019-11-19; la franja se
+calculó en CRTM05 (EPSG:5367). Detalles en `areas/BTMM_LEEME.txt`.
 Nada fuera de Costa Rica genera alertas: las detecciones se filtran con el polígono del país.
 Cada detección se avisa una sola vez, en la zona de mayor prioridad que la contiene.
 
@@ -160,12 +162,18 @@ Edite `config.yaml`. Cada área se define por rectángulo, polígono o punto con
 exclusive_areas: true          # cada detección solo en el área de mayor prioridad que la contiene
 areas:
   - id: cr-prioritaria
-    name: "Unión Tapantí – Los Quetzales – Río Macho – Cerro Vueltas"
+    name: "BTMM + franja de 1500 m"
     level: PRIORITARIA         # aparece en el título del mensaje
     priority: 1                # 1 = máxima; se procesa y envía primero
-    point: [9.60, -83.80]      # [lat, lon] – sustituir por la coordenada real
-    radius_km: 1.5
+    geojson: "areas/cr-btmm-buffer-1500m.geojson"
     sources: [firms, gfw, fire_weather]
+    subzones:                  # opcional: etiqueta dónde cae cada foco
+      - name: "Dentro del BTMM (ASP)"
+        geojson: "areas/cr-btmm.geojson"
+    default_subzone: "Franja exterior de 1500 m"
+  - id: torre-vigilancia       # ejemplo de círculo alrededor de un punto
+    point: [9.60, -83.80]      # [lat, lon]
+    radius_km: 3
   - id: costa-rica
     name: "Costa Rica (resto del país)"
     level: BAJA
@@ -177,14 +185,14 @@ areas:
     bbox: [-84.20, 9.50, -83.90, 9.80]    # [oeste, sur, este, norte] en grados decimales
 ```
 
-Para completar los niveles pendientes de Costa Rica:
-- **Prioritaria**: obtenga la coordenada del punto de unión de las cuatro áreas (visor del
-  SNIT <https://www.snitcr.go.cr>, o clic derecho en Google Maps → copiar coordenadas) y
-  descomente el bloque `cr-prioritaria`. Es la única área donde conviene activar
-  `fire_weather` (el pronóstico se calcula para la zona, no tiene sentido para todo el país).
-- **Intermedia**: descargue las áreas silvestres protegidas en GeoJSON (SNIT/SINAC, o Costa
-  Rica en <https://www.protectedplanet.net>), guárdelas como `areas/cr-areas-protegidas.geojson`
-  y descomente el bloque `cr-areas-protegidas`.
+Pendiente en Costa Rica: el nivel **intermedio** solo incluye las dos ASP vecinas del BTMM.
+Para cubrir todas las ASP, descargue la capa nacional en GeoJSON (SNIT/SINAC, o Costa Rica en
+<https://www.protectedplanet.net>), recórtela fuera de la zona prioritaria si quiere evitar
+solapes (no es imprescindible: con `exclusive_areas` cada detección va a la zona de mayor
+prioridad) y añádala como otra área de `priority: 2`.
+
+Las **subzonas** (`subzones` + `default_subzone`) no cambian qué se vigila: solo indican en
+el mensaje dónde cae cada foco (p. ej. "Dentro del BTMM (ASP)" o "Franja exterior de 1500 m").
 
 Para dibujar un polígono y descargarlo como GeoJSON puede usar <https://geojson.io>.
 Recomendación: áreas de hasta unos miles de km² por entrada; GFW limita el tamaño de las
@@ -279,6 +287,12 @@ reintentos de envío y troceado de mensajes.
   descubren en vivo (`/fields`); ejecute `python -m forestalert check` y
   `run --dry-run` tras configurar las claves para confirmarlo con sus datos reales.
 
+- **Huecos de la capa BTMM**: la capa núcleo (`cr-btmm.geojson`) tiene 276 huecos internos
+  (222 ha en total; 270 menores de 1 ha, probablemente restos de fusionar las cinco ASP).
+  No se pierde ninguna detección, porque la zona vigilada es la capa con franja, que los
+  cubre; solo un foco que cayera exactamente en uno de ellos se etiquetaría como "franja".
+  La capa con franja tiene un hueco de 14,7 ha (cerca de 9,694 N, −83,907 O) que es
+  geométricamente correcto: todos sus puntos están a más de 1500 m del BTMM.
 - **GFW sobre todo el país**: la consulta de deforestación para el polígono completo de Costa
   Rica (~3 800 vértices, ~51 000 km²) puede superar los límites de tamaño o tiempo de la API
   de GFW. Si `check`/`run` muestra ese error, quite `gfw` de `sources` en el área
@@ -289,8 +303,8 @@ reintentos de envío y troceado de mensajes.
 - Las decisiones de esa conversación (zonas de Costa Rica por niveles, Telegram como canal
   principal, CallMeBot, GFW) están integradas aquí.
 - `forest_alert_monitor_from_conversation.py` es solo un marcador: imprime dos líneas y no
-  contiene el script de 294 líneas que describe. Si conserva ese script, súbalo para
-  recuperar sus coordenadas (`PRIORITY_BBOX`).
+  contiene el script de 294 líneas que describe. Ya no es necesario para las coordenadas:
+  la zona prioritaria usa los polígonos reales del BTMM.
 - **Kanari.io** no se ha integrado: no se ha podido verificar su API ni sus condiciones, y
   NASA FIRMS (su fuente principal) ya está integrada directamente.
 
@@ -322,6 +336,8 @@ whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
 areas/costa-rica.geojson  límite de Costa Rica (geoBoundaries gbOpen, CC BY 4.0)
+areas/cr-btmm*.geojson    BTMM y BTMM + franja de 1500 m (zona prioritaria)
+areas/cr-asp-vecinas-parcial.geojson  ASP vecinas Z15 y Z10 (zona intermedia, parcial)
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
