@@ -4,7 +4,5 @@ __pycache__/
 .env
 state/*
 !state/.gitkeep
-whatsapp-gateway/node_modules/
-whatsapp-gateway/auth/
 data/
 _site/

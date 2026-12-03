@@ -5,9 +5,7 @@ import pytest
 from forestalert.app import App
 from forestalert.config import load_config
 from forestalert.geo import Area, haversine_km
-from forestalert.notifiers import CallMeBotNotifier
 
-from .conftest import FakeResponse
 from .test_app import RecNotifier, StubSource, ev, make_cfg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,21 +83,11 @@ def test_repo_config_loads():
     assert cr.query_polygons is not None
 
 
-def test_callmebot(fake_http, monkeypatch):
-    monkeypatch.setattr("forestalert.notifiers.time.sleep", lambda s: None)
-    calls = []
+def test_whatsapp_channels_retired():
+    import pytest
 
-    def ok(url, kw):
-        calls.append(kw["params"])
-        return FakeResponse(text="Message queued. You will receive it in a few seconds.")
+    from forestalert.notifiers import build_notifiers
 
-    http = fake_http({("GET", "https://api.callmebot.com/whatsapp.php"): ok})
-    from forestalert.models import Message
-    CallMeBotNotifier({"recipients": "+50688887777:abc123"}, http).send(Message(title="T", lines=["hola"], area_id="a"))
-    assert calls == [{"phone": "+50688887777", "text": "*T*\n\nhola", "apikey": "abc123"}]
-
-    bad = fake_http({("GET", "https://api.callmebot.com/whatsapp.php"): FakeResponse(text="APIKey is invalid")})
-    with pytest.raises(RuntimeError):
-        CallMeBotNotifier({"recipients": "50688887777:x"}, bad).send(Message(title="T", lines=["x"], area_id="a"))
-    with pytest.raises(ValueError):
-        CallMeBotNotifier({"recipients": "50688887777"}, bad)
+    for name in ("whatsapp", "callmebot"):
+        with pytest.raises(ValueError, match="se retiró"):
+            build_notifiers({name: {"enabled": True}}, None)

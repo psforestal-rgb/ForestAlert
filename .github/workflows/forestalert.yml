@@ -58,10 +58,6 @@ jobs:
           FORESTALERT_TZ: ${{ vars.FORESTALERT_TZ }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          CALLMEBOT_RECIPIENTS: ${{ secrets.CALLMEBOT_RECIPIENTS }}
-          WA_GATEWAY_URL: ${{ secrets.WA_GATEWAY_URL }}
-          WA_GATEWAY_TOKEN: ${{ secrets.WA_GATEWAY_TOKEN }}
-          WA_GROUP_JID: ${{ secrets.WA_GROUP_JID }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}

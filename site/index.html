@@ -29,12 +29,34 @@
 
     <aside id="panel" class="panel" aria-label="Panel de control">
       <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="activas" type="button">Activas <span class="count" id="n-activas"></span></button>
         <button role="tab" data-tab="mapa" type="button">Mapa</button>
         <button role="tab" data-tab="incendios" type="button">Incendios <span class="count" id="n-incendios"></span></button>
         <button role="tab" data-tab="deforestacion" type="button">Deforestación <span class="count" id="n-deforestacion"></span></button>
         <button role="tab" data-tab="riesgo" type="button">Riesgo</button>
         <button role="tab" data-tab="ajustes" type="button">Ajustes</button>
       </nav>
+
+      <!-- ACTIVAS: todas las alertas vigentes juntas -->
+      <section class="tabpanel" data-panel="activas" role="tabpanel" hidden>
+        <p id="act-summary" class="act-summary"></p>
+        <div id="act-types" class="check-row">
+          <label class="check"><input type="checkbox" value="fire"> 🔥 Incendios <span class="count" id="act-n-fire"></span></label>
+          <label class="check"><input type="checkbox" value="defo"> 🌳 Deforestación <span class="count" id="act-n-defo"></span></label>
+          <label class="check"><input type="checkbox" value="risk"> ⚠️ Riesgo <span class="count" id="act-n-risk"></span></label>
+        </div>
+        <div class="list-head">
+          <button id="act-fit" class="btn" type="button">Ver todas en el mapa</button>
+          <label class="compact">Orden
+            <select id="act-sort">
+              <option value="nivel">nivel de prioridad</option>
+              <option value="reciente">más recientes</option>
+            </select>
+          </label>
+        </div>
+        <ol id="act-list" class="cards"></ol>
+        <p id="act-criteria" class="hint"></p>
+      </section>
 
       <!-- MAPA: fondo, capas, filtros, estado -->
       <section class="tabpanel" data-panel="mapa" role="tabpanel">

@@ -126,6 +126,70 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     assert areas["features"][0]["geometry"]["type"] == "MultiPolygon"
 
 
+class FakeFireWeather:
+    """Fuente de riesgo simulada: un aviso por área, sin red."""
+
+    name = "fire_weather"
+
+    def __init__(self, with_points=True):
+        self.with_points = with_points
+        self.fetched = []
+
+    def map_payload(self):
+        puntos = []
+        if self.with_points:
+            puntos = [{"lat": 9.75, "lon": -83.75, "km": 5, "area": "zona",
+                       "d": [[95.0, "2026-12-04T18:00Z", 35.0, 20, 50]]}]
+        return {"dias": ["2026-12-04"], "dias_alerta": 3, "umbrales": {"ALTO": 50.0, "MUY ALTO": 80.0},
+                "pronostico_utc": "2026-12-03T12:00:00Z", "error": None, "puntos": puntos}
+
+    def fetch(self, area):
+        self.fetched.append(area.id)
+        lat, lon = (9.75, -83.75) if area.id == "zona" else (10.5, -85.2)
+        ev = Event(kind="fire_weather", source="Open-Meteo FFWI", key=f"{area.id}|2026-12-04|MUY ALTO",
+                   lat=lat, lon=lon, when=datetime(2026, 12, 4, 18, 0, tzinfo=timezone.utc), confidence=None,
+                   attrs={"date": "2026-12-04", "level": "MUY ALTO", "ffwi": 95.0, "temp_c": 35.0, "rh": 20,
+                          "wind_kmh": 50, "points_at_risk": 2, "points_total": 10})
+        return [ev], []
+
+
+def test_risk_alerts_in_site(tmp_path):
+    cfg = make_cfg(tmp_path)
+    zona, pais = cfg.areas
+    pais.sources = ["firms"]  # el país no tiene la fuente de riesgo: se muestra pero no avisa
+    fw = FakeFireWeather()
+    app = App(cfg, sources=[FakeFirms([]), fw], notifiers={"rec": RecNotifier()})
+    rep = app.run_once(site_dir=tmp_path / "_site")
+    assert rep.site_error is None
+    data = json.loads((tmp_path / "_site" / "data" / "alertas.json").read_text(encoding="utf-8"))
+    alertas = data["riesgo"]["alertas"]
+    assert [a["area"] for a in alertas] == ["zona", "pais"]
+    by_area = {a["area"]: a for a in alertas}
+    z = by_area["zona"]
+    assert z["avisa"] is True and by_area["pais"]["avisa"] is False
+    assert z["fecha"] == "2026-12-04" and z["nivel"] == "MUY ALTO" and z["ffwi"] == 95.0
+    assert z["hora"] == "2026-12-04T18:00Z" and z["viento_kmh"] == 50 and z["rh"] == 20
+    assert z["puntos_riesgo"] == 2 and z["puntos_total"] == 10
+    assert len(z["crtm05"]) == 2 and z["asp"] is None
+    assert data["riesgo"]["puntos"][0]["crtm05"] == z["crtm05"]
+    assert data["fuentes"]["riesgo"]["estado"] == "ok"
+
+    # Un área silenciada (notify: false) sigue en el mapa pero no avisa
+    zona.notify = False
+    App(cfg, sources=[FakeFirms([]), fw], notifiers={"rec": RecNotifier()}).run_once(site_dir=tmp_path / "_s2")
+    data = json.loads((tmp_path / "_s2" / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert [a["avisa"] for a in data["riesgo"]["alertas"]] == [False, False]
+
+
+def test_risk_alerts_empty_without_forecast(tmp_path):
+    cfg = make_cfg(tmp_path)
+    fw = FakeFireWeather(with_points=False)
+    app = App(cfg, sources=[FakeFirms([]), fw], notifiers={"rec": RecNotifier()})
+    app.run_once(site_dir=tmp_path / "_site")
+    data = json.loads((tmp_path / "_site" / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert data["riesgo"]["alertas"] == [] and data["riesgo"]["puntos"] == []
+
+
 def test_site_error_gives_exit_code_3(tmp_path):
     cfg = make_cfg(tmp_path)
     cfg.raw["site_static"] = "no-existe"

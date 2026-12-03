@@ -1,8 +1,8 @@
 # ForestAlert 🔥🌳
 
 Sistema gratuito de **alertas de incendios forestales y deforestación** que consulta
-servicios satelitales públicos y envía mensajes a **Telegram, WhatsApp (grupo con su cuenta,
-o a su número con CallMeBot), email, ntfy (push al móvil) y Discord**.
+servicios satelitales públicos y envía mensajes a **Telegram, email, ntfy (push al móvil) y Discord**, y publica una
+página web con el mapa de todas las alertas activas.
 
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
@@ -41,8 +41,8 @@ Cada detección se avisa una sola vez, en la zona de mayor prioridad que la cont
               ┌──────────── cada 30-60 min ────────────┐
               ▼                                        │
   NASA FIRMS ─┐                                        │
-  GFW API ────┼─► filtra por su área ─► descarta lo ya ─► agrupa en focos ─► Telegram / WhatsApp /
-  Open-Meteo ─┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   email / ntfy / Discord
+  GFW API ────┼─► filtra por su área ─► descarta lo ya ─► agrupa en focos ─► Telegram / email /
+  Open-Meteo ─┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   ntfy / Discord
 ```
 
 - **Sin duplicados**: guarda en `state/state.json` qué detecciones ya avisó.
@@ -85,9 +85,24 @@ Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un 
 Cada ejecución del workflow publica una página en GitHub Pages
 (`https://<usuario>.github.io/<repositorio>/`) con:
 
+- **Activas** (pestaña inicial): todas las alertas vigentes juntas en el mapa y en una lista:
+  focos de incendio 🔥, zonas de deforestación 🌳 y avisos de riesgo pronosticado ⚠️.
+  - Se cuentan como activos los focos de incendio del periodo del mapa (`dias_mapa`) que
+    cumplen la confianza y el FRP mínimos de `ajustes.yaml`, las zonas de deforestación del
+    periodo revisado y los días de los próximos `dias_pronostico` en que alguna área llega al
+    umbral ALTO o MUY ALTO.
+  - Los avisos de riesgo salen con el mismo cálculo que los mensajes. En el mapa aparecen como
+    un marcador ⚠ redondo por punto, del color del peor día. Su ventana muestra cada día con
+    FFWI, temperatura, humedad, viento, coordenadas CRTM05 y ASP.
+  - Si un nivel no envía mensajes de riesgo (`riesgo.avisar_en` o `avisar_niveles`), sus
+    avisos se muestran igual, pero con el borde de la tarjeta discontinuo y el marcador
+    atenuado.
+  - Se pueden mostrar u ocultar los tipos y ordenar por nivel de prioridad o por fecha.
+    "Ver todas en el mapa" enciende las capas necesarias y encuadra todas las alertas.
+  - Se aplica el filtro de niveles de la pestaña *Mapa*.
 - **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
   topográfico OpenTopoMap, claro CARTO) y capas que se pueden ver u ocultar:
-  incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado,
+  incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado (rejilla), avisos de riesgo,
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
   deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
@@ -172,23 +187,10 @@ Pronóstico de condiciones meteorológicas favorables a incendios:
 
 ## Elegir cómo desplegarlo (gratis)
 
-| Opción | Coste | WhatsApp | Requisitos |
-|---|---|---|---|
-| **A. GitHub Actions** (recomendado para empezar) | 0 € | Solo si la pasarela de WhatsApp está en otra máquina accesible por Internet | Cuenta de GitHub |
-| **B. Servidor propio con Docker** | 0 € (PC/Raspberry Pi propia, o VM "Always Free" de Oracle Cloud) | ✅ Sí, todo en la misma máquina | Máquina encendida 24 h |
-
-**Por qué WhatsApp necesita una máquina encendida**: no existe una API oficial y gratuita
-que permita a una cuenta personal escribir en un grupo. La API oficial de Meta (WhatsApp
-Cloud API) exige número de empresa, cobra los mensajes iniciados por la empresa y no está
-pensada para grupos personales. La única vía gratuita con *su* cuenta es vincularla como
-"dispositivo vinculado" (como WhatsApp Web) con la librería no oficial **Baileys**, y esa
-sesión debe permanecer conectada.
-
-> ⚠️ **Riesgo**: automatizar una cuenta personal infringe las condiciones de uso de WhatsApp
-> y puede provocar la **suspensión de la cuenta**. Para reducirlo: use un número secundario
-> si puede, envíe solo a su grupo, mantenga el bajo volumen que produce esta app (pausa mínima
-> de 4 s entre mensajes) y **active también Telegram** como canal de respaldo.
-> Telegram es oficial, gratuito, admite grupos y no tiene este riesgo.
+| Opción | Coste | Requisitos |
+|---|---|---|
+| **A. GitHub Actions** (recomendado) | 0 € | Cuenta de GitHub; incluye la página web del mapa |
+| **B. Servidor propio con Docker** | 0 € (PC/Raspberry Pi propia, o VM "Always Free" de Oracle Cloud) | Máquina encendida 24 h |
 
 ---
 
@@ -221,28 +223,6 @@ No necesita clave (uso no comercial gratuito).
    los bots solo reciben comandos en grupos).
 3. Abra `https://api.telegram.org/bot<TOKEN>/getUpdates` y copie `chat.id`
    (en grupos es un número negativo, p. ej. `-1001234567890`) → `TELEGRAM_CHAT_ID`.
-
-### WhatsApp a su propio número con CallMeBot (gratis, sin riesgo de bloqueo)
-Servicio gratuito que envía mensajes de WhatsApp **a su número personal** (no a grupos).
-1. Siga las instrucciones de <https://www.callmebot.com/blog/free-api-whatsapp-messages/>:
-   añada el número del bot a sus contactos y envíele `I allow callmebot to send me messages`.
-2. Le responde con su `apikey`. Configure `CALLMEBOT_RECIPIENTS=50688887777:SU_APIKEY`
-   (número con prefijo de país; varios destinatarios separados por comas, cada uno con su apikey).
-3. Funciona desde GitHub Actions (no requiere máquina encendida).
-
-### WhatsApp (grupo, con su cuenta) – requiere opción B
-1. Genere un token para la pasarela: `openssl rand -hex 24` → `WA_GATEWAY_TOKEN`.
-2. Arranque la pasarela (ver opción B) y vincule su teléfono:
-   *WhatsApp → Ajustes → Dispositivos vinculados → Vincular dispositivo* y escanee el QR de
-   `docker compose logs -f whatsapp`. Alternativa sin QR: defina `WA_PAIRING_NUMBER`
-   (su número con prefijo de país, solo dígitos) y use *Vincular con número de teléfono*.
-3. Obtenga el identificador del grupo:
-   ```bash
-   curl -s -H "Authorization: Bearer $WA_GATEWAY_TOKEN" http://127.0.0.1:3000/groups
-   ```
-   Copie el `id` del grupo (termina en `@g.us`) → `WA_GROUP_JID`.
-4. La sesión se guarda en `data/whatsapp/`. Si cierra la sesión desde el teléfono,
-   borre esa carpeta y vuelva a vincular.
 
 ### Email
 Con Gmail: active la verificación en dos pasos y cree una *contraseña de aplicación*.
@@ -338,7 +318,7 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
 ### Opción A: GitHub Actions (sin servidor)
 1. En el repositorio: *Settings → Secrets and variables → Actions → New repository secret*
    y cree los secretos que vaya a usar: `FIRMS_MAP_KEY`, `GFW_API_KEY`, `TELEGRAM_BOT_TOKEN`,
-   `TELEGRAM_CHAT_ID`, `CALLMEBOT_RECIPIENTS`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
+   `TELEGRAM_CHAT_ID`, `SMTP_*`, `ALERT_EMAILS`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL`…
    Opcional: en *Variables*, `FORESTALERT_TZ`.
 2. Suba su `config.yaml` (no contiene secretos).
 3. *Settings → Pages → Source: GitHub Actions* para publicar la página del mapa.
@@ -350,30 +330,18 @@ tarda ~1 min → ~720 min/mes); en **públicos** es ilimitado. GitHub **desactiv
 workflows programados tras 60 días sin actividad en el repositorio** (le avisa por email);
 basta con volver a activarlo o hacer un commit. El estado se guarda en la caché de Actions.
 
-WhatsApp desde Actions solo es posible si la pasarela corre en otra máquina y es accesible
-por HTTPS (p. ej. con un túnel gratuito de Cloudflare), definiendo `WA_GATEWAY_URL`,
-`WA_GATEWAY_TOKEN` y `WA_GROUP_JID` como secretos. Si va a tener una máquina encendida de
-todos modos, la opción B es más sencilla.
-
-### Opción B: servidor propio con Docker (incluye WhatsApp)
+### Opción B: servidor propio con Docker
 Sirve un PC, una Raspberry Pi 4/5, o una VM gratuita (p. ej. Oracle Cloud *Always Free*).
 
 ```bash
 git clone <su-repo> forestalert && cd forestalert
 cp .env.example .env && nano .env          # rellenar claves y canales
-docker compose --profile whatsapp up -d --build
-docker compose logs -f whatsapp            # escanear el QR (solo la primera vez)
-curl -s -H "Authorization: Bearer <WA_GATEWAY_TOKEN>" http://127.0.0.1:3000/groups
-# poner el id del grupo en WA_GROUP_JID dentro de .env y:
-docker compose up -d
+docker compose up -d --build
 docker compose exec forestalert python -m forestalert test-notify
 ```
 
-Sin WhatsApp: `docker compose up -d --build` (sin `--profile whatsapp`).
-
 Sin Docker: `pip install -r requirements.txt`, exporte las variables y ejecute
 `python -m forestalert loop`, o programe `python -m forestalert run` con `cron`.
-La pasarela: `cd whatsapp-gateway && npm ci && WA_GATEWAY_TOKEN=... node index.js`.
 
 ## Comandos
 
@@ -419,7 +387,6 @@ reintentos de envío y troceado de mensajes.
   pruebas desde un servidor en la nube se obtuvo exactamente ese error.
 - **Polígonos del mapa simplificados** (20-25 m) solo para dibujar rápido; los avisos y los
   textos de ASP usan siempre la geometría exacta.
-- **WhatsApp no oficial**: ver el aviso de riesgo arriba. Mantenga Telegram como respaldo.
 - **Verificación**: el código está probado con respuestas simuladas según los formatos
   documentados de cada API. Los nombres de los campos de fecha/confianza de GFW se
   descubren en vivo (`/fields`); ejecute `python -m forestalert check` y
@@ -440,7 +407,8 @@ reintentos de envío y troceado de mensajes.
 ## Sobre los materiales de la sesión con Grok (`docs/conversation-archive/`)
 
 - Las decisiones de esa conversación (zonas de Costa Rica por niveles, Telegram como canal
-  principal, CallMeBot, GFW) están integradas aquí.
+  principal, GFW) están integradas aquí. Los canales de WhatsApp (pasarela no oficial y
+  CallMeBot) se retiraron del proyecto; siguen en el historial de git por si se necesitan.
 - `forest_alert_monitor_from_conversation.py` es solo un marcador: imprime dos líneas y no
   contiene el script de 294 líneas que describe. Ya no es necesario para las coordenadas:
   la zona prioritaria usa los polígonos reales del BTMM.
@@ -468,14 +436,13 @@ forestalert/
   sources/fireweather.py  rejilla de pronóstico Open-Meteo + índice de Fosberg
   ajustes.py              ajustes sencillos (ajustes.yaml): validación y aplicación
   dashboard.py            datos y capas de la página web
-  notifiers/__init__.py   Telegram, WhatsApp, CallMeBot, email, ntfy, Discord
+  notifiers/__init__.py   Telegram, email, ntfy, Discord
   app.py                  orquestación, deduplicación, arranque, reintentos
   messages.py             redacción de mensajes en español
   crtm05.py               proyección CRTM05 (EPSG:5367) con datum CR05
   protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
   geo.py, state.py, config.py, cli.py
-whatsapp-gateway/         pasarela WhatsApp (Node.js + Baileys)
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)

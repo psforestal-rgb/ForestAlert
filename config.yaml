@@ -51,7 +51,7 @@ site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, es
 #   notify: false                         registrar pero no enviar mensajes
 #   query_geojson: geometría simplificada para consultar APIs (debe contener a la del área);
 #                  el filtrado final se hace siempre con la geometría exacta
-#   channels: [telegram, whatsapp]        canales por los que se avisa esta área
+#   channels: [telegram, email]           canales por los que se avisa esta área
 exclusive_areas: true
 
 areas:
@@ -126,14 +126,6 @@ notifiers:
     enabled: auto
     bot_token: "${TELEGRAM_BOT_TOKEN}"
     chat_id: "${TELEGRAM_CHAT_ID}"          # uno o varios separados por comas (grupo: número negativo)
-  callmebot:                                # WhatsApp a su número personal (no grupos), oficial de CallMeBot
-    enabled: auto
-    recipients: "${CALLMEBOT_RECIPIENTS}"   # "50688887777:apikey" (varios separados por comas)
-  whatsapp:
-    enabled: auto
-    gateway_url: "${WA_GATEWAY_URL}"        # p. ej. http://whatsapp:3000 (docker compose)
-    token: "${WA_GATEWAY_TOKEN}"
-    to: "${WA_GROUP_JID}"                   # JID del grupo, p. ej. 120363012345678901@g.us
   email:
     enabled: auto
     smtp_host: "${SMTP_HOST}"

@@ -104,9 +104,11 @@
   let memoryToken = '';
 
   const defaultPrefs = {
-    tab: 'mapa',
+    tab: 'activas',
+    actTypes: { fire: true, defo: true, risk: true },
+    actSort: 'nivel',
     base: 'osm',
-    capas: { incendios: true, deforestacion: true, riesgo: false, asp: true },
+    capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true },
     firePeriod: null, // horas; null = todo el periodo del mapa
     fireConf: null, // null = el de los ajustes
     fireFrp: 0,
@@ -120,6 +122,7 @@
   const prefs = Object.assign({}, defaultPrefs, storage.get(PREFS_KEY) || {});
   prefs.capas = Object.assign({}, defaultPrefs.capas, prefs.capas || {});
   prefs.levels = Object.assign({}, defaultPrefs.levels, prefs.levels || {});
+  prefs.actTypes = Object.assign({}, defaultPrefs.actTypes, prefs.actTypes || {});
   const savePrefs = () => storage.set(PREFS_KEY, prefs);
 
   // ------------------------------------------------------------------ formato
@@ -187,10 +190,11 @@
     riesgo: L.layerGroup(),
     deforestacion: L.layerGroup(),
     incendios: L.layerGroup(),
+    alertas_riesgo: L.layerGroup(),
   };
   let areaKeys = []; // capas de áreas propias ('area:<id>')
   // Orden de dibujo (abajo -> arriba). Con un solo lienzo, el orden también decide qué se pulsa.
-  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'deforestacion', 'incendios']);
+  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'deforestacion', 'incendios', 'alertas_riesgo']);
 
   function restack() {
     for (const key of stackOrder()) if (groups[key] && map.hasLayer(groups[key])) map.removeLayer(groups[key]);
@@ -509,6 +513,176 @@
     }
   }
 
+  // ------------------------------------------------------- alertas activas
+  // "Activa" = lo que cumple los criterios de aviso de los ajustes, dentro de la
+  // ventana publicada: focos de incendio con alguna detección de los últimos
+  // dias_mapa días con confianza y FRP mínimos; zonas de deforestación de los
+  // últimos dias_revision días (ya filtradas por confianza al generarse); días de
+  // riesgo pronosticado que superan el umbral. Respeta el filtro de niveles.
+  let activeItems = [];
+  const riskBadge = (name) => {
+    const idx = riskLevels.findIndex(([n]) => n === name);
+    return `<span class="badge ${idx === riskLevels.length - 1 ? 'muy-alto' : 'alto'}">${esc(String(name).toUpperCase())}</span>`;
+  };
+  function alertFirePass(p) {
+    const aj = DATA.ajustes.incendios;
+    if (!levelOn(p.area)) return false;
+    if (p.conf && CONF_RANK[p.conf] !== undefined && CONF_RANK[p.conf] < CONF_RANK[aj.confianza_minima]) return false;
+    if (aj.frp_minimo > 0 && (p.frp === null || p.frp === undefined || p.frp < aj.frp_minimo)) return false;
+    return true;
+  }
+  function riskAlertPopup(list) {
+    const a0 = list[0];
+    return `<h4>⚠️ Aviso de riesgo de incendio</h4>
+      <p>${levelBadge(a0.area)} ${esc(areaName(a0.area))}</p>
+      ${list.map((a) => `<p>${riskBadge(a.nivel)} <b>${esc(fmtDay(a.fecha, true))}</b>: FFWI máx. ${esc(num(a.ffwi))}
+        a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % · ${esc(num(a.viento_kmh, 0))} km/h
+        · ${a.puntos_riesgo} de ${a.puntos_total} punto(s) en riesgo</p>`).join('')}
+      <p>Punto con el valor máximo, CRTM05: ${esc(crtm(a0.crtm05))}</p>
+      ${a0.asp ? `<p>${esc(a0.asp)}</p>` : ''}
+      ${a0.avisa ? '' : '<p class="hint">Este nivel no envía mensajes de riesgo (ajustes).</p>'}
+      <p class="links"><a href="${gmaps(a0.lat, a0.lon)}" target="_blank" rel="noopener">Google Maps</a></p>
+      <p class="hint">Índice meteorológico de Fosberg: condiciones favorables a la propagación, no un incendio.</p>`;
+  }
+  function riskAlerts() {
+    const r = DATA && DATA.riesgo;
+    return r && r.alertas ? r.alertas.filter((a) => levelOn(a.area)) : [];
+  }
+  function renderRiskAlerts() {
+    groups.alertas_riesgo.clearLayers();
+    // Un marcador por punto (varios días del mismo punto van juntos).
+    const byPoint = new Map();
+    for (const a of riskAlerts()) {
+      const k = `${a.area}|${a.lat}|${a.lon}`;
+      if (!byPoint.has(k)) byPoint.set(k, []);
+      byPoint.get(k).push(a);
+    }
+    for (const list of byPoint.values()) {
+      list.sort((x, y) => x.fecha.localeCompare(y.fecha));
+      const worst = Math.max(...list.map((a) => riskClass(a.ffwi)));
+      const icon = L.divIcon({
+        className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+        html: `<div class="risk-pin" style="width:26px;height:26px;background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}">⚠</div>`,
+      });
+      L.marker([list[0].lat, list[0].lon], { icon, keyboard: true, title: 'Aviso de riesgo', zIndexOffset: 500 })
+        .bindPopup(() => riskAlertPopup(list), { maxWidth: 320 })
+        .addTo(groups.alertas_riesgo);
+    }
+  }
+  function renderActive() {
+    activeItems = [];
+    const list = $('#act-list');
+    list.innerHTML = '';
+    if (!DATA) { $('#act-summary').textContent = 'Sin datos.'; return; }
+    const prio = (areaId) => (areaById[areaId] ? areaById[areaId].prioridad : 99);
+    const counts = { fire: 0, defo: 0, risk: 0 };
+
+    const fireShown = {};
+    for (const p of DATA.incendios.puntos) if (alertFirePass(p)) fireShown[p.foco] = (fireShown[p.foco] || 0) + 1;
+    for (const f of DATA.incendios.focos) {
+      if (!fireShown[f.id]) continue;
+      counts.fire += 1;
+      activeItems.push({
+        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon,
+        popup: () => focoPopup(f, fireShown[f.id]),
+        html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${fireShown[f.id]} detección(es)
+            · FRP máx. ${esc(num(f.frp_max))} MW</h3>
+          <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
+          <p>${esc(f.asp || areaName(f.area))}</p>
+          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>`,
+      });
+    }
+    const defoShown = {};
+    for (const p of DATA.deforestacion.puntos) if (levelOn(p.area)) defoShown[p.zona] = (defoShown[p.zona] || 0) + 1;
+    for (const z of DATA.deforestacion.zonas) {
+      if (!defoShown[z.id]) continue;
+      counts.defo += 1;
+      activeItems.push({
+        type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon,
+        popup: () => zonaPopup(z, defoShown[z.id]),
+        html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${defoShown[z.id]} píxel(es)</h3>
+          <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
+          <p>${esc(z.asp || areaName(z.area))}</p>
+          <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}</p>`,
+      });
+    }
+    for (const a of riskAlerts()) {
+      counts.risk += 1;
+      activeItems.push({
+        type: 'risk', prio: prio(a.area), t: Date.parse(a.hora), lat: a.lat, lon: a.lon, noNotify: !a.avisa,
+        popup: () => riskAlertPopup([a]),
+        html: `<h3><span class="type">⚠️</span> ${levelBadge(a.area)} Riesgo ${riskBadge(a.nivel)} · ${esc(fmtDay(a.fecha, true))}</h3>
+          <p>FFWI máx. ${esc(num(a.ffwi))} a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % ·
+            ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${a.puntos_total} punto(s)</p>
+          <p>${esc(a.asp || areaName(a.area))}</p>
+          <p class="muted">CRTM05 ${esc(crtm(a.crtm05))}${a.avisa ? '' : ' · este nivel no envía mensajes de riesgo'}</p>`,
+      });
+    }
+
+    const total = counts.fire + counts.defo + counts.risk;
+    $('#n-activas').textContent = String(total);
+    $('#act-n-fire').textContent = String(counts.fire);
+    $('#act-n-defo').textContent = String(counts.defo);
+    $('#act-n-risk').textContent = String(counts.risk);
+    const gfwOff = DATA.fuentes && DATA.fuentes.gfw && DATA.fuentes.gfw.estado === 'desactivada';
+    const riskOff = !DATA.riesgo || !DATA.riesgo.puntos.length;
+    $('#act-summary').textContent = total
+      ? `${total} alerta(s) activa(s): ${counts.fire} incendio(s), ${counts.defo} zona(s) de deforestación, ${counts.risk} aviso(s) de riesgo.`
+      : 'No hay alertas activas.';
+    const aj = DATA.ajustes;
+    $('#act-criteria').textContent =
+      `Activas: focos de incendio de los últimos ${DATA.incendios.dias} día(s) con confianza ≥ ${CONF_ES[aj.incendios.confianza_minima]}` +
+      `${aj.incendios.frp_minimo > 0 ? ` y FRP ≥ ${num(aj.incendios.frp_minimo)} MW` : ''}; ` +
+      (gfwOff ? 'deforestación no disponible (falta GFW_API_KEY); '
+        : `deforestación de los últimos ${DATA.deforestacion.dias} días con confianza ≥ ${CONF_ES[aj.deforestacion.confianza_minima]}; `) +
+      (riskOff ? 'riesgo sin pronóstico disponible. '
+        : `días de los próximos ${DATA.riesgo.dias_alerta} con riesgo pronosticado ≥ ${riskLevels.length ? riskLevels[0][0] : ''}. `) +
+      'Se aplica el filtro de niveles de la pestaña Mapa; los demás filtros del mapa no afectan a esta lista.';
+
+    const typeOrder = { fire: 0, risk: 1, defo: 2 };
+    const shown = activeItems.filter((it) => prefs.actTypes[it.type] !== false);
+    if (prefs.actSort === 'reciente') shown.sort((a, b) => (b.t || 0) - (a.t || 0));
+    else {
+      // Por nivel y tipo; los avisos de riesgo, del día más próximo al más lejano.
+      shown.sort((a, b) => a.prio - b.prio || typeOrder[a.type] - typeOrder[b.type] ||
+        (a.type === 'risk' ? (a.t || 0) - (b.t || 0) : (b.t || 0) - (a.t || 0)));
+    }
+    if (!shown.length) {
+      list.innerHTML = `<li class="empty">${total ? 'Ningún tipo seleccionado tiene alertas.' : 'No hay alertas activas con los ajustes actuales.'}</li>`;
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const it of shown.slice(0, MAX_CARDS * 2)) {
+      const li = document.createElement('li');
+      li.className = 'card' + (it.noNotify ? ' no-notify' : '');
+      li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
+        <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
+      li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13));
+      frag.appendChild(li);
+    }
+    if (shown.length > MAX_CARDS * 2) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = `Se muestran ${MAX_CARDS * 2} de ${shown.length}; use los filtros de tipo o de nivel.`;
+      frag.appendChild(li);
+    }
+    list.appendChild(frag);
+  }
+  function fitActive() {
+    const pts = activeItems.filter((it) => prefs.actTypes[it.type] !== false).map((it) => [it.lat, it.lon]);
+    // Que se vean las capas de las alertas.
+    let changed = false;
+    for (const [type, key] of [['fire', 'incendios'], ['defo', 'deforestacion'], ['risk', 'alertas_riesgo']]) {
+      if (prefs.actTypes[type] !== false && !prefs.capas[key]) { prefs.capas[key] = true; changed = true; }
+    }
+    if (changed) { savePrefs(); renderOverlayControls(); restack(); }
+    map.closePopup();
+    if (!pts.length) return;
+    if (pts.length === 1) map.flyTo(pts[0], 12);
+    else map.flyToBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 12 });
+    if (window.matchMedia('(max-width: 760px)').matches) document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+  }
+
   // ---------------------------------------------------------- capas fijas
   function buildStaticLayers() {
     groups.asp.clearLayers();
@@ -542,7 +716,8 @@
     const items = [
       ['incendios', 'Incendios (FIRMS)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
       ['deforestacion', 'Deforestación (GFW)', `<span class="swatch dot" style="background:${DEFO_COLOR}"></span>`],
-      ['riesgo', 'Riesgo pronosticado (FFWI)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
+      ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', '<span class="swatch dot" style="background:#c62828"></span>'],
+      ['riesgo', 'Riesgo pronosticado por punto (FFWI)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
     ];
     for (const key of areaKeys.slice().reverse()) {
       const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
@@ -577,6 +752,10 @@
     if (prefs.capas.deforestacion) {
       parts.push(`<b>Deforestación</b><div><span class="swatch dot" style="background:${DEFO_RECENT_COLOR}"></span>últimos 7 días</div>
         <div><span class="swatch dot" style="background:${DEFO_COLOR}"></span>anteriores</div>`);
+    }
+    if (prefs.capas.alertas_riesgo && riskLevels.length) {
+      parts.push('<b>Avisos de riesgo</b>' + riskLevels.slice().reverse().map(([name], i) =>
+        `<div><span class="swatch dot" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
     }
     if (prefs.capas.riesgo && riskLevels.length) {
       parts.push('<b>Riesgo (FFWI)</b>' + riskLevels.slice().reverse().map(([name, thr], i) =>
@@ -687,6 +866,13 @@
     });
     $('#f-defo-period').addEventListener('change', (e) => { prefs.defoPeriod = Number(e.target.value) || null; savePrefs(); renderDefo(); });
     $('#fires-sort').addEventListener('change', (e) => { prefs.firesSort = e.target.value; savePrefs(); renderFires(); });
+    $('#act-sort').value = prefs.actSort;
+    $('#act-sort').addEventListener('change', (e) => { prefs.actSort = e.target.value; savePrefs(); renderActive(); });
+    for (const box of $$('#act-types input')) {
+      box.checked = prefs.actTypes[box.value] !== false;
+      box.addEventListener('change', () => { prefs.actTypes[box.value] = box.checked; savePrefs(); renderActive(); });
+    }
+    $('#act-fit').addEventListener('click', fitActive);
     $('#defo-sort').addEventListener('change', (e) => { prefs.defoSort = e.target.value; savePrefs(); renderDefo(); });
   }
   function renderBasemapControls() {
@@ -1046,6 +1232,8 @@
     renderFires();
     renderDefo();
     renderRisk();
+    renderRiskAlerts();
+    renderActive();
     renderLegend();
   }
   async function fetchJson(url) {

@@ -276,6 +276,35 @@ class DashboardBuilder:
             "truncado": truncated,
         }
 
+    def _risk_alerts(self, fw: Any) -> list[dict[str, Any]]:
+        """Días con riesgo por área, con la misma lógica que los mensajes (fetch).
+
+        Se calculan para todas las áreas; `avisa` indica si esa área envía mensajes
+        de riesgo (fuente fire_weather asignada y nivel no silenciado).
+        """
+        out: list[dict[str, Any]] = []
+        for area in self.areas:
+            events, _ = fw.fetch(area)
+            for ev in events:
+                a = ev.attrs
+                out.append({
+                    "area": area.id,
+                    "avisa": area.uses_source(fw.name) and area.notify,
+                    "fecha": a["date"],
+                    "nivel": a["level"],
+                    "ffwi": a["ffwi"],
+                    "hora": _iso(ev.when),
+                    "temp_c": a["temp_c"],
+                    "rh": a["rh"],
+                    "viento_kmh": a["wind_kmh"],
+                    "puntos_riesgo": a["points_at_risk"],
+                    "puntos_total": a["points_total"],
+                    "lat": ev.lat,
+                    "lon": ev.lon,
+                    **self._location(ev.lat, ev.lon),
+                })
+        return out
+
     def _status(self, risk: dict[str, Any] | None) -> dict[str, Any]:
         out: dict[str, Any] = {}
         firms = self.source("firms")
@@ -345,6 +374,7 @@ class DashboardBuilder:
                 self.add_errors("fire_weather", [risk["error"]])
             for p in risk["puntos"]:
                 p["crtm05"] = _crtm(p["lat"], p["lon"])
+            risk["alertas"] = self._risk_alerts(fw) if risk["puntos"] else []
         view = self.cfg.raw.get("site_view")
         if view is not None:
             try:

@@ -6,7 +6,6 @@ import html
 import logging
 import smtplib
 import ssl
-import time
 from email.message import EmailMessage
 from typing import Any
 
@@ -86,75 +85,6 @@ class TelegramNotifier(Notifier):
                 data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
                 if r.status_code != 200 or not data.get("ok"):
                     raise RuntimeError(f"Telegram {chat}: HTTP {r.status_code} {str(data or r.text)[:200]}")
-
-
-class WhatsAppNotifier(Notifier):
-    """Envía a través del gateway propio (carpeta whatsapp-gateway/, Baileys)."""
-
-    name = "whatsapp"
-    LIMIT = 4000
-
-    def __init__(self, cfg: dict[str, Any], http: Http) -> None:
-        self.http = http
-        self.url = (cfg.get("gateway_url") or "").rstrip("/")
-        self.token = (cfg.get("token") or "").strip()
-        self.targets = _list(cfg.get("to"))
-        if not self.url or not self.token or not self.targets:
-            raise ValueError("whatsapp necesita gateway_url, token y to (JID del grupo)")
-
-    def send(self, msg: Message) -> None:
-        body = "\n".join(msg.lines)
-        parts = split_text(body, self.LIMIT - len(msg.title) - 20)
-        for to in self.targets:
-            for i, part in enumerate(parts):
-                head = msg.title if i == 0 else f"{msg.title} ({i + 1}/{len(parts)})"
-                r = self.http.post(
-                    f"{self.url}/send",
-                    json={"to": to, "text": f"*{head}*\n\n{part}"},
-                    headers={"Authorization": f"Bearer {self.token}"},
-                )
-                if r.status_code != 200:
-                    raise RuntimeError(f"WhatsApp gateway {to}: HTTP {r.status_code} {r.text[:200]}")
-
-
-class CallMeBotNotifier(Notifier):
-    """WhatsApp a SU PROPIO número vía CallMeBot (gratis; no admite grupos).
-
-    Alta: añadir el número del bot de CallMeBot a los contactos y enviarle
-    "I allow callmebot to send me messages"; responde con la apikey.
-    Destinatarios: "telefono:apikey" separados por comas (cada número tiene su apikey).
-    """
-
-    name = "callmebot"
-    URL = "https://api.callmebot.com/whatsapp.php"
-    LIMIT = 1000
-
-    def __init__(self, cfg: dict[str, Any], http: Http) -> None:
-        self.http = http
-        self.pause_s = float(cfg.get("pause_s", 3))
-        self.recipients: list[tuple[str, str]] = []
-        for item in _list(cfg.get("recipients")):
-            phone, sep, key = item.partition(":")
-            phone = "".join(ch for ch in phone if ch.isdigit() or ch == "+")
-            if not sep or not phone or not key.strip():
-                raise ValueError("callmebot.recipients debe tener el formato telefono:apikey")
-            self.recipients.append((phone, key.strip()))
-        if not self.recipients:
-            raise ValueError("callmebot necesita recipients (telefono:apikey)")
-
-    def send(self, msg: Message) -> None:
-        parts = split_text("\n".join(msg.lines), self.LIMIT - len(msg.title) - 20)
-        first = True
-        for phone, key in self.recipients:
-            for i, part in enumerate(parts):
-                if not first:
-                    time.sleep(self.pause_s)
-                first = False
-                head = msg.title if i == 0 else f"{msg.title} ({i + 1}/{len(parts)})"
-                r = self.http.get(self.URL, params={"phone": phone, "text": f"*{head}*\n\n{part}", "apikey": key})
-                body = (r.text or "")[:300]
-                if r.status_code != 200 or "error" in body.lower() or "invalid" in body.lower():
-                    raise RuntimeError(f"CallMeBot {phone[:4]}…: HTTP {r.status_code} {body!r}")
 
 
 class EmailNotifier(Notifier):
@@ -238,17 +168,20 @@ class DiscordNotifier(Notifier):
 
 REGISTRY = {
     "telegram": TelegramNotifier,
-    "whatsapp": WhatsAppNotifier,
-    "callmebot": CallMeBotNotifier,
     "email": EmailNotifier,
     "ntfy": NtfyNotifier,
     "discord": DiscordNotifier,
 }
 
 
+RETIRED = {"whatsapp", "callmebot"}
+
+
 def build_notifiers(cfg: dict[str, Any], http: Http) -> dict[str, Notifier]:
     out: dict[str, Notifier] = {}
     for name, ncfg in (cfg or {}).items():
+        if name in RETIRED:
+            raise ValueError(f"El canal {name!r} (WhatsApp) se retiró de ForestAlert: quite esa sección de 'notifiers'")
         if name not in REGISTRY:
             raise ValueError(f"Notificador desconocido: {name!r}. Opciones: {sorted(REGISTRY)}")
         ncfg = ncfg or {}
