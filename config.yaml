@@ -56,15 +56,16 @@ exclusive_areas: true
 
 areas:
   # --- Nivel PRIORITARIO -------------------------------------------------------
-  # BTMM = unión de las ASP P28 Los Quetzales, B08 Cerro Las Vueltas,
-  # P24 Tapantí-Macizo de la Muerte, R07 Río Macho y R03 Los Santos, más una franja
-  # exterior de 1500 m (calculada en CRTM05/EPSG:5367). Fuente: capa de ASP con
-  # atributos de 2019-11-19 (ver areas/BTMM_LEEME.txt).
+  # Unión de las ASP P24 Tapantí-Macizo de la Muerte, P28 Los Quetzales,
+  # R07 Río Macho y B08 Cerro Las Vueltas (R03 Los Santos excluida del núcleo), más
+  # una franja exterior de 2 km calculada en CRTM05/EPSG:5367 sobre la capa SINAC 2023
+  # (ver areas/PRIORITARIA_LEEME.txt). Lo que queda fuera se avisa como INTERMEDIA
+  # (si cae en una ASP, p. ej. el resto de Los Santos) o BAJA.
   - id: cr-prioritaria
-    name: "BTMM + franja de 1500 m (Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas – Los Santos)"
+    name: "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km"
     level: PRIORITARIA
     priority: 1
-    geojson: "areas/cr-btmm-buffer-1500m.geojson"
+    geojson: "areas/cr-prioritaria-buffer-2km.geojson"
     sources: [firms, gfw, fire_weather]
 
   # --- Nivel INTERMEDIO --------------------------------------------------------

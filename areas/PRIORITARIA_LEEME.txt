@@ -1,0 +1,9 @@
+ZONA PRIORITARIA — 03/12/2026
+Archivo: cr-prioritaria-buffer-2km.geojson (sustituye a cr-btmm-buffer-1500m.geojson, que sigue en el historial de git).
+Núcleo: unión de las ASP P24 Tapanti-Macizo de la Muerte, P28 Los Quetzales, R07 Rio Macho y B08 Cerro Las Vueltas,
+tomadas de areas/cr-asp-sinac-2023.geojson (SINAC, Areas_Silvestres_Protegidas_v2023). R03 Los Santos se excluye del núcleo.
+Franja: buffer exterior de 2000 m alrededor del núcleo, calculado en CRTM05 (EPSG:5367) y exportado a WGS84 (6 decimales).
+Resultado: núcleo 85 925,2 ha; zona con franja 124 380,9 ha; un solo polígono, sin huecos.
+Para aligerar el archivo se simplificó con tolerancia de 2 m (desplazamiento máximo 1,99 m; -3,0 ha).
+Nota: 10 311,2 ha de RF Los Santos (18,2 %) quedan dentro de la franja de 2 km y, por tanto, en la zona prioritaria.
+El resto de Los Santos se avisa como INTERMEDIA. La zona anterior (BTMM con Los Santos + 1500 m) medía 176 266,5 ha.
