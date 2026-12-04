@@ -2340,8 +2340,12 @@
     renderDownloads();
   }
   function rememberForOffline(url, response) {
-    if (!('caches' in window) || !response || !response.ok) return;
-    caches.open(SHELL_CACHE).then((cache) => cache.put(url, response)).catch(() => {});
+    if (!response || !response.ok) return;
+    // En algunos contextos (navegación privada, marcos aislados) acceder a la caché lanza.
+    try {
+      if (!('caches' in window)) return;
+      caches.open(SHELL_CACHE).then((cache) => cache.put(url, response)).catch(() => {});
+    } catch (e) { /* sin caché: la página sigue funcionando en línea */ }
   }
   async function fetchJson(url) {
     const r = await fetch(url, { cache: 'no-store' });
