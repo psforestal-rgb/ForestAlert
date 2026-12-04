@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from .messages import Formatter
 from .models import Event, Message
 from .notifiers import Notifier, build_notifiers
 from .protected import ProtectedAreas
+from .satif import SatifRecorder
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
@@ -36,6 +38,7 @@ class RunReport:
     source_errors: list[str] = field(default_factory=list)
     delivery_errors: list[str] = field(default_factory=list)
     site_error: str | None = None
+    satif: dict[str, Any] | None = None  # resumen del registro del SATIF (no afecta a la salida)
 
     @property
     def exit_code(self) -> int:
@@ -84,6 +87,9 @@ class App:
         )
         self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
         self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
+        # Registro del SATIF: con su propia sesión, que falla pronto (no retrasa la ejecución).
+        self.satif = SatifRecorder(cfg.raw.get("satif") or {}, Http(timeout=30, retries=1) if http is None else self.http,
+                                   cfg.state_file.parent / "satif")
         region = self._region()
         for src in self.sources:
             if hasattr(src, "set_region"):
@@ -185,7 +191,24 @@ class App:
                 state.save()
         if builder is not None:
             self._write_site(builder, site_dir, report, persist=not dry_run)
+        if not dry_run:
+            self._record_satif(report, site_dir)
         return report
+
+    def _record_satif(self, report: RunReport, site_dir: Path | None) -> None:
+        """Lee las clases del SATIF y las guarda junto al FWI propio. Nunca afecta a los avisos."""
+        if not self.satif.enabled:
+            return
+        fw = next((s for s in self.sources if getattr(s, "name", None) == "fire_weather"), None)
+        try:
+            now = self.clock() if self.clock else None
+            report.satif = self.satif.record(fw, self.cfg.timezone, now=now,
+                                             repo_name=os.environ.get("GITHUB_REPOSITORY"), site_dir=site_dir)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Registro SATIF")
+            report.satif = {"estado": "error", "errores": [f"SATIF: {exc}"]}
+        for e in (report.satif or {}).get("errores") or []:
+            log.warning("%s", e)
 
     def build_site(self, site_dir: Path) -> RunReport:
         """Solo la página (sin alertas ni estado): útil para verla en local."""

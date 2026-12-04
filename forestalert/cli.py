@@ -50,6 +50,12 @@ def run_report_text(rep) -> str:
     lines += [f"- {e}" for e in (rep.delivery_errors + rep.source_errors)[:20]]
     if rep.site_error:
         lines.append(f"- Página web: {rep.site_error}")
+    sat = getattr(rep, "satif", None)
+    if sat and sat.get("estado") not in (None, "desactivado"):
+        horas = ", ".join(f"{h} h" for h in sorted(sat.get("horas") or {}))
+        lines.append(f"- Registro SATIF: {sat.get('estado')}"
+                     + (f" ({horas} leídas; {sat.get('dias')} días registrados)" if horas else ""))
+        lines += [f"  {e}" for e in (sat.get("errores") or [])[:3]]
     return "\n".join(lines)
 
 
@@ -156,6 +162,24 @@ def cmd_test_notify(args) -> int:
     return rc
 
 
+def cmd_satif(args) -> int:
+    from datetime import date
+
+    from . import satif
+
+    cfg = load_config(args.config)
+    folder = Path(args.dir) if args.dir else cfg.state_file.parent / "satif"
+    hours = (6, 12, 18) if args.hora == "todas" else (int(args.hora),)
+    text = satif.report(
+        folder, index=args.indice, hours=hours,
+        desde=date.fromisoformat(args.desde) if args.desde else None,
+        hasta=date.fromisoformat(args.hasta) if args.hasta else None,
+        nivel=args.nivel, rounds=args.remuestreos, balanced=not args.sin_equilibrar,
+    )
+    print(text)
+    return 0
+
+
 def cmd_gfw_key(args) -> int:
     print("Cree antes una cuenta gratuita en https://www.globalforestwatch.org (Mi GFW).")
     user = os.environ.get("GFW_USERNAME") or input("Email/usuario GFW: ").strip()
@@ -184,6 +208,17 @@ def main(argv: list[str] | None = None) -> int:
     lp.set_defaults(func=cmd_loop)
     sub.add_parser("check", help="Valida configuración y claves").set_defaults(func=cmd_check)
     sub.add_parser("test-notify", help="Mensaje de prueba").set_defaults(func=cmd_test_notify)
+    sa = sub.add_parser("satif-ajuste", help="Compara el registro del SATIF con el FWI propio y propone cortes")
+    sa.add_argument("--dir", help="Carpeta del registro (por defecto state/satif junto al estado)")
+    sa.add_argument("--indice", default="fwi", choices=["fwi", "fwi_diario", "isi", "bui", "ffmc", "ffwi", "cbi"],
+                    help="Valor propio que se compara (por defecto el FWI de la misma hora)")
+    sa.add_argument("--hora", default="todas", choices=["6", "12", "18", "todas"])
+    sa.add_argument("--desde", metavar="AAAA-MM-DD")
+    sa.add_argument("--hasta", metavar="AAAA-MM-DD")
+    sa.add_argument("--nivel", choices=["PRIORITARIA", "INTERMEDIA", "BAJA"], help="Solo puntos de ese nivel")
+    sa.add_argument("--remuestreos", type=int, default=200, help="Remuestreos por días para el intervalo (0 = ninguno)")
+    sa.add_argument("--sin-equilibrar", action="store_true", help="Que pese más la clase con más casos")
+    sa.set_defaults(func=cmd_satif)
     g = sub.add_parser("gfw-key", help="Crea una API key de GFW")
     g.add_argument("--alias", default="forestalert")
     g.set_defaults(func=cmd_gfw_key)

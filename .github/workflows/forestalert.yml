@@ -19,6 +19,10 @@ on:
         description: "Enviar un mensaje de prueba a dispositivo (ntfy), email y Telegram"
         type: boolean
         default: false
+      comparar_satif:
+        description: "Comparar con el SATIF: cortes del FWI propio que reproducen sus clases (resumen de la ejecución)"
+        type: boolean
+        default: false
 
 concurrency:
   group: forestalert
@@ -140,6 +144,10 @@ jobs:
           else
             python -m forestalert run --site _site
           fi
+
+      - name: Comparar con el SATIF
+        if: always() && inputs.comparar_satif == true
+        run: python -m forestalert satif-ajuste >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comprobar página
         id: site

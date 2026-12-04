@@ -667,6 +667,40 @@ class FireWeatherSource:
             out.append([None if f is None else round(f, 1), None if c is None else round(c, 1)])
         return out
 
+    def hour_values(self, d: date, hour: int) -> list[dict[str, Any] | None]:
+        """Por punto, el tiempo de la hora local `hour` del día `d` y los índices de esa hora.
+
+        "fwi" es [ffmc, dmc, dc, isi, bui, fwi] calculado con las ecuaciones de siempre pero
+        tomando esa hora como hora de observación (temperatura, humedad y viento de esa hora,
+        lluvia de las 24 h anteriores) a partir de los códigos del día anterior. Es lo que
+        permite comparar con un sistema que publica el FWI a las 6, 12 y 18 h. A las 12 h
+        coincide con el FWI diario (salvo el redondeo de los códigos guardados).
+        """
+        if not self._forecast:
+            return []
+        when = self._local_hour_utc(d, hour)
+        k = self._tindex.get(when)
+        prev = d - timedelta(days=1)
+        out: list[dict[str, Any] | None] = []
+        for i, cols in enumerate(self._forecast["data"]):
+            inp = self._noon_inputs(self._whens, self._tindex, cols, when, metric=False)
+            if inp is None or k is None:
+                out.append(None)
+                continue
+            t, h, w, rain = inp
+            row: dict[str, Any] = {
+                "t": t, "hr": h, "v": w, "lluvia24": rain,
+                "ffwi": self._ffwi[i][k] if self._ffwi is not None else None,
+                "cbi": self._cbi[i][k] if self._cbi is not None else None,
+                "fwi": None,
+            }
+            pv = self._fwi_days[i].get(prev) if self._fwi_days and i < len(self._fwi_days) else None
+            if pv is not None:
+                res = fwi_day(FwiCodes(pv[0], pv[1], pv[2]), t, h, w, rain, d.month, self.points[i].lat)
+                row["fwi"] = _fwi_row(res)
+            out.append(row)
+        return out
+
     def fwi_values(self, i: int, d: date) -> list[float] | None:
         if not self._fwi_days or i >= len(self._fwi_days):
             return None

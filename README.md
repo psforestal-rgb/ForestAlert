@@ -224,6 +224,28 @@ un mensaje claro.
   extremo ≥ 50. No están calibradas para Costa Rica: sirven para comparar días y lugares.
   Se apaga con `fire_weather.fwi: false`.
 
+**Comparación con el SATIF del SINAC.** El visor oficial publica el FWI de las 6, 12 y 18 h
+como un mapa de cuatro clases (Riesgo Bajo, Medio, Alto y Extremo), sin valores numéricos y
+sin días pasados, y el SINAC no publica sus umbrales. Para saber qué cortes del FWI propio
+reproducen esas clases, cada ejecución lee la clase oficial en cada punto de la rejilla
+(tres mapas de unos 10 KB por hora, del servidor público del visor) y la guarda junto al
+FWI propio calculado para esa misma hora, en `state/satif/` (una copia se publica en
+`data/satif/` del sitio y sirve para recuperarlo si la caché se pierde). El FWI «a una
+hora» usa las ecuaciones de siempre con el tiempo de esa hora y los códigos del día
+anterior; a las 12 h coincide con el diario. Si el servidor oficial no responde se anota y
+se reintenta a la hora siguiente; nunca afecta a los avisos. Se configura en `satif:` de
+`config.yaml`.
+
+Con suficientes días, sobre todo de la época seca, se pide la comparación desde *Actions*
+→ *ForestAlert* → *Run workflow* marcando «Comparar con el SATIF» (el resultado sale en el
+resumen de esa ejecución), o en local con `python -m forestalert satif-ajuste`. Busca de
+forma exacta los cortes que mejor reproducen las clases oficiales, con todas las clases
+pesando lo mismo, da un intervalo remuestreando días, la tabla de coincidencias y avisa si
+faltan días o casos de alguna clase. Opciones: `--hora 12`, `--nivel PRIORITARIA`,
+`--indice ffwi` (u otro índice propio), `--desde` y `--hasta`. Los cortes que propone no son
+los umbrales oficiales, que no son públicos: son los valores del FWI de ForestAlert
+(Open-Meteo) que más se parecen a lo que publica el SATIF (con datos del IMN).
+
 Ejemplo de mensaje:
 
 ```
@@ -548,6 +570,7 @@ forestalert/
   history.py              archivo de días pasados para el mapa
   exports.py              descargas CSV, GeoJSON y KML
   healthcheck.py          señales a healthchecks.io
+  satif.py                registro de las clases del SATIF y ajuste de cortes
   ajustes.py              ajustes sencillos (ajustes.yaml): validación y aplicación
   dashboard.py            datos y capas de la página web
   notifiers/__init__.py   Dispositivo (ntfy), email y Telegram

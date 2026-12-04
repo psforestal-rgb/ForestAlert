@@ -405,3 +405,32 @@ def test_history_day_uses_whole_day(fake_http, tmp_path):
     rows = src.history_day(datetime(2026, 12, 3).date())
     assert rows and all(r["v"][0] > 75 for r in rows)
     assert src.history_day(datetime(2026, 1, 1).date()) is None
+
+
+def test_hour_values_match_daily_fwi_at_noon(fake_http, tmp_path):
+    """El FWI «a una hora» usa las mismas ecuaciones: a las 12 h coincide con el diario."""
+
+    def weather(lat, w):
+        local = (w.hour - 6) % 24  # Costa Rica, UTC-6
+        # Más caliente y seco a mediodía que de madrugada; viento a partir de la mañana
+        t_f = 70 + 20 * max(0, 1 - abs(local - 13) / 9)
+        rh = 85 - 45 * max(0, 1 - abs(local - 13) / 9)
+        return (t_f, rh, 8 if 8 <= local <= 18 else 2, 0.0)
+
+    zona = square("zona", -84.0, 9.0, -83.9, 9.1, priority=1, sources=["fire_weather"])
+    http = fake_http({("GET", URL): make_route(weather, today=datetime(2026, 12, 4, tzinfo=timezone.utc))})
+    later = datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc)  # 17:00 local
+    src = FireWeatherSource({"grid_km": 20, **FWI_CFG}, http, now=later)
+    src.prepare([zona], True, "America/Costa_Rica", tmp_path / "forecast.json")
+    src.begin_run()
+    src.ensure_forecast()
+    d = datetime(2026, 12, 4).date()
+    noon = src.hour_values(d, 12)[0]
+    daily = src.fwi_values(0, d)
+    assert noon["fwi"][5] == pytest.approx(daily[5], abs=0.05)
+    assert noon["t"] == pytest.approx((weather(9.0, datetime(2026, 12, 4, 18))[0] - 32) * 5 / 9, abs=0.01)
+    six = src.hour_values(d, 6)[0]
+    # De madrugada, más húmedo y sin viento: FWI menor que a mediodía
+    assert six["hr"] > noon["hr"] and six["fwi"][5] < noon["fwi"][5]
+    # Una hora fuera del pronóstico no tiene valor
+    assert src.hour_values(d + timedelta(days=30), 12)[0] is None

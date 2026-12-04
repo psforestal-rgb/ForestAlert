@@ -42,6 +42,18 @@ site_static: "site"        # archivos estáticos de la página
 site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
 history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
 
+# Comparación con el SATIF del SINAC (visor oficial). En cada ejecución se lee la clase
+# oficial del FWI de las 6, 12 y 18 h (Riesgo Bajo, Medio, Alto o Extremo) en cada punto de
+# la rejilla de riesgo y se guarda junto al FWI propio de esa hora (state/satif/). Con
+# suficientes días de la época seca, "python -m forestalert satif-ajuste" (o la opción
+# «Comparar con el SATIF» al ejecutar el workflow a mano) propone los cortes del FWI propio
+# que reproducen esas clases. No afecta a los avisos. Son tres lecturas de unos 10 KB por hora.
+satif:
+  enabled: true
+  url: https://geopgestion.incendiosforestales.cr/GeoP/fwi
+  retention_days: 400        # algo más de un año: una época seca completa con margen
+  publish: true              # copia en data/satif/ del sitio; si la caché se pierde, se recupera de ahí
+
 # Áreas vigiladas. Formas de definirlas:
 #   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
 #   geojson: "areas/archivo.geojson"         Polygon / MultiPolygon (filtro exacto)
