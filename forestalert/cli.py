@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import healthcheck
 from .app import App, build_sources
 from .config import load_config
 from .http import Http
@@ -37,9 +38,32 @@ def _setup_logging(verbose: bool) -> None:
     )
 
 
+def _healthcheck_url(cfg) -> str | None:
+    return os.environ.get("HEALTHCHECK_URL") or (cfg.raw.get("healthcheck_url") or None)
+
+
+def run_report_text(rep) -> str:
+    lines = [
+        f"ForestAlert {__version__}: {rep.new_events} eventos nuevos, {rep.messages_sent} mensajes, "
+        f"{len(rep.source_errors)} errores de fuente, {len(rep.delivery_errors)} errores de envío.",
+    ]
+    lines += [f"- {e}" for e in (rep.delivery_errors + rep.source_errors)[:20]]
+    if rep.site_error:
+        lines.append(f"- Página web: {rep.site_error}")
+    return "\n".join(lines)
+
+
 def cmd_run(args) -> int:
-    app = App(load_config(args.config))
-    rep = app.run_once(dry_run=args.dry_run, site_dir=Path(args.site) if args.site else None)
+    cfg = load_config(args.config)
+    # En simulación no se avisa a la vigilancia: no es una ejecución real.
+    hc = None if args.dry_run else _healthcheck_url(cfg)
+    healthcheck.ping(hc, "start")
+    try:
+        app = App(cfg)
+        rep = app.run_once(dry_run=args.dry_run, site_dir=Path(args.site) if args.site else None)
+    except BaseException as exc:
+        healthcheck.ping(hc, "fail", f"ForestAlert se interrumpió: {type(exc).__name__}: {exc}")
+        raise
     logging.info(
         "Fin: %d eventos nuevos, %d mensajes enviados, %d errores de fuente, %d errores de envío",
         rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
@@ -48,6 +72,7 @@ def cmd_run(args) -> int:
         logging.warning("  %s", e)
     if rep.site_error:
         logging.error("Página web: %s", rep.site_error)
+    healthcheck.ping(hc, str(rep.exit_code), run_report_text(rep))
     return rep.exit_code
 
 
@@ -61,7 +86,8 @@ def cmd_site(args) -> int:
 
 
 def cmd_loop(args) -> int:
-    App(load_config(args.config)).loop(args.interval)
+    cfg = load_config(args.config)
+    App(cfg).loop(args.interval, healthcheck_url=_healthcheck_url(cfg))
     return 0
 
 
@@ -113,12 +139,20 @@ def cmd_test_notify(args) -> int:
     )
     rc = 0
     for name, n in notifiers.items():
-        try:
-            n.send(msg)
-            print(f"{name}: OK")
-        except Exception as exc:  # noqa: BLE001
-            print(f"{name}: ERROR {exc}")
-            rc = 1
+        # Destino general y, por separado, el de cada zona de prioridad configurada.
+        checks = [(None, msg, True)] if n.default else []
+        for level in n.levels():
+            lm = Message(title=f"{msg.title} · {level}", lines=msg.lines + [f"Destino de la zona {level}."],
+                         area_id="test")
+            checks.append((level, lm, False))
+        for level, m, include_default in checks:
+            label = f"{name} ({level})" if level else name
+            try:
+                n.send(m, level=level, include_default=include_default)
+                print(f"{label}: OK")
+            except Exception as exc:  # noqa: BLE001
+                print(f"{label}: ERROR {exc}")
+                rc = 1
     return rc
 
 

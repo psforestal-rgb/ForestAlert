@@ -8,7 +8,10 @@ timezone: "${FORESTALERT_TZ:-America/Costa_Rica}"   # zona horaria para mostrar 
 state_file: "state/state.json"                   # registro de alertas ya enviadas
 retention_days: 120                              # olvidar registros más antiguos que esto
 send_on_first_run: false   # false = la 1.ª ejecución solo registra lo existente y avisa "monitoreo iniciado"
-notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla
+notify_errors: true        # avisar (máx. 1 vez/día/área) si una fuente falla o un satélite deja de publicar
+# Vigilancia externa (opcional, gratis en healthchecks.io): avisa si ForestAlert deja
+# de ejecutarse. Ver "Vigilancia externa" en el README.
+healthcheck_url: "${HEALTHCHECK_URL}"
 cluster_km: 2.0            # detecciones a menos de esta distancia se agrupan en un foco/zona
 max_items_per_message: 10
 
@@ -37,6 +40,7 @@ ajustes_file: "ajustes.yaml"
 # Los días de incendios que muestra el mapa se ajustan en ajustes.yaml (incendios.dias_mapa).
 site_static: "site"        # archivos estáticos de la página
 site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
+history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
 
 # Áreas vigiladas. Formas de definirlas:
 #   bbox: [oeste, sur, este, norte]          rectángulo en grados decimales
@@ -121,13 +125,30 @@ sources:
     fine_grid_areas: [cr-prioritaria]
     refresh_hours: 3           # el pronóstico se reutiliza (state/forecast.json) durante estas horas
     max_stale_hours: 24        # si Open-Meteo falla, usar la última copia mientras sea más reciente que esto
+    # Índices de referencia en la página (no cambian los avisos, que usan el FFWI):
+    # el de Chandler se calcula siempre; el FWI canadiense, si fwi es true. El FWI guarda
+    # sus códigos de humedad en state/fwi.json y la primera vez los reconstruye con
+    # spinup_days días de datos pasados (unas 1 200 llamadas de la cuota diaria de 10 000,
+    # en lotes espaciados durante unos 4 minutos).
+    fwi: true
+    spinup_days: 60
 
 # Canales de aviso: solo dispositivo (ntfy), email y Telegram.
+# Cada canal tiene un destino general (recibe todos los niveles) y, si se quiere,
+# destinos propios por zona de prioridad en por_nivel: un mensaje de la zona
+# PRIORITARIA va al destino general y al de PRIORITARIA. Así cada persona se
+# suscribe solo a la zona que le interesa. Los vacíos se ignoran; un canal sin
+# destino general puede funcionar solo con destinos por nivel. Los avisos del
+# sistema (p. ej. un satélite sin datos) van solo a los destinos generales.
 notifiers:
   telegram:
     enabled: auto
     bot_token: "${TELEGRAM_BOT_TOKEN}"
     chat_id: "${TELEGRAM_CHAT_ID}"          # uno o varios separados por comas (grupo: número negativo)
+    por_nivel:
+      PRIORITARIA: "${TELEGRAM_CHAT_ID_PRIORITARIA}"
+      INTERMEDIA: "${TELEGRAM_CHAT_ID_INTERMEDIA}"
+      BAJA: "${TELEGRAM_CHAT_ID_BAJA}"
   email:
     enabled: auto
     smtp_host: "${SMTP_HOST}"
@@ -136,8 +157,16 @@ notifiers:
     password: "${SMTP_PASSWORD}"
     from: "${SMTP_FROM}"
     to: "${ALERT_EMAILS}"                   # separados por comas
+    por_nivel:                              # cada grupo recibe su propio correo (no ve las otras direcciones)
+      PRIORITARIA: "${ALERT_EMAILS_PRIORITARIA}"
+      INTERMEDIA: "${ALERT_EMAILS_INTERMEDIA}"
+      BAJA: "${ALERT_EMAILS_BAJA}"
   ntfy:                                    # notificación push en el dispositivo (app ntfy)
     enabled: auto
     server: "${NTFY_SERVER:-https://ntfy.sh}"
     topic: "${NTFY_TOPIC}"                  # use un nombre largo y difícil de adivinar
     token: "${NTFY_TOKEN}"
+    por_nivel:                              # un tema por zona: cada persona se suscribe al suyo
+      PRIORITARIA: "${NTFY_TOPIC_PRIORITARIA}"
+      INTERMEDIA: "${NTFY_TOPIC_INTERMEDIA}"
+      BAJA: "${NTFY_TOPIC_BAJA}"

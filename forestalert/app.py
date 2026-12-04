@@ -68,6 +68,7 @@ def build_sources(cfg: Config, http: Http) -> list[Any]:
 class App:
     def __init__(self, cfg: Config, http: Http | None = None, sources=None, notifiers=None) -> None:
         self.cfg = cfg
+        self.clock = None  # pruebas: función que devuelve el "ahora" (UTC) del historial
         self.http = http or Http()
         self.sources = sources if sources is not None else build_sources(cfg, self.http)
         self.notifiers: dict[str, Notifier] = (
@@ -122,10 +123,11 @@ class App:
                 log.warning("El área %s no tiene canales activos de %s", area.id, area.channels)
                 print("\n" + "=" * 60 + "\n" + msg.plain())
                 return True
+        level = area.level if area is not None else None
         ok = False
         for name, notifier in targets.items():
             try:
-                notifier.send(msg)
+                notifier.send(msg, level=level)
                 ok = True
                 log.info("Enviado por %s: %s (%s)", name, msg.title, msg.area_id)
             except Exception as exc:  # noqa: BLE001
@@ -177,11 +179,12 @@ class App:
             # Primero las áreas de mayor prioridad (1 = máxima).
             for area in sorted(self.cfg.areas, key=lambda a: a.priority):
                 self._run_area(area, state, report, dry_run, builder)
+            self._system_notices(state, report, dry_run, builder)
         finally:
             if not dry_run:
                 state.save()
         if builder is not None:
-            self._write_site(builder, site_dir, report)
+            self._write_site(builder, site_dir, report, persist=not dry_run)
         return report
 
     def build_site(self, site_dir: Path) -> RunReport:
@@ -190,16 +193,16 @@ class App:
         self._begin_run(dry_run=True)
         builder = DashboardBuilder(self)
         builder.collect_fires()
-        self._write_site(builder, site_dir, report)
+        self._write_site(builder, site_dir, report, persist=False)
         return report
 
-    def _write_site(self, builder: DashboardBuilder, site_dir: Path, report: RunReport) -> None:
+    def _write_site(self, builder: DashboardBuilder, site_dir: Path, report: RunReport, persist: bool = True) -> None:
         try:
             builder.collect_deforestation()
             static = self.cfg.raw.get("site_static") or "site"
             static_dir = Path(static) if Path(static).is_absolute() else self.cfg.base_dir / static
             copy_static(static_dir, site_dir)
-            write_site(builder, site_dir)
+            write_site(builder, site_dir, history_dir=self.cfg.state_file.parent / "historial", persist=persist)
         except Exception as exc:  # noqa: BLE001 - las alertas ya se procesaron
             log.exception("No se pudo generar la página web")
             report.site_error = str(exc)
@@ -273,6 +276,35 @@ class App:
                 if self.deliver(area, self.fmt.error_message(area.id, area_errors), report, dry_run):
                     state.mark([day_key])
 
+    def _system_notices(
+        self, state: State, report: RunReport, dry_run: bool, builder: DashboardBuilder | None = None
+    ) -> None:
+        """Avisos de todo el sistema (no de un área): un satélite de FIRMS que no publica.
+
+        Se envían una vez al día por producto a los destinos generales de cada canal,
+        para no confundir "no hay focos" con "el satélite no está publicando".
+        """
+        firms = next((s for s in self.sources if s.name == "firms"), None)
+        if firms is None or not hasattr(firms, "freshness"):
+            return
+        try:
+            fresh = firms.freshness()
+        except Exception as exc:  # noqa: BLE001 - informativo
+            log.warning("No se pudo comprobar la frescura de FIRMS: %s", exc)
+            return
+        if builder is not None:
+            builder.firms_freshness = fresh
+        late = {p: info for p, info in fresh.items() if info.get("estado") == "atrasado"}
+        if not late or not self.notify_errors:
+            return
+        today = datetime.now(timezone.utc).date().isoformat()
+        pending = [p for p in late if not state.is_seen(f"aviso:firms-atrasado:{p}:{today}")]
+        if not pending:
+            return
+        msg = self.fmt.stale_firms_message({p: late[p] for p in pending})
+        if self.deliver(None, msg, report, dry_run) and not dry_run:
+            state.mark([f"aviso:firms-atrasado:{p}:{today}" for p in pending])
+
     def _drop_owned_by_higher_priority(self, area: Area, source_name: str, events: list[Event]) -> list[Event]:
         """Con exclusive_areas, una detección se avisa solo en el área de mayor
         prioridad que la contiene (y que vigila esa misma fuente), para que un
@@ -287,17 +319,23 @@ class App:
             return events
         return [e for e in events if not any(h.contains(e.lat, e.lon) for h in higher)]
 
-    def loop(self, interval_s: int) -> None:
+    def loop(self, interval_s: int, healthcheck_url: str | None = None) -> None:
+        from . import healthcheck  # importación local: evita un ciclo con cli
+
         interval_s = max(300, int(interval_s))
         log.info("Modo continuo: cada %d s", interval_s)
         while True:
             started = time.monotonic()
+            healthcheck.ping(healthcheck_url, "start")
             try:
                 rep = self.run_once()
                 log.info(
                     "Ciclo terminado: %d eventos nuevos, %d mensajes, %d errores de fuente, %d de envío",
                     rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
                 )
-            except Exception:  # noqa: BLE001
+                healthcheck.ping(healthcheck_url, str(rep.exit_code),
+                                 f"{rep.new_events} eventos nuevos, {rep.messages_sent} mensajes")
+            except Exception as exc:  # noqa: BLE001
                 log.exception("Error inesperado en el ciclo; se reintentará")
+                healthcheck.ping(healthcheck_url, "fail", f"{type(exc).__name__}: {exc}")
             time.sleep(max(30, interval_s - (time.monotonic() - started)))

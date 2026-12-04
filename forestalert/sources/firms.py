@@ -9,6 +9,14 @@ se filtran localmente (descarga mayor, pero sin registro). En cada ejecución se
 descarga como mucho un archivo por producto: si ya se descargó uno que cubre
 más días (p. ej. el de 7 días para el mapa), los demás periodos se obtienen de
 él filtrando por la hora de adquisición.
+
+Frescura de cada satélite (para no confundir "no hay focos" con "el satélite no
+está publicando"):
+- Sin MAP_KEY: la hora de adquisición más reciente de todo el archivo global.
+- Con MAP_KEY: la fecha más reciente que publica el servicio de disponibilidad
+  de datos (/api/data_availability/csv/MAP_KEY/ALL), una consulta por ejecución.
+Un producto se da por atrasado si su último dato global tiene más de stale_hours
+horas (12 por defecto) o si su última fecha disponible es anterior a ayer (UTC).
 """
 
 from __future__ import annotations
@@ -16,7 +24,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from ..geo import Area, haversine_km
@@ -90,11 +98,18 @@ def _float(row: dict[str, str], *names: str) -> float | None:
     return None
 
 
-def parse_csv(text: str, product: str, bbox: tuple[float, float, float, float] | None = None) -> list[Event]:
+def parse_csv(
+    text: str,
+    product: str,
+    bbox: tuple[float, float, float, float] | None = None,
+    stats: dict[str, Any] | None = None,
+) -> list[Event]:
     """Convierte el CSV de FIRMS en eventos. Lanza ValueError si no es CSV.
 
     Con `bbox` (oeste, sur, este, norte) se descartan al leer los puntos de fuera:
     los CSV globales tienen cientos de miles de filas y cargarlas todas agota la memoria.
+    Con `stats` se guarda en stats["ultima"] la adquisición más reciente de todo el
+    archivo (también de los puntos fuera del bbox): sirve para saber si el producto publica.
     """
     stripped = text.lstrip()
     if not stripped:
@@ -104,15 +119,20 @@ def parse_csv(text: str, product: str, bbox: tuple[float, float, float, float] |
         # FIRMS devuelve errores como texto plano (p. ej. "Invalid MAP_KEY.")
         raise ValueError(f"Respuesta de FIRMS no reconocida para {product}: {stripped[:200]!r}")
     events: list[Event] = []
+    latest_key = ""  # "AAAA-MM-DD HHMM": se compara como texto, sin convertir cada fila
     for row in csv.DictReader(io.StringIO(stripped)):
+        acq_date = row.get("acq_date", "") or ""
+        acq_time = row.get("acq_time", "") or ""
+        if stats is not None:
+            k = f"{acq_date.strip()} {str(acq_time).strip().zfill(4)}"
+            if k > latest_key:
+                latest_key = k
         lat = _float(row, "latitude")
         lon = _float(row, "longitude")
         if lat is None or lon is None:
             continue
         if bbox is not None and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
             continue
-        acq_date = row.get("acq_date", "")
-        acq_time = row.get("acq_time", "")
         conf = normalize_confidence(row.get("confidence"))
         events.append(
             Event(
@@ -133,7 +153,44 @@ def parse_csv(text: str, product: str, bbox: tuple[float, float, float, float] |
                 },
             )
         )
+    if stats is not None and latest_key:
+        d, _, t = latest_key.partition(" ")
+        stats["ultima"] = _parse_when(d, t)
     return events
+
+
+def parse_availability(text: str) -> dict[str, date]:
+    """Última fecha disponible por producto del servicio data_availability de FIRMS.
+
+    Admite las dos formas documentadas por terceros: una fila por producto con
+    min_date/max_date, o una fila por fecha y producto (con columnas sp/nrt).
+    Lanza ValueError si la respuesta no es un CSV reconocible.
+    """
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("respuesta vacía")
+    reader = csv.DictReader(io.StringIO(stripped))
+    cols = [c.strip().lower() for c in (reader.fieldnames or [])]
+    if not cols or ("max_date" not in cols and "date" not in cols):
+        raise ValueError(f"formato no reconocido: {stripped[:120]!r}")
+    out: dict[str, date] = {}
+    for raw in reader:
+        row = {str(k).strip().lower(): (v or "").strip() for k, v in raw.items() if k is not None}
+        pid = row.get("data_id") or row.get("sensor") or row.get(cols[0], "")
+        if not pid:
+            continue
+        value = row.get("max_date") or row.get("date") or ""
+        if "nrt" in row and "max_date" not in row and row["nrt"].lower() not in {"true", "1", "yes", "t"}:
+            continue
+        try:
+            d = date.fromisoformat(value[:10])
+        except ValueError:
+            continue
+        if pid not in out or d > out[pid]:
+            out[pid] = d
+    if not out:
+        raise ValueError(f"sin fechas reconocibles: {stripped[:120]!r}")
+    return out
 
 
 class FirmsSource:
@@ -148,6 +205,9 @@ class FirmsSource:
         if self.min_conf not in CONF_RANK:
             raise ValueError("firms.min_confidence debe ser low, nominal o high")
         self.min_frp = float(cfg.get("min_frp", 0) or 0)
+        self.stale_hours = float(cfg.get("stale_hours", 12))
+        if not (1 <= self.stale_hours <= 240):
+            raise ValueError("firms.stale_hours debe estar entre 1 y 240")
         self.exclude = []
         for item in cfg.get("exclude_points") or []:
             lat, lon, radius = (float(x) for x in item)
@@ -159,6 +219,11 @@ class FirmsSource:
         # consultas de la API por (producto, bbox, días).
         self._public_cache: dict[tuple[str, int], list[Event]] = {}
         self._api_cache: dict[tuple[str, tuple[float, ...], int], list[Event]] = {}
+        # Frescura por ejecución: última adquisición global (sin clave) y disponibilidad (con clave).
+        self._latest: dict[str, datetime] = {}
+        self._availability: dict[str, date] | None = None
+        self._availability_error: str | None = None
+        self._availability_loaded = False
         if not self.map_key:
             unknown = [p for p in self.products if p not in _PUBLIC_FILES]
             if unknown:
@@ -182,6 +247,10 @@ class FirmsSource:
         # Los CSV y las consultas se descargan una vez por ejecución (no entre ciclos).
         self._public_cache.clear()
         self._api_cache.clear()
+        self._latest.clear()
+        self._availability = None
+        self._availability_error = None
+        self._availability_loaded = False
 
     def check_key(self) -> dict[str, Any]:
         if not self.map_key:
@@ -229,8 +298,12 @@ class FirmsSource:
         del r
         # Vacío = solo la cabecera (o nada). Se comprueba sin partir el texto en líneas.
         global_empty = text.strip().count("\n") == 0
-        events = parse_csv(text, product, self.region)
+        stats: dict[str, Any] = {}
+        events = parse_csv(text, product, self.region, stats)
         del text
+        last = stats.get("ultima")
+        if last is not None and (product not in self._latest or last > self._latest[product]):
+            self._latest[product] = last
         if global_empty:
             # Un archivo GLOBAL vacío indica que el producto no está publicando
             # (satélite o procesamiento detenido), no que no haya fuegos.
@@ -239,6 +312,61 @@ class FirmsSource:
         if wd == days:
             return events
         return self._fetch_public(product, days)
+
+    # ---------------------------------------------------------- frescura
+    def _load_availability(self) -> None:
+        if self._availability_loaded:
+            return
+        self._availability_loaded = True
+        try:
+            r = self.http.get(f"{API_BASE}/api/data_availability/csv/{self.map_key}/ALL")
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]!r}")
+            self._availability = parse_availability(r.text)
+        except Exception as exc:  # noqa: BLE001 - la frescura es informativa
+            self._availability_error = f"FIRMS disponibilidad: {exc}"
+            log.warning("%s", self._availability_error)
+
+    def freshness(self) -> dict[str, dict[str, Any]]:
+        """Estado de publicación de cada producto (ok / atrasado / desconocido).
+
+        Sin MAP_KEY usa la última adquisición de los archivos globales descargados en
+        esta ejecución; con MAP_KEY, la fecha más reciente del servicio de disponibilidad.
+        """
+        now = self._now or datetime.now(timezone.utc)
+        out: dict[str, dict[str, Any]] = {}
+        if self.map_key:
+            self._load_availability()
+        for product in self.products:
+            info: dict[str, Any] = {"estado": "desconocido", "ultimo": None, "tipo": None, "detalle": None}
+            if not self.map_key:
+                last = self._latest.get(product)
+                if last is not None:
+                    age_h = (now - last).total_seconds() / 3600
+                    info.update(
+                        tipo="hora",
+                        ultimo=last.isoformat(timespec="minutes").replace("+00:00", "Z"),
+                        estado="atrasado" if age_h > self.stale_hours else "ok",
+                        detalle=f"último dato global hace {age_h:.1f} h",
+                    )
+                elif any(p == product for p, _ in self._public_cache):
+                    info.update(estado="atrasado", detalle="el archivo global no tiene detecciones")
+            else:
+                last_day = (self._availability or {}).get(product)
+                if last_day is not None:
+                    lag = (now.date() - last_day).days
+                    info.update(
+                        tipo="fecha",
+                        ultimo=last_day.isoformat(),
+                        estado="atrasado" if lag >= 2 else "ok",
+                        detalle=f"datos hasta {last_day.isoformat()} (UTC)",
+                    )
+                elif self._availability_error:
+                    info["detalle"] = self._availability_error
+                elif self._availability is not None:
+                    info["detalle"] = "el servicio de disponibilidad no lista este producto"
+            out[product] = info
+        return out
 
     def _excluded(self, ev: Event) -> bool:
         return any(haversine_km(ev.lat, ev.lon, lat, lon) <= radius for lat, lon, radius in self.exclude)

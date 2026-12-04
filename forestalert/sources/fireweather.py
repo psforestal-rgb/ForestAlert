@@ -20,6 +20,17 @@ Funcionamiento:
   a avisar si sube de nivel.
 - Con exclusive_areas, cada punto se asigna al área de mayor prioridad que lo
   contiene y que vigila el riesgo, como las detecciones.
+
+Además del FFWI (el índice de los avisos), la página muestra dos índices de
+referencia calculados con los mismos datos (ver forestalert/indices.py):
+- Índice de Chandler (CBI), horario: máximo del día y valores a las 6, 12 y 18 h.
+- Fire Weather Index canadiense (FWI), diario, con la meteorología del mediodía
+  local y la lluvia de las 24 h anteriores. Sus códigos de humedad se arrastran
+  de un día a otro y se guardan en fwi.json, junto al caché. La primera vez
+  (o tras más de dos días sin ejecutarse) se reconstruyen con spinup_days días de
+  datos pasados de Open-Meteo, en lotes pequeños y espaciados para no superar el
+  límite por minuto de la cuota gratuita. Se activa con fwi: true.
+Ninguno de los dos cambia los avisos: los mensajes siguen usando solo el FFWI.
 """
 
 from __future__ import annotations
@@ -30,6 +41,7 @@ import logging
 import math
 import os
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -38,35 +50,39 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..geo import Area
 from ..http import Http
+from ..indices import (
+    CBI_CLASSES,
+    FWI_CLASSES,
+    FwiCodes,
+    chandler_cbi,
+    fosberg_ffwi,
+    fwi_day,
+)
 from ..models import Event
 
 log = logging.getLogger(__name__)
 
 API_URL = "https://api.open-meteo.com/v1/forecast"
 FETCH_DAYS = 8  # días UTC pedidos: cubren 7 días locales completos en América
+PAST_DAYS = 2  # días pasados en la misma consulta: lluvia y mediodías para el FWI (no cambia la cuota)
 MAP_DAYS = 7  # días locales que se publican en el mapa
-CACHE_VERSION = 1
+FIXED_HOURS = (6, 12, 18)  # horas locales con valor propio en el mapa (como el visor del SINAC)
+CACHE_VERSION = 2
+FWI_STATE_VERSION = 1
+FWI_KEEP_DAYS = 10  # días de resultados del FWI que se conservan en el estado (para el historial)
+SPINUP_RETRY_HOURS = 6.0  # tras un fallo de la reconstrucción del FWI, esperar esto antes de reintentar
 _KM_PER_DEG = 111.32
+_HOURLY = ("temperature_2m", "relative_humidity_2m", "wind_speed_10m", "precipitation")
 
-
-def fosberg_ffwi(temp_f: float, rh: float, wind_mph: float) -> float:
-    """FFWI de Fosberg. temp en °F, humedad relativa en %, viento en mph."""
-    h = min(100.0, max(0.0, rh))
-    t = temp_f
-    if h < 10:
-        m = 0.03229 + 0.281073 * h - 0.000578 * h * t
-    elif h <= 50:
-        m = 2.22749 + 0.160107 * h - 0.01478 * t
-    else:
-        m = 21.0606 + 0.005565 * h * h - 0.00035 * h * t - 0.483199 * h
-    m = max(0.0, m)
-    x = m / 30.0
-    eta = max(0.0, 1 - 2 * x + 1.5 * x * x - 0.5 * x ** 3)
-    return eta * math.sqrt(1 + wind_mph * wind_mph) / 0.3002
+__all__ = ["FireWeatherSource", "GridPoint", "DayPeak", "build_grid", "fosberg_ffwi", "f_to_c"]
 
 
 def f_to_c(f: float) -> float:
     return (f - 32) * 5 / 9
+
+
+def mph_to_kmh(v: float) -> float:
+    return v * 1.609344
 
 
 @dataclass(frozen=True)
@@ -181,15 +197,31 @@ class FireWeatherSource:
         self.max_stale_hours = float(cfg.get("max_stale_hours", 24))
         self.batch_size = max(1, min(1000, int(cfg.get("batch_size", 100))))
         self.max_points = int(cfg.get("max_points", 1500))
+        # FWI canadiense (opcional): estado de los códigos y reconstrucción inicial.
+        fwi_on = cfg.get("fwi", False)
+        self.fwi_enabled = fwi_on if isinstance(fwi_on, bool) else str(fwi_on).strip().lower() in {"1", "true", "yes", "si", "sí", "on"}
+        self.spinup_days = int(cfg.get("spinup_days", 60))
+        if not (7 <= self.spinup_days <= 92):
+            raise ValueError("fire_weather.spinup_days debe estar entre 7 y 92 (límite de Open-Meteo)")
+        self.spinup_batch_size = max(1, min(200, int(cfg.get("spinup_batch_size", 20))))
+        self.spinup_pause_s = max(0.0, float(cfg.get("spinup_pause_s", 15)))
         self._now = now
         self.tz = ZoneInfo("UTC")
         self.exclusive = True
         self.areas: list[Area] = []
         self.points: list[GridPoint] = []
         self.cache_file: Path | None = None
+        self.fwi_state_file: Path | None = None
         self.persist_cache = True
         self._forecast: dict[str, Any] | None = None  # {"fetched_at", "hash", "time", "data"}
         self._ffwi: list[list[float | None]] | None = None
+        self._cbi: list[list[float | None]] | None = None
+        self._whens: list[datetime] = []
+        self._tindex: dict[datetime, int] = {}
+        self._fwi_state: dict[str, Any] | None = None
+        self._fwi_days: list[dict[date, list[float]]] | None = None  # por punto: fecha -> [ffmc, dmc, dc, isi, bui, fwi]
+        self._fwi_error: str | None = None
+        self._fwi_info: str | None = None
         self._run_loaded = False
         self._run_error: str | None = None
 
@@ -202,6 +234,8 @@ class FireWeatherSource:
         except (ZoneInfoNotFoundError, ValueError):
             self.tz = ZoneInfo("UTC")
         self.cache_file = cache_file
+        # Estado del FWI junto al caché del pronóstico (state/fwi.json con la configuración de serie).
+        self.fwi_state_file = cache_file.parent / "fwi.json" if cache_file is not None else None
         self.points = build_grid(areas, self.grid_km, self.fine_km, self.fine_ids, self.within_ids)
         if len(self.points) > self.max_points:
             raise ValueError(
@@ -225,45 +259,62 @@ class FireWeatherSource:
         return lvl
 
     # ------------------------------------------------------------- descarga
+    def _hourly_request(self, chunk: list[GridPoint], extra: dict[str, Any]) -> list[dict[str, Any]]:
+        params = {
+            "latitude": ",".join(f"{p.lat:.4f}" for p in chunk),
+            "longitude": ",".join(f"{p.lon:.4f}" for p in chunk),
+            "hourly": ",".join(_HOURLY),
+            "timezone": "UTC",
+            **extra,
+        }
+        r = self.http.get(API_URL, params=params)
+        if r.status_code != 200:
+            raise RuntimeError(f"Open-Meteo HTTP {r.status_code}: {r.text[:200]!r}")
+        payload = r.json()
+        items = payload if isinstance(payload, list) else [payload]
+        if len(items) != len(chunk):
+            raise RuntimeError(f"Open-Meteo devolvió {len(items)} ubicaciones para {len(chunk)} pedidas")
+        return items
+
+    @staticmethod
+    def _columns(item: Any, times: list[str] | None) -> tuple[list[str], list[list[float | None]]]:
+        hourly = item.get("hourly") if isinstance(item, dict) else None
+        if not hourly or "time" not in hourly:
+            raise RuntimeError(f"Open-Meteo sin 'hourly': {str(item)[:200]}")
+        t = list(hourly["time"])
+        if times is not None and t != times:
+            raise RuntimeError("Open-Meteo devolvió horas distintas entre ubicaciones")
+        cols: list[list[float | None]] = []
+        for k in _HOURLY:
+            col = hourly.get(k)
+            if col is None and k == "precipitation":
+                col = [None] * len(t)  # sin lluvia no hay FWI, pero el FFWI sigue
+            col = list(col or [])
+            if len(col) != len(t):
+                raise RuntimeError("Open-Meteo: series horarias incompletas")
+            cols.append(col)
+        return t, cols
+
     def _download(self) -> dict[str, Any]:
         times: list[str] | None = None
         data: list[list[list[float | None]]] = []
         for start in range(0, len(self.points), self.batch_size):
             chunk = self.points[start : start + self.batch_size]
-            params = {
-                "latitude": ",".join(f"{p.lat:.4f}" for p in chunk),
-                "longitude": ",".join(f"{p.lon:.4f}" for p in chunk),
-                "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m",
+            items = self._hourly_request(chunk, {
                 "temperature_unit": "fahrenheit",
                 "wind_speed_unit": "mph",
-                "timezone": "UTC",
                 "forecast_days": FETCH_DAYS,
-            }
-            r = self.http.get(API_URL, params=params)
-            if r.status_code != 200:
-                raise RuntimeError(f"Open-Meteo HTTP {r.status_code}: {r.text[:200]!r}")
-            payload = r.json()
-            items = payload if isinstance(payload, list) else [payload]
-            if len(items) != len(chunk):
-                raise RuntimeError(f"Open-Meteo devolvió {len(items)} ubicaciones para {len(chunk)} pedidas")
+                "past_days": PAST_DAYS,
+            })
             for item in items:
-                hourly = item.get("hourly") if isinstance(item, dict) else None
-                if not hourly or "time" not in hourly:
-                    raise RuntimeError(f"Open-Meteo sin 'hourly': {str(item)[:200]}")
-                if times is None:
-                    times = list(hourly["time"])
-                elif list(hourly["time"]) != times:
-                    raise RuntimeError("Open-Meteo devolvió horas distintas entre ubicaciones")
-                cols = [hourly.get(k) or [] for k in ("temperature_2m", "relative_humidity_2m", "wind_speed_10m")]
-                if any(len(c) != len(times) for c in cols):
-                    raise RuntimeError("Open-Meteo: series horarias incompletas")
+                times, cols = self._columns(item, times)
                 data.append(cols)
         return {
             "version": CACHE_VERSION,
             "fetched_at": self.now().timestamp(),
             "hash": _points_hash(self.points),
             "time": times or [],
-            "data": data,
+            "data": data,  # por punto: [temperatura °F, humedad %, viento mph, lluvia mm]
         }
 
     def _read_cache(self) -> dict[str, Any] | None:
@@ -278,15 +329,15 @@ class FireWeatherSource:
             return None
         return c
 
-    def _write_cache(self, c: dict[str, Any]) -> None:
-        if not self.cache_file or not self.persist_cache:
+    def _write_json(self, path: Path | None, c: dict[str, Any]) -> None:
+        if not path or not self.persist_cache:
             return
-        self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.cache_file.parent, prefix=".forecast-", suffix=".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(c, fh, separators=(",", ":"))
-            os.replace(tmp, self.cache_file)
+            os.replace(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -294,18 +345,37 @@ class FireWeatherSource:
                 pass
             raise
 
+    def _write_cache(self, c: dict[str, Any]) -> None:
+        self._write_json(self.cache_file, c)
+
     def _age_h(self, c: dict[str, Any]) -> float:
         return (self.now().timestamp() - float(c["fetched_at"])) / 3600
 
     def _set_forecast(self, c: dict[str, Any]) -> None:
         self._forecast = c
+        self._whens = [datetime.fromisoformat(t).replace(tzinfo=timezone.utc) for t in c["time"]]
+        self._tindex = {w: k for k, w in enumerate(self._whens)}
         ffwi: list[list[float | None]] = []
-        for temps, rhs, winds in c["data"]:
+        cbi: list[list[float | None]] = []
+        for temps, rhs, winds, *_ in c["data"]:
             row: list[float | None] = []
+            crow: list[float | None] = []
             for t, h, w in zip(temps, rhs, winds):
                 row.append(None if None in (t, h, w) else fosberg_ffwi(float(t), float(h), float(w)))
+                crow.append(None if None in (t, h) else chandler_cbi(f_to_c(float(t)), float(h)))
             ffwi.append(row)
+            cbi.append(crow)
         self._ffwi = ffwi
+        self._cbi = cbi
+        self._fwi_days = None  # se recalcula con el pronóstico nuevo
+
+    def _clear_forecast(self) -> None:
+        self._forecast = None
+        self._ffwi = None
+        self._cbi = None
+        self._whens = []
+        self._tindex = {}
+        self._fwi_days = None
 
     def ensure_forecast(self) -> str | None:
         """Carga el pronóstico (memoria, caché o Open-Meteo). Devuelve un texto de
@@ -323,6 +393,7 @@ class FireWeatherSource:
         if current is not None and self._age_h(current) < self.refresh_hours:
             if current is not self._forecast:
                 self._set_forecast(current)
+            self._update_fwi()
             return None
         try:
             fresh = self._download()
@@ -334,14 +405,210 @@ class FireWeatherSource:
                 self._run_error = (
                     f"Open-Meteo: {exc}; se usa el pronóstico de hace {self._age_h(current):.1f} h"
                 )
+                self._update_fwi()
             else:
-                self._forecast = None
-                self._ffwi = None
+                self._clear_forecast()
                 self._run_error = f"Open-Meteo: {exc}"
             return self._run_error
         self._set_forecast(fresh)
         self._write_cache(fresh)
+        self._update_fwi()
         return None
+
+    # -------------------------------------------------------- FWI canadiense
+    def _local_noon_utc(self, d: date) -> datetime:
+        return datetime(d.year, d.month, d.day, 12, tzinfo=self.tz).astimezone(timezone.utc)
+
+    def _local_hour_utc(self, d: date, hour: int) -> datetime:
+        return datetime(d.year, d.month, d.day, hour, tzinfo=self.tz).astimezone(timezone.utc)
+
+    @staticmethod
+    def _noon_inputs(
+        whens: list[datetime], tindex: dict[datetime, int], cols: list[list[float | None]],
+        noon: datetime, metric: bool,
+    ) -> tuple[float, float, float, float] | None:
+        """(temp °C, humedad %, viento km/h, lluvia 24 h mm) del mediodía; None si falta algo."""
+        k = tindex.get(noon)
+        if k is None or k < 23:
+            return None
+        temps, rhs, winds, precs = cols[0], cols[1], cols[2], cols[3]
+        t, h, w = temps[k], rhs[k], winds[k]
+        window = precs[k - 23 : k + 1]
+        if None in (t, h, w) or len(window) != 24 or any(v is None for v in window):
+            return None
+        rain = float(sum(float(v) for v in window))
+        if metric:
+            return float(t), float(h), float(w), rain
+        return f_to_c(float(t)), float(h), mph_to_kmh(float(w)), rain
+
+    def _computable_days(self, whens: list[datetime], tindex: dict[datetime, int]) -> list[date]:
+        if not whens:
+            return []
+        first = whens[0].astimezone(self.tz).date()
+        last = whens[-1].astimezone(self.tz).date()
+        out = []
+        d = first
+        while d <= last:
+            noon = self._local_noon_utc(d)
+            k = tindex.get(noon)
+            if k is not None and k >= 23:
+                out.append(d)
+            d += timedelta(days=1)
+        return out
+
+    def _read_fwi_state(self) -> dict[str, Any] | None:
+        if not self.fwi_state_file or not self.fwi_state_file.exists():
+            return None
+        try:
+            st = json.loads(self.fwi_state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.warning("Estado del FWI ilegible (%s); se reconstruye", exc)
+            return None
+        if st.get("version") != FWI_STATE_VERSION or st.get("hash") != _points_hash(self.points):
+            return None
+        if not isinstance(st.get("puntos"), list) or len(st["puntos"]) != len(self.points):
+            return None
+        return st
+
+    def _observed_until(self) -> datetime:
+        # Las horas de Open-Meteo anteriores a "ahora - 1 h" se tratan como observadas.
+        return self.now() - timedelta(hours=1)
+
+    def _spinup(self, idx: list[int]) -> tuple[dict[int, dict[str, Any]], str | None]:
+        """Reconstruye los códigos de los puntos `idx` con `spinup_days` días pasados."""
+        out: dict[int, dict[str, Any]] = {}
+        limit = self._observed_until()
+        first_batch = True
+        for start in range(0, len(idx), self.spinup_batch_size):
+            chunk_idx = idx[start : start + self.spinup_batch_size]
+            if not first_batch and self.spinup_pause_s > 0:
+                time.sleep(self.spinup_pause_s)  # límite por minuto de Open-Meteo
+            first_batch = False
+            try:
+                items = self._hourly_request([self.points[i] for i in chunk_idx], {
+                    "past_days": self.spinup_days,
+                    "forecast_days": 1,
+                })
+            except Exception as exc:  # noqa: BLE001
+                return out, f"FWI: no se pudo reconstruir el estado inicial ({exc})"
+            times: list[str] | None = None
+            for i, item in zip(chunk_idx, items):
+                try:
+                    times, cols = self._columns(item, times)
+                except RuntimeError as exc:
+                    return out, f"FWI: {exc}"
+                whens = [datetime.fromisoformat(t).replace(tzinfo=timezone.utc) for t in times]
+                tindex = {w: k for k, w in enumerate(whens)}
+                codes = FwiCodes()
+                last: date | None = None
+                dias: dict[str, list[float]] = {}
+                for d in self._computable_days(whens, tindex):
+                    noon = self._local_noon_utc(d)
+                    if noon > limit:
+                        break
+                    inp = self._noon_inputs(whens, tindex, cols, noon, metric=True)
+                    if inp is None:
+                        if last is not None:
+                            break  # hueco en los datos: se para en el último día completo
+                        continue
+                    res = fwi_day(codes, *inp, d.month, self.points[i].lat)
+                    codes = res.codes
+                    last = d
+                    dias[d.isoformat()] = _fwi_row(res)
+                if last is not None:
+                    out[i] = {"fecha": last.isoformat(), "codigos": [codes.ffmc, codes.dmc, codes.dc],
+                              "dias": _trim_days(dias)}
+        return out, None
+
+    def _update_fwi(self) -> None:
+        """Avanza los códigos del FWI con el pronóstico actual y calcula los días del mapa."""
+        self._fwi_days = None
+        self._fwi_error = None
+        self._fwi_info = None
+        if not self.fwi_enabled or self._forecast is None:
+            return
+        whens, tindex = self._whens, self._tindex
+        data = self._forecast["data"]
+        st = self._fwi_state if self._fwi_state and self._fwi_state.get("hash") == _points_hash(self.points) else None
+        if st is None:
+            st = self._read_fwi_state()
+        if st is None:
+            st = {"version": FWI_STATE_VERSION, "hash": _points_hash(self.points), "puntos": [None] * len(self.points)}
+        computable = self._computable_days(whens, tindex)
+        first_ok = computable[0] if computable else None
+
+        def needs_spinup(entry: Any) -> bool:
+            if not entry or first_ok is None:
+                return True
+            try:
+                last = date.fromisoformat(entry["fecha"])
+            except (KeyError, TypeError, ValueError):
+                return True
+            return last + timedelta(days=1) < first_ok
+
+        missing = [i for i, e in enumerate(st["puntos"]) if needs_spinup(e)]
+        if missing and first_ok is not None:
+            failed_at = st.get("reconstruccion_fallida")
+            recent_fail = (
+                failed_at is not None and (self.now().timestamp() - float(failed_at)) / 3600 < SPINUP_RETRY_HOURS
+            )
+            if recent_fail:
+                self._fwi_error = "FWI: la reconstrucción del estado inicial falló hace poco; se reintentará más tarde"
+            else:
+                log.info("FWI: reconstruyendo el estado inicial de %d punto(s) con %d días", len(missing), self.spinup_days)
+                rebuilt, err = self._spinup(missing)
+                for i, entry in rebuilt.items():
+                    st["puntos"][i] = entry
+                if err:
+                    self._fwi_error = err
+                    st["reconstruccion_fallida"] = self.now().timestamp()
+                else:
+                    st.pop("reconstruccion_fallida", None)
+                    self._fwi_info = f"estado inicial reconstruido con {self.spinup_days} días de datos"
+
+        limit = self._observed_until()
+        days_out: list[dict[date, list[float]]] = []
+        for i, entry in enumerate(st["puntos"]):
+            out: dict[date, list[float]] = {}
+            if needs_spinup(entry):
+                days_out.append(out)
+                continue
+            for k, v in (entry.get("dias") or {}).items():
+                try:
+                    out[date.fromisoformat(k)] = list(v)
+                except ValueError:
+                    continue
+            last = date.fromisoformat(entry["fecha"])
+            codes = FwiCodes(*entry["codigos"])
+            committed = dict(entry.get("dias") or {})
+            commit_codes, commit_last = codes, last
+            run_codes = codes
+            chain_ok = True
+            for d in computable:
+                if d <= last:
+                    continue
+                noon = self._local_noon_utc(d)
+                inp = self._noon_inputs(whens, tindex, data[i], noon, metric=False)
+                if inp is None:
+                    chain_ok = False
+                    break
+                res = fwi_day(run_codes, *inp, d.month, self.points[i].lat)
+                run_codes = res.codes
+                out[d] = _fwi_row(res)
+                if chain_ok and noon <= limit and d == commit_last + timedelta(days=1):
+                    commit_codes, commit_last = res.codes, d
+                    committed[d.isoformat()] = _fwi_row(res)
+            st["puntos"][i] = {
+                "fecha": commit_last.isoformat(),
+                "codigos": [commit_codes.ffmc, commit_codes.dmc, commit_codes.dc],
+                "dias": _trim_days(committed),
+            }
+            days_out.append(out)
+        self._fwi_state = st
+        self._fwi_days = days_out
+        if not any(days_out) and not self._fwi_error:
+            self._fwi_error = "FWI: sin datos suficientes (lluvia o mediodía fuera del pronóstico)"
+        self._write_json(self.fwi_state_file, st)
 
     # -------------------------------------------------------------- cálculo
     def local_days(self) -> list[date]:
@@ -354,10 +621,11 @@ class FireWeatherSource:
             return []
         start = self.now().replace(minute=0, second=0, microsecond=0)
         days = set(self.local_days())
-        whens = [datetime.fromisoformat(t).replace(tzinfo=timezone.utc) for t in self._forecast["time"]]
+        whens = self._whens
         local_dates = [w.astimezone(self.tz).date() for w in whens]
         out: list[dict[date, DayPeak]] = []
-        for (temps, rhs, winds), row in zip(self._forecast["data"], self._ffwi):
+        for cols, row in zip(self._forecast["data"], self._ffwi):
+            temps, rhs, winds = cols[0], cols[1], cols[2]
             peaks: dict[date, DayPeak] = {}
             for k, v in enumerate(row):
                 if v is None or whens[k] < start or local_dates[k] not in days:
@@ -367,6 +635,43 @@ class FireWeatherSource:
                     peaks[d] = DayPeak(v, whens[k], float(temps[k]), float(rhs[k]), float(winds[k]))
             out.append(peaks)
         return out
+
+    def daily_cbi_max(self) -> list[dict[date, float]]:
+        """Por punto: CBI máximo de cada día local, con las mismas horas que el FFWI."""
+        if not self._forecast or self._cbi is None:
+            return []
+        start = self.now().replace(minute=0, second=0, microsecond=0)
+        days = set(self.local_days())
+        local_dates = [w.astimezone(self.tz).date() for w in self._whens]
+        out: list[dict[date, float]] = []
+        for row in self._cbi:
+            mx: dict[date, float] = {}
+            for k, v in enumerate(row):
+                if v is None or self._whens[k] < start or local_dates[k] not in days:
+                    continue
+                d = local_dates[k]
+                if v > mx.get(d, -1.0):
+                    mx[d] = v
+            out.append(mx)
+        return out
+
+    def fixed_hours(self, i: int, d: date) -> list[list[float | None]]:
+        """[[FFWI, CBI], ...] a las horas locales de FIXED_HOURS (incluye horas ya pasadas)."""
+        out: list[list[float | None]] = []
+        for h in FIXED_HOURS:
+            k = self._tindex.get(self._local_hour_utc(d, h))
+            if k is None or self._ffwi is None or self._cbi is None:
+                out.append([None, None])
+                continue
+            f, c = self._ffwi[i][k], self._cbi[i][k]
+            out.append([None if f is None else round(f, 1), None if c is None else round(c, 1)])
+        return out
+
+    def fwi_values(self, i: int, d: date) -> list[float] | None:
+        if not self._fwi_days or i >= len(self._fwi_days):
+            return None
+        v = self._fwi_days[i].get(d)
+        return list(v) if v is not None else None
 
     def _owned_points(self, area: Area, by_priority_only: bool = False) -> list[int]:
         """Índices de puntos cuyo riesgo se avisa en `area`.
@@ -429,7 +734,7 @@ class FireWeatherSource:
                         "lowest_level": self.levels[0][0],
                         "temp_c": round(f_to_c(pk.temp_f), 1),
                         "rh": round(pk.rh),
-                        "wind_kmh": round(pk.wind_mph * 1.609344),
+                        "wind_kmh": round(mph_to_kmh(pk.wind_mph)),
                         "points_at_risk": n_risk,
                         "points_total": len(idx),
                     },
@@ -438,8 +743,27 @@ class FireWeatherSource:
         return events, errors
 
     # ---------------------------------------------------------------- mapa
+    def indices_info(self) -> dict[str, Any]:
+        return {
+            "horas": list(FIXED_HOURS),
+            "cbi": {"clases": [[n, v] for n, v in CBI_CLASSES]},
+            "fwi": {
+                "activo": self.fwi_enabled,
+                "clases": [[n, v] for n, v in FWI_CLASSES],
+                "error": self._fwi_error,
+                "nota": self._fwi_info,
+            },
+        }
+
     def map_payload(self) -> dict[str, Any]:
-        """Datos para la página web: valores diarios por punto de la rejilla."""
+        """Datos para la página web: valores diarios por punto de la rejilla.
+
+        Cada día de `d` es None o una lista:
+          [0] FFWI máximo, [1] hora del máximo (UTC), [2] temperatura °C, [3] humedad %,
+          [4] viento km/h (todo a la hora del máximo del FFWI), [5] CBI máximo del día,
+          [6] [[FFWI, CBI] a las 6, 12 y 18 h locales], [7] FWI del día
+          [FFMC, DMC, DC, ISI, BUI, FWI] o None si no está disponible.
+        """
         error = self.ensure_forecast()
         days = self.local_days()
         payload: dict[str, Any] = {
@@ -448,6 +772,7 @@ class FireWeatherSource:
             "umbrales": {name: v for name, v in self.levels},
             "pronostico_utc": None,
             "error": error,
+            "indices": self.indices_info(),
             "puntos": [],
         }
         if self._forecast is None:
@@ -455,21 +780,77 @@ class FireWeatherSource:
         payload["pronostico_utc"] = datetime.fromtimestamp(
             float(self._forecast["fetched_at"]), timezone.utc
         ).isoformat(timespec="seconds").replace("+00:00", "Z")
-        for p, peaks in zip(self.points, self.daily_peaks()):
+        cbi_max = self.daily_cbi_max()
+        for i, (p, peaks) in enumerate(zip(self.points, self.daily_peaks())):
             vals = []
             for d in days:
                 pk = peaks.get(d)
                 if pk is None:
                     vals.append(None)
-                else:
-                    vals.append([
-                        round(pk.ffwi, 1),
-                        pk.when.isoformat(timespec="minutes").replace("+00:00", "Z"),
-                        round(f_to_c(pk.temp_f), 1),
-                        round(pk.rh),
-                        round(pk.wind_mph * 1.609344),
-                    ])
+                    continue
+                cmax = cbi_max[i].get(d) if cbi_max else None
+                fwi = self.fwi_values(i, d)
+                vals.append([
+                    round(pk.ffwi, 1),
+                    pk.when.isoformat(timespec="minutes").replace("+00:00", "Z"),
+                    round(f_to_c(pk.temp_f), 1),
+                    round(pk.rh),
+                    round(mph_to_kmh(pk.wind_mph)),
+                    None if cmax is None else round(cmax, 1),
+                    self.fixed_hours(i, d),
+                    None if fwi is None else [round(x, 1) for x in fwi],
+                ])
             payload["puntos"].append(
                 {"lat": p.lat, "lon": p.lon, "km": p.km, "area": p.areas[0] if p.areas else None, "d": vals}
             )
         return payload
+
+    def history_day(self, d: date) -> list[dict[str, Any]] | None:
+        """Valores de un día local por punto (para el historial). None sin pronóstico.
+
+        Usa todas las horas del día (también las ya pasadas): es el registro del día,
+        no un pronóstico. El FWI sale del estado guardado o del cálculo en curso.
+        """
+        if self._forecast is None or self._ffwi is None or self._cbi is None:
+            return None
+        local_dates = [w.astimezone(self.tz).date() for w in self._whens]
+        ks = [k for k, ld in enumerate(local_dates) if ld == d]
+        if not ks:
+            return None
+        out = []
+        for i, p in enumerate(self.points):
+            ff = [(self._ffwi[i][k], k) for k in ks if self._ffwi[i][k] is not None]
+            cb = [self._cbi[i][k] for k in ks if self._cbi[i][k] is not None]
+            if not ff:
+                continue
+            fmax, kmax = max(ff)
+            temps, rhs, winds = self._forecast["data"][i][0], self._forecast["data"][i][1], self._forecast["data"][i][2]
+            fwi = self.fwi_values(i, d)
+            if fwi is None and self._fwi_state:
+                entry = self._fwi_state["puntos"][i] if i < len(self._fwi_state["puntos"]) else None
+                stored = (entry or {}).get("dias", {}).get(d.isoformat()) if entry else None
+                fwi = list(stored) if stored else None
+            out.append({
+                "lat": p.lat, "lon": p.lon, "km": p.km, "area": p.areas[0] if p.areas else None,
+                "v": [
+                    round(fmax, 1),
+                    self._whens[kmax].isoformat(timespec="minutes").replace("+00:00", "Z"),
+                    round(f_to_c(float(temps[kmax])), 1),
+                    round(float(rhs[kmax])),
+                    round(mph_to_kmh(float(winds[kmax]))),
+                    round(max(cb), 1) if cb else None,
+                    self.fixed_hours(i, d),
+                    None if fwi is None else [round(x, 1) for x in fwi],
+                ],
+            })
+        return out
+
+
+def _fwi_row(res: Any) -> list[float]:
+    c = res.codes
+    return [round(c.ffmc, 3), round(c.dmc, 3), round(c.dc, 3), round(res.isi, 3), round(res.bui, 3), round(res.fwi, 3)]
+
+
+def _trim_days(dias: dict[str, list[float]]) -> dict[str, list[float]]:
+    keys = sorted(dias)[-FWI_KEEP_DAYS:]
+    return {k: dias[k] for k in keys}

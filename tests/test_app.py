@@ -32,10 +32,11 @@ class RecNotifier:
         self.sent = []
         self.fail = fail
 
-    def send(self, msg):
+    def send(self, msg, level=None):
         if self.fail:
             raise RuntimeError("caído")
         self.sent.append(msg)
+        self.levels = getattr(self, "levels", []) + [level]
 
 
 def make_cfg(tmp_path, first_run=False):
@@ -190,3 +191,119 @@ def test_fire_weather_grouped_message(tmp_path):
     assert text.index("vie 2026-12-04: MUY ALTO (FFWI máx. 80.1; 3 de 12") < text.index("sáb 2026-12-05: ALTO")
     app.run_once()
     assert len(rec.sent) == 1  # mismo día y nivel: no se repite
+
+
+class FreshSource(StubSource):
+    def __init__(self, fresh):
+        super().__init__("firms", [([], [])] * 10)
+        self.fresh = fresh
+
+    def freshness(self):
+        return self.fresh
+
+
+def test_stale_satellite_notice_once_per_day(tmp_path):
+    late = {"VIIRS_NOAA20_NRT": {"estado": "atrasado", "detalle": "último dato global hace 30.0 h"},
+            "MODIS_NRT": {"estado": "ok"}}
+    rec = RecNotifier()
+    app = App(make_cfg(tmp_path, first_run=True), sources=[FreshSource(late)], notifiers={"rec": rec})
+    app.run_once()
+    notices = [m for m in rec.sent if m.kind == "sistema"]
+    assert len(notices) == 1 and "VIIRS_NOAA20_NRT" in notices[0].plain() and "MODIS_NRT" not in notices[0].plain()
+    app.run_once()
+    assert len([m for m in rec.sent if m.kind == "sistema"]) == 1
+
+
+# --------------------------------------------------------- destinos por zona
+import pytest  # noqa: E402
+
+from forestalert.notifiers import EmailNotifier, NtfyNotifier  # noqa: E402
+
+
+def test_ntfy_topics_by_level(fake_http):
+    posted = []
+    http = fake_http({("POST", "https://ntfy.sh"): lambda url, kw: (posted.append(kw["json"]["topic"]),
+                                                                    FakeResponse(json_data={"id": "1"}))[1]})
+    n = NtfyNotifier({"topic": "general", "por_nivel": {"PRIORITARIA": "zona-p", "BAJA": ""}}, http)
+    msg = Message(title="t", lines=["x"], area_id="a")
+    n.send(msg, level="PRIORITARIA")
+    n.send(msg, level="INTERMEDIA")
+    n.send(msg)
+    assert posted == ["general", "zona-p", "general", "general"]
+    assert n.levels() == ["PRIORITARIA"]
+    # Solo con temas por nivel (sin general): se activa y no envía avisos sin nivel
+    solo = NtfyNotifier({"por_nivel": {"intermedia": "zona-i"}}, http)
+    posted.clear()
+    solo.send(msg, level="INTERMEDIA")
+    solo.send(msg)
+    assert posted == ["zona-i"]
+    with pytest.raises(ValueError, match="nivel desconocido"):
+        NtfyNotifier({"topic": "x", "por_nivel": {"URGENTE": "y"}}, http)
+    with pytest.raises(ValueError):
+        NtfyNotifier({"por_nivel": {"BAJA": ""}}, http)
+
+
+def test_telegram_level_group_without_duplicates(fake_http):
+    sent = []
+
+    def route(url, kw):
+        sent.append(kw["json"]["chat_id"])
+        return FakeResponse(json_data={"ok": True})
+
+    http = fake_http({("POST", "https://api.telegram.org/"): route})
+    t = TelegramNotifier({"bot_token": "T", "chat_id": "-1,-2", "por_nivel": {"PRIORITARIA": "-2,-3"}}, http)
+    t.send(Message(title="t", lines=["x"], area_id="a"), level="PRIORITARIA")
+    assert sent == ["-1", "-2", "-3"]  # -2 está en los dos grupos: un solo envío
+
+
+def test_email_groups_are_separate_messages(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, u, p):
+            pass
+
+        def send_message(self, em):
+            sent.append(em["To"])
+
+    import forestalert.notifiers as nmod
+    monkeypatch.setattr(nmod.smtplib, "SMTP", FakeSMTP)
+    e = EmailNotifier({"smtp_host": "smtp.x", "from": "a@x.org", "to": "jefa@x.org",
+                       "por_nivel": {"PRIORITARIA": "campo1@x.org, campo2@x.org"}})
+    e.send(Message(title="t", lines=["x"], area_id="a"), level="PRIORITARIA")
+    assert sent == ["jefa@x.org", "campo1@x.org, campo2@x.org"]
+
+
+def test_deliver_passes_area_level(tmp_path):
+    rec = RecNotifier()
+    cfg = make_cfg(tmp_path, first_run=True)
+    cfg.areas[0].level = "PRIORITARIA"
+    app = App(cfg, sources=[StubSource("firms", [([ev("k1")], [])])], notifiers={"rec": rec})
+    app.run_once()
+    assert rec.sent and rec.levels == ["PRIORITARIA"]
+
+
+def test_one_failing_group_does_not_block_others(fake_http):
+    posted = []
+
+    def route(url, kw):
+        topic = kw["json"]["topic"]
+        posted.append(topic)
+        return FakeResponse(status=500, text="no") if topic == "general" else FakeResponse(json_data={})
+
+    n = NtfyNotifier({"topic": "general", "por_nivel": {"BAJA": "zona-b"}}, fake_http({("POST", "https://ntfy.sh"): route}))
+    with pytest.raises(RuntimeError, match="500"):
+        n.send(Message(title="t", lines=["x"], area_id="a"), level="BAJA")
+    assert posted == ["general", "zona-b"]

@@ -3,6 +3,8 @@
 Genera, dentro del directorio del sitio:
   data/alertas.json   detecciones actuales (incendios, deforestación), pronóstico
                       de riesgo por punto de rejilla, estado de las fuentes y ajustes
+  data/descargas/     focos de calor en CSV, GeoJSON y KML (ver exports.py)
+  data/historial/     un archivo por día para consultar días pasados (ver history.py)
   capas/areas.geojson áreas vigiladas (una entidad por área, con nivel y prioridad)
   capas/asp.geojson   áreas silvestres protegidas con el nombre que usan los mensajes
 
@@ -25,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 from . import __version__
 from . import ajustes as ajustes_mod
 from .crtm05 import to_crtm05
+from .exports import write_downloads
+from .history import DEFAULT_RETENTION_DAYS, update_history
 from .geo import Area, polygons_from_geojson
 from .grouping import cluster_events
 from .models import Event
@@ -135,6 +139,7 @@ class DashboardBuilder:
         self.fire_days = max(1, min(7, int(dcfg.get("fire_days", 2))))
         self.areas = sorted(self.cfg.areas, key=lambda a: a.priority)
         self.errors: dict[str, list[str]] = {}
+        self.firms_freshness: dict[str, dict[str, Any]] | None = None
         self.fires: list[Event] = []
         self.defo: list[tuple[Area, Event]] = []
 
@@ -315,10 +320,31 @@ class DashboardBuilder:
             out["firms"] = {"estado": "desactivada", "detalle": "Fuente desactivada en config.yaml"}
         else:
             errs = self.errors.get("firms", [])
+            fresh = self.firms_freshness
+            if fresh is None and hasattr(firms, "freshness"):
+                try:
+                    fresh = firms.freshness()
+                except Exception as exc:  # noqa: BLE001 - informativo
+                    log.warning("Frescura de FIRMS: %s", exc)
+                    fresh = None
+            region_last: dict[str, str] = {}
+            for e in self.fires:
+                p = str(e.attrs.get("product"))
+                iso = _iso(e.when)
+                if iso and (p not in region_last or iso > region_last[p]):
+                    region_last[p] = iso
+            productos = {}
+            for p in firms.products:
+                info = dict((fresh or {}).get(p) or {"estado": "desconocido"})
+                info["ultima_deteccion_region"] = region_last.get(p)
+                productos[p] = info
+            late = [p for p, i in productos.items() if i.get("estado") == "atrasado"]
+            estado = "error" if errs else ("atrasado" if late else "ok")
             out["firms"] = {
-                "estado": "error" if errs else "ok",
-                "detalle": firms.mode,
+                "estado": estado,
+                "detalle": firms.mode + (f" · sin datos recientes: {', '.join(late)}" if late else ""),
                 "productos": firms.products,
+                "frescura": productos,
                 "errores": errs[:10],
             }
         gfw = self.source("gfw")
@@ -345,12 +371,27 @@ class DashboardBuilder:
                 estado = "error"
             else:
                 estado = "ok"
+            fwi = (risk.get("indices") or {}).get("fwi") or {}
+            detalle = f"Open-Meteo, {len(risk.get('puntos') or [])} puntos"
+            if fwi.get("activo"):
+                detalle += " · FWI: " + ("con aviso" if fwi.get("error") else "correcto")
             out["riesgo"] = {
                 "estado": estado,
-                "detalle": f"Open-Meteo, {len(risk.get('puntos') or [])} puntos",
-                "errores": [err] if err else [],
+                "detalle": detalle,
+                # El FWI es de referencia: su fallo se informa, pero no cambia el estado de los avisos.
+                "errores": ([err] if err else []) + ([fwi["error"]] if fwi.get("error") else []),
             }
         return out
+
+    def _channels(self) -> dict[str, Any]:
+        """Qué canales tienen destino general y cuáles destino propio por nivel (sin datos privados)."""
+        notifs = getattr(self.app, "notifiers", {}) or {}
+        general = sorted(n for n, x in notifs.items() if getattr(x, "default", None))
+        por_nivel = {
+            lv: sorted(n for n, x in notifs.items() if lv in (getattr(x, "por_nivel", None) or {}))
+            for lv in ("PRIORITARIA", "INTERMEDIA", "BAJA")
+        }
+        return {"general": general, "por_nivel": por_nivel}
 
     def _repo(self) -> dict[str, Any] | None:
         repo = os.environ.get("GITHUB_REPOSITORY")
@@ -414,6 +455,7 @@ class DashboardBuilder:
                 for a in self.areas
             ],
             "fuentes": self._status(risk),
+            "canales": self._channels(),
             "incendios": self._fires_payload(),
             "deforestacion": self._defo_payload(),
             "riesgo": risk,
@@ -545,11 +587,28 @@ def keep_previous_deforestation(payload: dict[str, Any], previous: dict[str, Any
     return payload
 
 
-def write_site(builder: DashboardBuilder, out_dir: Path) -> dict[str, Any]:
+def write_site(
+    builder: DashboardBuilder, out_dir: Path, history_dir: Path | None = None, persist: bool = True
+) -> dict[str, Any]:
+    """Escribe la página. `history_dir` guarda el historial entre ejecuciones; con
+    persist=False (simulación, `site`) se lee pero no se modifica."""
     payload = builder.build()
     gfw = (payload.get("fuentes") or {}).get("gfw") or {}
     if gfw.get("estado") == "error" and not (payload.get("deforestacion") or {}).get("puntos"):
         payload = keep_previous_deforestation(payload, load_previous_alerts(out_dir, payload.get("repositorio")))
+    try:
+        payload["descargas"] = write_downloads(payload, out_dir)
+    except Exception as exc:  # noqa: BLE001 - las descargas no deben impedir el mapa
+        log.exception("No se pudieron generar las descargas")
+        payload["descargas"] = {"error": str(exc)}
+    try:
+        retention = int(builder.cfg.raw.get("history_days", DEFAULT_RETENTION_DAYS))
+        clock = getattr(builder.app, "clock", None)
+        payload["historial"] = update_history(builder, payload, out_dir, history_dir, retention, persist,
+                                              now=clock() if clock else None)
+    except Exception as exc:  # noqa: BLE001 - el historial no debe impedir el mapa
+        log.exception("No se pudo actualizar el historial")
+        payload["historial"] = {"error": str(exc)}
     _write_json(out_dir / "data" / "alertas.json", payload)
     for name, fc in builder.build_layers().items():
         _write_json(out_dir / "capas" / name, fc)
