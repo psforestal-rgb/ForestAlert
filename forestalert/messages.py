@@ -191,6 +191,23 @@ class Formatter:
         lines.append("Desde ahora solo se notificarán detecciones nuevas.")
         return Message(title="✅ ForestAlert activo", lines=lines, area_id=area.id)
 
+    def stale_firms_message(self, late: dict[str, dict]) -> Message:
+        """Aviso de satélites que no publican datos recientes (una vez al día)."""
+        lines = [
+            "Estos productos de NASA FIRMS no tienen datos recientes. Mientras dure, la ausencia de "
+            "focos en el mapa NO significa que no haya fuego:",
+        ]
+        for product, info in late.items():
+            lines.append(f"  • {product}: {info.get('detalle') or 'sin datos recientes'}")
+        lines.append("Se sigue con los demás satélites. Estado en https://firms.modaps.eosdis.nasa.gov/")
+        return Message(
+            title="🛰️ ForestAlert: satélite sin datos recientes",
+            lines=lines,
+            area_id="sistema",
+            severity="warning",
+            kind="sistema",
+        )
+
     def error_message(self, area_id: str, errors: list[str]) -> Message:
         lines = ["Algunas fuentes fallaron en esta ejecución (se reintentará):"]
         lines += [f"  • {e[:300]}" for e in errors[:10]]

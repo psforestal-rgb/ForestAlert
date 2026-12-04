@@ -7,7 +7,7 @@ página web con el mapa de todas las alertas activas.
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS S-NPP, NOAA-20, NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
-| ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI) | Condiciones meteorológicas favorables a la propagación (pronóstico 48 h) | Pronóstico |
+| ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
 Todo funciona con planes gratuitos: no hace falta pagar ningún servicio.
@@ -102,7 +102,7 @@ Cada ejecución del workflow publica una página en GitHub Pages
     "Ver todas en el mapa" enciende las capas necesarias y encuadra todas las alertas.
   - Se aplica el filtro de niveles de la pestaña *Mapa*.
 - **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
-  topográfico OpenTopoMap, claro CARTO) y capas que se pueden ver u ocultar:
+  topográfico OpenTopoMap, claro CARTO y **satélite del día de NASA**) y capas que se pueden ver u ocultar:
   incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado (rejilla), avisos de riesgo,
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
@@ -110,16 +110,35 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
   su nivel, fecha, punto central en CRTM05, ASP en la que está o la más cercana (los mismos
   textos que los mensajes), enlace a Google Maps y botón "Ver en el mapa".
-- **Riesgo**: pronóstico de 7 días con el índice FFWI por punto de rejilla, selector de día
-  (los días vigilados para avisos aparecen marcados), resumen por nivel y puntos con mayor
-  riesgo.
+- **Riesgo**: pronóstico de 7 días por punto de rejilla, selector de día (los días vigilados
+  para avisos aparecen marcados), resumen por nivel y puntos con mayor riesgo. Se elige el
+  índice: **Fosberg (FFWI)**, el de los avisos; **Chandler (CBI)**, con el máximo del día o
+  a las 6, 12 o 18 h; o **FWI canadiense**, diario y con la sequedad acumulada del
+  combustible (sección *Pronóstico de riesgo de incendio*). Cada índice trae su leyenda con
+  las clases escritas, no solo con colores.
+- **Fecha**: en *Mapa* y *Riesgo* un selector abre un **día pasado** del archivo (90 días por
+  defecto, `history_days`): los focos detectados ese día y el riesgo registrado. Una franja
+  indica que se está viendo el archivo, con el botón «Volver a hoy».
+- **Cerca de mí**: en *Incendios*, ordena los focos por distancia a la ubicación del
+  teléfono, con rumbo («a 3,0 km al noroeste»), radio de 5, 10 o 25 km y un círculo en el
+  mapa. Las distancias son en línea recta.
+- **Compartir un foco**: enlace que abre el mapa en ese foco y texto listo para WhatsApp
+  (fecha, coordenadas CRTM05, ASP y Google Maps).
+- **Descargas**: los focos del mapa en CSV (abre en Excel), GeoJSON (QGIS) y KML (Google
+  Earth, Avenza), en las pestañas *Mapa* e *Incendios*.
+- **Horas de los datos** en la cabecera: última detección, hora del pronóstico y de la
+  publicación. Si un satélite de FIRMS lleva horas sin datos sobre la región se avisa con su
+  nombre: que no haya focos de ese satélite no significa que no haya fuego.
 - **Ajustes**: formulario con los ajustes sencillos de `ajustes.yaml` (ver más abajo).
   Se guardan en el repositorio con un *token* de GitHub y, si se desea, se lanza en el acto
   una ejecución que actualiza alertas y mapa. Sin token: "Copiar YAML" y "Editar en GitHub".
 - **Verificación en campo** (opcional): con una cuenta de Supabase, un coordinador asigna
   un foco de calor a un funcionario y este lo cierra como falsa alarma, otro fuego o
-  incendio forestal. El visitante ve el estado y no lo cambia. Sin configurar Supabase,
-  el mapa queda igual que antes. Guía: [SETUP-SUPABASE.md](SETUP-SUPABASE.md).
+  incendio forestal, con **foto** (reducida y sin EXIF) y **posición GPS** con su precisión
+  y distancia al foco. Sin señal, la verificación queda guardada en el teléfono y se envía
+  sola al volver la conexión. El visitante ve el estado y no lo cambia; fotos y posiciones
+  solo las ven las cuentas con rol. Sin configurar Supabase, el mapa queda igual que antes.
+  Guía: [SETUP-SUPABASE.md](SETUP-SUPABASE.md).
 - Estado de cada fuente (correcta, con error, desactivada) y aviso si los datos tienen más
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
@@ -127,6 +146,14 @@ En el teléfono el mapa ocupa toda la pantalla. Una hoja en la parte inferior em
 recogida («14 alertas») y se arrastra para ver las listas. La barra de abajo lleva a
 Alertas, Incendios, Deforestación y Riesgo; Mapa y Ajustes están en el menú. Al tocar
 una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
+La cabecera cabe en una línea («🔥 09:26 · ⚠️ 12:10 · act. hace 5 min»; el texto completo
+está en su descripción accesible) y los avisos de datos atrasados se pueden cerrar con ✕.
+
+**Satélite del día (NASA GIBS)**: imagen en color verdadero, útil para ver humo y nubes. La
+fecha «más reciente» de GIBS sale en negro sobre Costa Rica hasta que pasa el satélite de la
+tarde, y algún día un satélite no tiene datos; por eso el mapa mide la imagen sobre el país
+y usa la primera con datos: VIIRS NOAA-20, luego NOAA-21 y luego MODIS Aqua, de hoy hacia
+atrás. La fecha y el satélite usados se leen en la atribución del mapa.
 La página se puede instalar: un service worker guarda la aplicación para abrirla desde
 la pantalla de inicio y volver a verla si la red falla después de haberla cargado.
 
@@ -178,6 +205,46 @@ un mensaje claro.
   no agotar la cuota gratuita (cada punto cuenta como una llamada: ~2 400 llamadas/día de
   un máximo de 10 000). Si Open-Meteo falla se usa la última copia de menos de 24 h,
   avisándolo.
+
+**Índices del mapa** (los avisos siguen usando solo el FFWI y sus umbrales de `ajustes.yaml`):
+
+- **Chandler (CBI)**: `((110 − 1,373·HR) − 0,54·(10,20 − T)) · 124·10^(−0,0142·HR) / 60`, con
+  T en °C y HR en %. Se calcula cada hora con el mismo pronóstico y se muestra el máximo del
+  día o el valor a las 6, 12 o 18 h. Clases del Servicio Meteorológico de EE. UU.: bajo < 50,
+  moderado 50–75, alto 75–90, muy alto 90–97,5, extremo ≥ 97,5.
+- **FWI canadiense** (Van Wagner 1987, mismas ecuaciones que `cffdrs`/`xclim`, comprobado
+  contra xclim): códigos de humedad FFMC, DMC y DC, e índices ISI, BUI y FWI, con la
+  temperatura, la humedad y el viento del mediodía local y la lluvia de 24 h. La duración del
+  día usa las bandas de latitud de GFWED para el trópico. Como depende de la sequedad
+  acumulada, la primera ejecución lo reconstruye con `spinup_days` (60) días pasados de
+  Open-Meteo, por lotes para no pasar del límite por minuto (unas 1 200 llamadas, una sola
+  vez); los códigos quedan en `state/fwi.json` y cada día avanzan con el dato nuevo. Si esa
+  reconstrucción falla se reintenta 6 h después, sin afectar a los avisos. Clases de EFFIS
+  (Europa): muy bajo < 5,2, bajo 5,2–11,2, moderado 11,2–21,3, alto 21,3–38, muy alto 38–50,
+  extremo ≥ 50. No están calibradas para Costa Rica: sirven para comparar días y lugares.
+  Se apaga con `fire_weather.fwi: false`.
+
+**Comparación con el SATIF del SINAC.** El visor oficial publica el FWI de las 6, 12 y 18 h
+como un mapa de cuatro clases (Riesgo Bajo, Medio, Alto y Extremo), sin valores numéricos y
+sin días pasados, y el SINAC no publica sus umbrales. Para saber qué cortes del FWI propio
+reproducen esas clases, cada ejecución lee la clase oficial en cada punto de la rejilla
+(tres mapas de unos 10 KB por hora, del servidor público del visor) y la guarda junto al
+FWI propio calculado para esa misma hora, en `state/satif/` (una copia se publica en
+`data/satif/` del sitio y sirve para recuperarlo si la caché se pierde). El FWI «a una
+hora» usa las ecuaciones de siempre con el tiempo de esa hora y los códigos del día
+anterior; a las 12 h coincide con el diario. Si el servidor oficial no responde se anota y
+se reintenta a la hora siguiente; nunca afecta a los avisos. Se configura en `satif:` de
+`config.yaml`.
+
+Con suficientes días, sobre todo de la época seca, se pide la comparación desde *Actions*
+→ *ForestAlert* → *Run workflow* marcando «Comparar con el SATIF» (el resultado sale en el
+resumen de esa ejecución), o en local con `python -m forestalert satif-ajuste`. Busca de
+forma exacta los cortes que mejor reproducen las clases oficiales, con todas las clases
+pesando lo mismo, da un intervalo remuestreando días, la tabla de coincidencias y avisa si
+faltan días o casos de alguna clase. Opciones: `--hora 12`, `--nivel PRIORITARIA`,
+`--indice ffwi` (u otro índice propio), `--desde` y `--hasta`. Los cortes que propone no son
+los umbrales oficiales, que no son públicos: son los valores del FWI de ForestAlert
+(Open-Meteo) que más se parecen a lo que publica el SATIF (con datos del IMN).
 
 Ejemplo de mensaje:
 
@@ -248,6 +315,23 @@ Instale la app **ntfy**, suscríbase a un tema con nombre largo y difícil de ad
 públicos para quien conozca el nombre.
 
 Solo existen estos tres canales (dispositivo, email y Telegram). Todos los canales usan `enabled: auto`: se activan solos cuando sus datos están definidos.
+
+### Destinos por zona de prioridad (opcional)
+
+Cada canal tiene un destino general, que recibe todos los niveles, y puede tener además un
+destino propio para cada zona (PRIORITARIA, INTERMEDIA o BAJA). Un aviso de la zona
+PRIORITARIA va al destino general y al de PRIORITARIA, sin repetir a quien esté en los dos.
+Así, por ejemplo, el personal del Bloque Tapantí–Macizo de la Muerte puede recibir solo la
+zona prioritaria en su propio grupo de Telegram o tema de ntfy, mientras la coordinación
+recibe todo en el general. Los avisos del sistema (una fuente caída, un satélite sin datos)
+van solo a los destinos generales.
+
+Las variables son `TELEGRAM_CHAT_ID_<NIVEL>`, `ALERT_EMAILS_<NIVEL>` y `NTFY_TOPIC_<NIVEL>`
+(por ejemplo `TELEGRAM_CHAT_ID_PRIORITARIA`). Los vacíos se ignoran y un canal puede
+funcionar solo con destinos por zona, sin destino general. En email cada grupo recibe su
+propio correo, de modo que nadie ve las direcciones de otro grupo.
+`python -m forestalert test-notify` (o «Enviar un mensaje de prueba» en Actions) prueba el
+destino general y cada destino por zona por separado.
 
 ## Paso 3 – Definir sus áreas
 
@@ -330,6 +414,8 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
    y cree los secretos que vaya a usar: `FIRMS_MAP_KEY`, `GFW_API_KEY`, `TELEGRAM_BOT_TOKEN`,
    `TELEGRAM_CHAT_ID`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`,
    `ALERT_EMAILS`, `NTFY_TOPIC` (y `NTFY_TOKEN` si su tema está protegido).
+   Opcionales: los destinos por zona (`TELEGRAM_CHAT_ID_PRIORITARIA`, `_INTERMEDIA`, `_BAJA`,
+   y lo mismo con `ALERT_EMAILS_` y `NTFY_TOPIC_`) y `HEALTHCHECK_URL` (ver abajo).
    Opcional: en *Variables*, `FORESTALERT_TZ`.
 2. Suba su `config.yaml` (no contiene secretos).
 3. *Settings → Pages → Source: GitHub Actions* para publicar la página del mapa.
@@ -339,6 +425,27 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
    comprobar dispositivo, email y Telegram; la página de la ejecución muestra un resumen de
    qué canales están configurados. Después se ejecuta solo cada hora y actualiza el mapa en
    `https://<usuario>.github.io/<repositorio>/`.
+
+### Vigilancia externa con healthchecks.io (recomendada, gratis)
+
+Si el workflow deja de ejecutarse (GitHub lo desactiva tras 60 días sin actividad, se agota
+la cuota de minutos o falla una clave), ForestAlert no puede avisarlo por sí mismo. Un
+servicio externo sí: espera una señal en cada ejecución y avisa cuando no llega.
+
+1. Cree una cuenta en <https://healthchecks.io>. El plan gratuito *Hobbyist* vigila hasta
+   20 trabajos.
+2. **Add Check**. En *Period* ponga **1 hour** (el workflow corre cada hora) y en *Grace
+   Time* **1 hour**: GitHub a veces retrasa las ejecuciones programadas cuando tiene mucha
+   carga, y así no hay falsas alarmas.
+3. Copie la *ping URL* (`https://hc-ping.com/…`) y guárdela como secreto `HEALTHCHECK_URL`.
+4. En *Integrations* elija cómo quiere el aviso: el email de la cuenta ya viene activado, y
+   puede añadir Telegram u otros.
+
+Cada ejecución avisa al empezar y al terminar con su código de salida. healthchecks.io
+alerta si no llega la señal a tiempo, si una ejecución falla (por ejemplo, código 2 cuando
+no se pudo entregar un aviso) o si empezó y no terminó. Con `--dry-run` no se envía nada, y
+si `HEALTHCHECK_URL` no está definido no se hace ninguna llamada. Si healthchecks.io no
+responde, la ejecución sigue igual: cada señal espera como mucho 10 s y se intenta dos veces.
 
 Notas: en repositorios **privados** el plan gratuito incluye 2 000 min/mes (cada ejecución
 tarda ~1 min → ~720 min/mes); en **públicos** es ilimitado. GitHub **desactiva los
@@ -380,7 +487,11 @@ python -m pytest -q
 
 Las pruebas simulan las respuestas de FIRMS, GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
-reintentos de envío y troceado de mensajes.
+reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
+valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
+se prueban las reglas de la verificación en el navegador; si hay un Postgres local
+accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
+incluidas las de las fotos.
 
 ---
 
@@ -394,7 +505,14 @@ reintentos de envío y troceado de mensajes.
   Las alertas de confianza baja/nominal pueden ser falsas y confirmarse más tarde.
 - **El índice de Fosberg es solo meteorológico**: no tiene en cuenta la sequedad del
   combustible ni la sequía acumulada. Indica condiciones favorables a la propagación, no
-  la presencia de fuego. Para Europa, el FWI de EFFIS es una referencia más completa.
+  la presencia de fuego. El FWI canadiense del mapa sí acumula la sequedad, pero sus
+  clases son las de EFFIS para Europa y no están calibradas para los ecosistemas de Costa
+  Rica; tampoco hay datos de combustible ni de humedad del suelo medidos aquí.
+- **Archivo de días pasados**: se conserva en la caché de GitHub Actions y se copia en la
+  página publicada. Si GitHub borra la caché (7 días sin usarla), el siguiente ciclo
+  recupera los días desde la página. Los días anteriores a esta versión no existen.
+- **Imagen satelital del día**: es la que NASA publica en GIBS, con resolución de 375 m
+  (VIIRS) o 250 m (MODIS); muestra humo y nubes, no la cicatriz de un incendio pequeño.
 - **Cuota de Open-Meteo por IP**: el límite gratuito es por dirección IP, y los servidores de
   GitHub Actions se comparten con otros usuarios. Si otro usuario agotó la cuota de esa IP,
   Open-Meteo responde 429 ("Daily API request limit exceeded"); la app usa entonces el último
@@ -447,7 +565,12 @@ Se pueden añadir como nuevas fuentes en `forestalert/sources/` siguiendo la int
 forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
   sources/gfw.py          Global Forest Watch Data API
-  sources/fireweather.py  rejilla de pronóstico Open-Meteo + índice de Fosberg
+  sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
+  indices.py              Fosberg, Chandler y FWI canadiense, con sus clases
+  history.py              archivo de días pasados para el mapa
+  exports.py              descargas CSV, GeoJSON y KML
+  healthcheck.py          señales a healthchecks.io
+  satif.py                registro de las clases del SATIF y ajuste de cortes
   ajustes.py              ajustes sencillos (ajustes.yaml): validación y aplicación
   dashboard.py            datos y capas de la página web
   notifiers/__init__.py   Dispositivo (ntfy), email y Telegram
@@ -460,7 +583,9 @@ forestalert/
 .github/workflows/        ejecución programada gratuita
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
-site/                     página web (HTML/CSS/JS; Leaflet 1.9.4 y js-yaml 4.1.0 en site/vendor/)
+site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
+site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
+supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
 areas/cr-limite-terrestre-ign.geojson límite terrestre IGN 1:5000 (zona baja)

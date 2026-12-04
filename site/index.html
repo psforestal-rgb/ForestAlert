@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>ForestAlert · Mapa de alertas</title>
-  <meta name="description" content="Incendios (NASA FIRMS), deforestación (Global Forest Watch) y pronóstico de riesgo de incendio (Open-Meteo).">
+  <meta name="description" content="Incendios (NASA FIRMS), deforestación (Global Forest Watch) y riesgo meteorológico de incendio (Open-Meteo: Fosberg, Chandler y FWI canadiense).">
   <meta name="theme-color" content="#1b6e45" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#121614" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
@@ -100,8 +100,15 @@
         <p id="act-criteria" class="hint"></p>
       </section>
 
-      <!-- MAPA: fondo, capas, filtros, estado -->
+      <!-- MAPA: fecha, fondo, capas, filtros, estado -->
       <section class="tabpanel" data-panel="mapa" role="tabpanel">
+        <div class="day-box">
+          <label>Fecha que se muestra
+            <select class="day-select" aria-describedby="day-hint-mapa"></select>
+          </label>
+          <p id="day-hint-mapa" class="hint day-hint"></p>
+        </div>
+
         <h2>Mapa de fondo</h2>
         <div id="basemaps" class="radio-list"></div>
 
@@ -145,23 +152,34 @@
           <li><b>Incendios</b>: focos de calor de NASA FIRMS (VIIRS 375 m, MODIS 1 km). Pueden ser quemas agrícolas, industria o falsos positivos: verificar en campo.</li>
           <li><b>Deforestación</b>: alertas integradas y DIST-ALERT de Global Forest Watch; la fecha es la de detección satelital y se publican con días de retraso.</li>
           <li><b>Riesgo</b>: índice meteorológico de Fosberg (FFWI) con el pronóstico de Open-Meteo. Indica condiciones favorables a la propagación, no un incendio.</li>
+          <li><b>Índices de referencia</b> (pestaña Riesgo): Chandler (CBI) y el FWI canadiense, con la misma meteorología. Sus clases son las publicadas para esos índices (EE. UU. y Europa), no calibradas para Costa Rica, y no cambian los avisos.</li>
+          <li><b>Satélite del día</b>: imagen VIIRS de NASA GIBS (375 m), útil para ver humo y nubes. Puede faltar si el satélite aún no pasó.</li>
           <li>Coordenadas CRTM05 (EPSG:5367) y ASP calculadas con las capas oficiales (SINAC 2023, IGN). Los polígonos del mapa están simplificados solo para dibujarlos.</li>
           <li><a id="download-json" href="data/alertas.json" download>Descargar los datos (JSON)</a></li>
+          <li class="downloads" hidden></li>
         </ul>
       </section>
 
       <!-- INCENDIOS -->
       <section class="tabpanel" data-panel="incendios" role="tabpanel" hidden>
+        <div class="near-row">
+          <button id="near-btn" class="btn primary" type="button">📍 Cerca de mí</button>
+          <label class="compact">Radio
+            <select id="near-km" aria-label="Radio de búsqueda"></select>
+          </label>
+        </div>
         <div class="list-head">
           <p id="fires-summary" class="muted"></p>
           <label class="compact">Orden
             <select id="fires-sort">
               <option value="reciente">más recientes</option>
+              <option value="distancia">más cercanos a mí</option>
               <option value="nivel">nivel de prioridad</option>
               <option value="frp">mayor FRP</option>
             </select>
           </label>
         </div>
+        <p class="downloads hint" hidden></p>
         <fieldset id="v-filter-incendios" class="inline v-filter" hidden>
           <legend>Estado de verificación</legend>
           <div class="check-row" data-v-filter></div>
@@ -186,7 +204,22 @@
 
       <!-- RIESGO -->
       <section class="tabpanel" data-panel="riesgo" role="tabpanel" hidden>
+        <div class="day-box">
+          <label>Fecha
+            <select class="day-select" aria-describedby="day-hint-riesgo"></select>
+          </label>
+          <p id="day-hint-riesgo" class="hint day-hint"></p>
+        </div>
         <p id="risk-info" class="muted"></p>
+        <div class="grid2">
+          <label>Índice
+            <select id="risk-index"></select>
+          </label>
+          <label>Hora
+            <select id="risk-hour"></select>
+          </label>
+        </div>
+        <p id="risk-index-note" class="hint"></p>
         <div id="risk-days" class="day-strip" role="group" aria-label="Día del pronóstico"></div>
         <h2>Por nivel (día seleccionado)</h2>
         <table class="table" id="risk-levels"></table>
@@ -318,6 +351,24 @@
     </button>
   </nav>
 
+  <div id="share-modal" class="v-modal" hidden>
+    <div class="v-backdrop" data-share-close></div>
+    <div class="v-dialog" role="dialog" aria-modal="true" aria-labelledby="share-title">
+      <div class="v-head">
+        <h2 id="share-title">Compartir el foco</h2>
+        <button type="button" class="v-btn ghost" data-share-close>Cerrar</button>
+      </div>
+      <label class="v-field">Texto para enviar
+        <textarea id="share-text" rows="8" readonly></textarea>
+      </label>
+      <div class="v-actions">
+        <a id="share-wa" class="v-btn primary" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <button id="share-copy" type="button" class="v-btn">Copiar el texto</button>
+      </div>
+      <p id="share-msg" class="v-msg" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+
   <div id="v-modal" class="v-modal" hidden>
     <div class="v-backdrop" data-v-close></div>
     <div class="v-dialog" role="dialog" aria-modal="true" aria-labelledby="v-title">
@@ -332,7 +383,6 @@
   <script src="supabase-config.js"></script>
   <script src="verificacion.js"></script>
   <script src="vendor/leaflet.js"></script>
-  <script src="vendor/js-yaml.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

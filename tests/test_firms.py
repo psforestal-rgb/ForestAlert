@@ -147,3 +147,56 @@ def test_parse_csv_bbox_filter():
     assert len(parse_csv(text, "VIIRS_NOAA20_NRT")) == 2
     kept = parse_csv(text, "VIIRS_NOAA20_NRT", (-86.5, 7.5, -82.0, 11.75))
     assert [(e.lat, e.lon) for e in kept] == [(9.9, -84.0)]
+
+
+# ------------------------------------------------------------------ frescura
+from datetime import date, datetime, timezone  # noqa: E402
+
+from forestalert.sources.firms import parse_availability  # noqa: E402
+
+
+def test_parse_availability_both_formats():
+    by_product = "data_id,min_date,max_date\nMODIS_NRT,2026-10-01,2026-12-04\nVIIRS_NOAA20_NRT,2026-10-01,2026-12-01\n"
+    assert parse_availability(by_product) == {"MODIS_NRT": date(2026, 12, 4), "VIIRS_NOAA20_NRT": date(2026, 12, 1)}
+    by_date = ("sensor,date,sp,nrt\nMODIS_NRT,2026-12-03,false,true\nMODIS_NRT,2026-12-04,false,true\n"
+               "MODIS_SP,2026-12-02,true,false\nVIIRS_SNPP_NRT,2026-12-05,false,false\n")
+    out = parse_availability(by_date)
+    assert out["MODIS_NRT"] == date(2026, 12, 4) and "VIIRS_SNPP_NRT" not in out
+    with pytest.raises(ValueError):
+        parse_availability("Invalid MAP_KEY.")
+
+
+def test_public_freshness_uses_global_latest(fake_http):
+    # El último dato del archivo global (5,0, 5,0 a las 17:12) está fuera del área, pero cuenta.
+    http = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/"): FakeResponse(text=VIIRS_CSV)})
+    now = datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc)
+    src = FirmsSource({"products": ["VIIRS_NOAA20_NRT"]}, http, now=now)
+    src.fetch(area())
+    f = src.freshness()["VIIRS_NOAA20_NRT"]
+    assert f["estado"] == "ok" and f["ultimo"] == "2026-12-02T17:12Z" and f["tipo"] == "hora"
+    late = FirmsSource({"products": ["VIIRS_NOAA20_NRT"]}, http, now=datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc))
+    late.fetch(area())
+    assert late.freshness()["VIIRS_NOAA20_NRT"]["estado"] == "atrasado"
+    # Archivo global vacío (solo cabecera): el producto no publica
+    empty = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/"):
+                       FakeResponse(text=VIIRS_CSV.splitlines()[0] + "\n")})
+    e = FirmsSource({"products": ["VIIRS_NOAA20_NRT"]}, empty, now=now)
+    e.fetch(area())
+    assert e.freshness()["VIIRS_NOAA20_NRT"]["estado"] == "atrasado"
+
+
+def test_keyed_freshness_uses_availability(fake_http):
+    http = fake_http({
+        ("GET", "https://firms.modaps.eosdis.nasa.gov/api/data_availability/csv/KEY/ALL"):
+            FakeResponse(text="data_id,min_date,max_date\nMODIS_NRT,2026-10-01,2026-12-04\nVIIRS_NOAA20_NRT,2026-10-01,2026-12-01\n"),
+    })
+    src = FirmsSource({"map_key": "KEY", "products": ["VIIRS_NOAA20_NRT", "MODIS_NRT", "VIIRS_NOAA21_NRT"]}, http,
+                      now=datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc))
+    f = src.freshness()
+    assert f["MODIS_NRT"]["estado"] == "ok" and f["VIIRS_NOAA20_NRT"]["estado"] == "atrasado"
+    assert f["VIIRS_NOAA21_NRT"]["estado"] == "desconocido"
+    src.freshness()
+    assert len(http.calls) == 1  # una consulta por ejecución
+    down = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/api/data_availability/"): FakeResponse(status=503, text="x")})
+    s2 = FirmsSource({"map_key": "KEY", "products": ["MODIS_NRT"]}, down)
+    assert s2.freshness()["MODIS_NRT"]["estado"] == "desconocido"

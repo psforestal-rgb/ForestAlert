@@ -1,4 +1,11 @@
-"""Canales de notificación."""
+"""Canales de notificación.
+
+Cada canal tiene un destino general (recibe todos los niveles) y, opcionalmente,
+destinos propios por zona de prioridad en `por_nivel` (PRIORITARIA, INTERMEDIA,
+BAJA). Un mensaje de un área con nivel va al destino general y al de su nivel; así
+cada persona se suscribe solo a la zona que le interesa. Los avisos del sistema
+(sin área, p. ej. un satélite sin datos) van solo a los destinos generales.
+"""
 
 from __future__ import annotations
 
@@ -46,10 +53,66 @@ def _list(value: Any) -> list[str]:
     return [p.strip() for p in str(value).split(",") if p.strip()]
 
 
+LEVELS = ("PRIORITARIA", "INTERMEDIA", "BAJA")
+
+
+def _por_nivel(cfg: dict[str, Any], channel: str) -> dict[str, list[str]]:
+    """Destinos por nivel: {"PRIORITARIA": [...], ...}; los vacíos se omiten."""
+    raw = cfg.get("por_nivel") or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{channel}.por_nivel debe ser un mapa nivel -> destino")
+    out: dict[str, list[str]] = {}
+    for level, value in raw.items():
+        lv = str(level).strip().upper()
+        if lv not in LEVELS:
+            raise ValueError(f"{channel}.por_nivel: nivel desconocido {level!r}; opciones: {', '.join(LEVELS)}")
+        dest = _list(value)
+        if dest:
+            out[lv] = dest
+    return out
+
+
+def _unique(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    return [x for x in items if not (x in seen or seen.add(x))]
+
+
 class Notifier:
     name = "base"
+    default: list[str] = []
+    por_nivel: dict[str, list[str]] = {}
 
-    def send(self, msg: Message) -> None:  # pragma: no cover - interfaz
+    def targets(self, level: str | None, include_default: bool = True) -> list[list[str]]:
+        """Grupos de destinos para un mensaje: el general y el del nivel (sin repetir).
+
+        Cada grupo se envía por separado, para que, por ejemplo, un correo de un nivel no
+        muestre las direcciones del grupo general.
+        """
+        groups: list[list[str]] = []
+        used: set[str] = set()
+        if include_default and self.default:
+            groups.append(list(self.default))
+            used.update(self.default)
+        extra = [d for d in self.por_nivel.get(str(level or "").upper(), []) if d not in used]
+        if extra:
+            groups.append(extra)
+        return groups
+
+    def levels(self) -> list[str]:
+        return [lv for lv in LEVELS if lv in self.por_nivel]
+
+    def send(self, msg: Message, level: str | None = None, include_default: bool = True) -> None:
+        """Envía a cada grupo de destinos; si alguno falla, sigue con los demás y lo informa al final."""
+        errors: list[str] = []
+        for group in self.targets(level, include_default):
+            try:
+                self.send_to(msg, group)
+            except Exception as exc:  # noqa: BLE001 - se informa tras intentar todos los grupos
+                errors.append(str(exc))
+        if errors:
+            raise RuntimeError("; ".join(errors))
+
+    def send_to(self, msg: Message, group: list[str]) -> None:  # pragma: no cover - interfaz
         raise NotImplementedError
 
 
@@ -61,14 +124,16 @@ class TelegramNotifier(Notifier):
         self.http = http
         self.token = (cfg.get("bot_token") or "").strip()
         self.chat_ids = _list(cfg.get("chat_id"))
-        if not self.token or not self.chat_ids:
-            raise ValueError("telegram necesita bot_token y chat_id")
+        self.default = self.chat_ids
+        self.por_nivel = _por_nivel(cfg, "telegram")
+        if not self.token or not (self.chat_ids or self.por_nivel):
+            raise ValueError("telegram necesita bot_token y chat_id (o chat_id por nivel en por_nivel)")
 
-    def send(self, msg: Message) -> None:
+    def send_to(self, msg: Message, group: list[str]) -> None:
         # Se trocea el texto plano y se escapa cada trozo, para no partir entidades HTML.
         title, body = msg.title, "\n".join(msg.lines)
         parts = split_text(body, self.LIMIT - len(title) - 20)
-        for chat in self.chat_ids:
+        for chat in _unique(group):
             for i, part in enumerate(parts):
                 head = title if i == 0 else f"{title} ({i + 1}/{len(parts)})"
                 text = f"<b>{html.escape(head)}</b>\n\n{html.escape(part)}"
@@ -97,15 +162,17 @@ class EmailNotifier(Notifier):
         self.password = cfg.get("password") or ""
         self.sender = (cfg.get("from") or self.user).strip()
         self.to = _list(cfg.get("to"))
+        self.default = self.to
+        self.por_nivel = _por_nivel(cfg, "email")
         self.use_ssl = as_bool(cfg.get("ssl"), self.port == 465)
-        if not self.host or not self.sender or not self.to:
-            raise ValueError("email necesita smtp_host, from/username y to")
+        if not self.host or not self.sender or not (self.to or self.por_nivel):
+            raise ValueError("email necesita smtp_host, from/username y to (o destinatarios por nivel en por_nivel)")
 
-    def send(self, msg: Message) -> None:
+    def send_to(self, msg: Message, group: list[str]) -> None:
         em = EmailMessage()
         em["Subject"] = f"[ForestAlert] {msg.title}"
         em["From"] = self.sender
-        em["To"] = ", ".join(self.to)
+        em["To"] = ", ".join(_unique(group))
         em.set_content(msg.plain())
         ctx = ssl.create_default_context()
         if self.use_ssl:
@@ -130,24 +197,27 @@ class NtfyNotifier(Notifier):
         self.server = (cfg.get("server") or "https://ntfy.sh").rstrip("/")
         self.topic = (cfg.get("topic") or "").strip()
         self.token = (cfg.get("token") or "").strip()
-        if not self.topic:
-            raise ValueError("ntfy necesita topic")
+        self.default = [self.topic] if self.topic else []
+        self.por_nivel = _por_nivel(cfg, "ntfy")
+        if not (self.topic or self.por_nivel):
+            raise ValueError("ntfy necesita topic (o temas por nivel en por_nivel)")
 
-    def send(self, msg: Message) -> None:
+    def send_to(self, msg: Message, group: list[str]) -> None:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        for part in split_text("\n".join(msg.lines), 3500):
-            r = self.http.post(
-                self.server,
-                json={
-                    "topic": self.topic,
-                    "title": msg.title,
-                    "message": part,
-                    "priority": self.PRIORITY.get(msg.severity, 3),
-                },
-                headers=headers,
-            )
-            if r.status_code != 200:
-                raise RuntimeError(f"ntfy: HTTP {r.status_code} {r.text[:200]}")
+        for topic in _unique(group):
+            for part in split_text("\n".join(msg.lines), 3500):
+                r = self.http.post(
+                    self.server,
+                    json={
+                        "topic": topic,
+                        "title": msg.title,
+                        "message": part,
+                        "priority": self.PRIORITY.get(msg.severity, 3),
+                    },
+                    headers=headers,
+                )
+                if r.status_code != 200:
+                    raise RuntimeError(f"ntfy: HTTP {r.status_code} {r.text[:200]}")
 
 
 REGISTRY = {

@@ -48,3 +48,13 @@ class FakeHttp:
 @pytest.fixture
 def fake_http():
     return FakeHttp
+
+
+@pytest.fixture(autouse=True)
+def _no_pages_recovery(monkeypatch):
+    """Las pruebas no deben descargar el historial publicado en GitHub Pages."""
+    import forestalert.history as history
+    import forestalert.satif as satif
+
+    monkeypatch.setattr(history, "recover_from_pages", lambda *a, **k: 0)
+    monkeypatch.setattr(satif, "recover_from_pages", lambda *a, **k: 0)

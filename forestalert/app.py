@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from .messages import Formatter
 from .models import Event, Message
 from .notifiers import Notifier, build_notifiers
 from .protected import ProtectedAreas
+from .satif import SatifRecorder
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
@@ -36,6 +38,7 @@ class RunReport:
     source_errors: list[str] = field(default_factory=list)
     delivery_errors: list[str] = field(default_factory=list)
     site_error: str | None = None
+    satif: dict[str, Any] | None = None  # resumen del registro del SATIF (no afecta a la salida)
 
     @property
     def exit_code(self) -> int:
@@ -68,6 +71,7 @@ def build_sources(cfg: Config, http: Http) -> list[Any]:
 class App:
     def __init__(self, cfg: Config, http: Http | None = None, sources=None, notifiers=None) -> None:
         self.cfg = cfg
+        self.clock = None  # pruebas: función que devuelve el "ahora" (UTC) del historial
         self.http = http or Http()
         self.sources = sources if sources is not None else build_sources(cfg, self.http)
         self.notifiers: dict[str, Notifier] = (
@@ -83,6 +87,9 @@ class App:
         )
         self.cluster_km = float(cfg.raw.get("cluster_km", 2.0))
         self.notify_errors = as_bool(cfg.raw.get("notify_errors"), True)
+        # Registro del SATIF: con su propia sesión, que falla pronto (no retrasa la ejecución).
+        self.satif = SatifRecorder(cfg.raw.get("satif") or {}, Http(timeout=30, retries=1) if http is None else self.http,
+                                   cfg.state_file.parent / "satif")
         region = self._region()
         for src in self.sources:
             if hasattr(src, "set_region"):
@@ -122,10 +129,11 @@ class App:
                 log.warning("El área %s no tiene canales activos de %s", area.id, area.channels)
                 print("\n" + "=" * 60 + "\n" + msg.plain())
                 return True
+        level = area.level if area is not None else None
         ok = False
         for name, notifier in targets.items():
             try:
-                notifier.send(msg)
+                notifier.send(msg, level=level)
                 ok = True
                 log.info("Enviado por %s: %s (%s)", name, msg.title, msg.area_id)
             except Exception as exc:  # noqa: BLE001
@@ -177,12 +185,30 @@ class App:
             # Primero las áreas de mayor prioridad (1 = máxima).
             for area in sorted(self.cfg.areas, key=lambda a: a.priority):
                 self._run_area(area, state, report, dry_run, builder)
+            self._system_notices(state, report, dry_run, builder)
         finally:
             if not dry_run:
                 state.save()
         if builder is not None:
-            self._write_site(builder, site_dir, report)
+            self._write_site(builder, site_dir, report, persist=not dry_run)
+        if not dry_run:
+            self._record_satif(report, site_dir)
         return report
+
+    def _record_satif(self, report: RunReport, site_dir: Path | None) -> None:
+        """Lee las clases del SATIF y las guarda junto al FWI propio. Nunca afecta a los avisos."""
+        if not self.satif.enabled:
+            return
+        fw = next((s for s in self.sources if getattr(s, "name", None) == "fire_weather"), None)
+        try:
+            now = self.clock() if self.clock else None
+            report.satif = self.satif.record(fw, self.cfg.timezone, now=now,
+                                             repo_name=os.environ.get("GITHUB_REPOSITORY"), site_dir=site_dir)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Registro SATIF")
+            report.satif = {"estado": "error", "errores": [f"SATIF: {exc}"]}
+        for e in (report.satif or {}).get("errores") or []:
+            log.warning("%s", e)
 
     def build_site(self, site_dir: Path) -> RunReport:
         """Solo la página (sin alertas ni estado): útil para verla en local."""
@@ -190,16 +216,16 @@ class App:
         self._begin_run(dry_run=True)
         builder = DashboardBuilder(self)
         builder.collect_fires()
-        self._write_site(builder, site_dir, report)
+        self._write_site(builder, site_dir, report, persist=False)
         return report
 
-    def _write_site(self, builder: DashboardBuilder, site_dir: Path, report: RunReport) -> None:
+    def _write_site(self, builder: DashboardBuilder, site_dir: Path, report: RunReport, persist: bool = True) -> None:
         try:
             builder.collect_deforestation()
             static = self.cfg.raw.get("site_static") or "site"
             static_dir = Path(static) if Path(static).is_absolute() else self.cfg.base_dir / static
             copy_static(static_dir, site_dir)
-            write_site(builder, site_dir)
+            write_site(builder, site_dir, history_dir=self.cfg.state_file.parent / "historial", persist=persist)
         except Exception as exc:  # noqa: BLE001 - las alertas ya se procesaron
             log.exception("No se pudo generar la página web")
             report.site_error = str(exc)
@@ -273,6 +299,35 @@ class App:
                 if self.deliver(area, self.fmt.error_message(area.id, area_errors), report, dry_run):
                     state.mark([day_key])
 
+    def _system_notices(
+        self, state: State, report: RunReport, dry_run: bool, builder: DashboardBuilder | None = None
+    ) -> None:
+        """Avisos de todo el sistema (no de un área): un satélite de FIRMS que no publica.
+
+        Se envían una vez al día por producto a los destinos generales de cada canal,
+        para no confundir "no hay focos" con "el satélite no está publicando".
+        """
+        firms = next((s for s in self.sources if s.name == "firms"), None)
+        if firms is None or not hasattr(firms, "freshness"):
+            return
+        try:
+            fresh = firms.freshness()
+        except Exception as exc:  # noqa: BLE001 - informativo
+            log.warning("No se pudo comprobar la frescura de FIRMS: %s", exc)
+            return
+        if builder is not None:
+            builder.firms_freshness = fresh
+        late = {p: info for p, info in fresh.items() if info.get("estado") == "atrasado"}
+        if not late or not self.notify_errors:
+            return
+        today = datetime.now(timezone.utc).date().isoformat()
+        pending = [p for p in late if not state.is_seen(f"aviso:firms-atrasado:{p}:{today}")]
+        if not pending:
+            return
+        msg = self.fmt.stale_firms_message({p: late[p] for p in pending})
+        if self.deliver(None, msg, report, dry_run) and not dry_run:
+            state.mark([f"aviso:firms-atrasado:{p}:{today}" for p in pending])
+
     def _drop_owned_by_higher_priority(self, area: Area, source_name: str, events: list[Event]) -> list[Event]:
         """Con exclusive_areas, una detección se avisa solo en el área de mayor
         prioridad que la contiene (y que vigila esa misma fuente), para que un
@@ -287,17 +342,23 @@ class App:
             return events
         return [e for e in events if not any(h.contains(e.lat, e.lon) for h in higher)]
 
-    def loop(self, interval_s: int) -> None:
+    def loop(self, interval_s: int, healthcheck_url: str | None = None) -> None:
+        from . import healthcheck  # importación local: evita un ciclo con cli
+
         interval_s = max(300, int(interval_s))
         log.info("Modo continuo: cada %d s", interval_s)
         while True:
             started = time.monotonic()
+            healthcheck.ping(healthcheck_url, "start")
             try:
                 rep = self.run_once()
                 log.info(
                     "Ciclo terminado: %d eventos nuevos, %d mensajes, %d errores de fuente, %d de envío",
                     rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
                 )
-            except Exception:  # noqa: BLE001
+                healthcheck.ping(healthcheck_url, str(rep.exit_code),
+                                 f"{rep.new_events} eventos nuevos, {rep.messages_sent} mensajes")
+            except Exception as exc:  # noqa: BLE001
                 log.exception("Error inesperado en el ciclo; se reintentará")
+                healthcheck.ping(healthcheck_url, "fail", f"{type(exc).__name__}: {exc}")
             time.sleep(max(30, interval_s - (time.monotonic() - started)))

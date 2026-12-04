@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import healthcheck
 from .app import App, build_sources
 from .config import load_config
 from .http import Http
@@ -37,9 +38,38 @@ def _setup_logging(verbose: bool) -> None:
     )
 
 
+def _healthcheck_url(cfg) -> str | None:
+    return os.environ.get("HEALTHCHECK_URL") or (cfg.raw.get("healthcheck_url") or None)
+
+
+def run_report_text(rep) -> str:
+    lines = [
+        f"ForestAlert {__version__}: {rep.new_events} eventos nuevos, {rep.messages_sent} mensajes, "
+        f"{len(rep.source_errors)} errores de fuente, {len(rep.delivery_errors)} errores de envío.",
+    ]
+    lines += [f"- {e}" for e in (rep.delivery_errors + rep.source_errors)[:20]]
+    if rep.site_error:
+        lines.append(f"- Página web: {rep.site_error}")
+    sat = getattr(rep, "satif", None)
+    if sat and sat.get("estado") not in (None, "desactivado"):
+        horas = ", ".join(f"{h} h" for h in sorted(sat.get("horas") or {}))
+        lines.append(f"- Registro SATIF: {sat.get('estado')}"
+                     + (f" ({horas} leídas; {sat.get('dias')} días registrados)" if horas else ""))
+        lines += [f"  {e}" for e in (sat.get("errores") or [])[:3]]
+    return "\n".join(lines)
+
+
 def cmd_run(args) -> int:
-    app = App(load_config(args.config))
-    rep = app.run_once(dry_run=args.dry_run, site_dir=Path(args.site) if args.site else None)
+    cfg = load_config(args.config)
+    # En simulación no se avisa a la vigilancia: no es una ejecución real.
+    hc = None if args.dry_run else _healthcheck_url(cfg)
+    healthcheck.ping(hc, "start")
+    try:
+        app = App(cfg)
+        rep = app.run_once(dry_run=args.dry_run, site_dir=Path(args.site) if args.site else None)
+    except BaseException as exc:
+        healthcheck.ping(hc, "fail", f"ForestAlert se interrumpió: {type(exc).__name__}: {exc}")
+        raise
     logging.info(
         "Fin: %d eventos nuevos, %d mensajes enviados, %d errores de fuente, %d errores de envío",
         rep.new_events, rep.messages_sent, len(rep.source_errors), len(rep.delivery_errors),
@@ -48,6 +78,7 @@ def cmd_run(args) -> int:
         logging.warning("  %s", e)
     if rep.site_error:
         logging.error("Página web: %s", rep.site_error)
+    healthcheck.ping(hc, str(rep.exit_code), run_report_text(rep))
     return rep.exit_code
 
 
@@ -61,7 +92,8 @@ def cmd_site(args) -> int:
 
 
 def cmd_loop(args) -> int:
-    App(load_config(args.config)).loop(args.interval)
+    cfg = load_config(args.config)
+    App(cfg).loop(args.interval, healthcheck_url=_healthcheck_url(cfg))
     return 0
 
 
@@ -113,13 +145,39 @@ def cmd_test_notify(args) -> int:
     )
     rc = 0
     for name, n in notifiers.items():
-        try:
-            n.send(msg)
-            print(f"{name}: OK")
-        except Exception as exc:  # noqa: BLE001
-            print(f"{name}: ERROR {exc}")
-            rc = 1
+        # Destino general y, por separado, el de cada zona de prioridad configurada.
+        checks = [(None, msg, True)] if n.default else []
+        for level in n.levels():
+            lm = Message(title=f"{msg.title} · {level}", lines=msg.lines + [f"Destino de la zona {level}."],
+                         area_id="test")
+            checks.append((level, lm, False))
+        for level, m, include_default in checks:
+            label = f"{name} ({level})" if level else name
+            try:
+                n.send(m, level=level, include_default=include_default)
+                print(f"{label}: OK")
+            except Exception as exc:  # noqa: BLE001
+                print(f"{label}: ERROR {exc}")
+                rc = 1
     return rc
+
+
+def cmd_satif(args) -> int:
+    from datetime import date
+
+    from . import satif
+
+    cfg = load_config(args.config)
+    folder = Path(args.dir) if args.dir else cfg.state_file.parent / "satif"
+    hours = (6, 12, 18) if args.hora == "todas" else (int(args.hora),)
+    text = satif.report(
+        folder, index=args.indice, hours=hours,
+        desde=date.fromisoformat(args.desde) if args.desde else None,
+        hasta=date.fromisoformat(args.hasta) if args.hasta else None,
+        nivel=args.nivel, rounds=args.remuestreos, balanced=not args.sin_equilibrar,
+    )
+    print(text)
+    return 0
 
 
 def cmd_gfw_key(args) -> int:
@@ -150,6 +208,17 @@ def main(argv: list[str] | None = None) -> int:
     lp.set_defaults(func=cmd_loop)
     sub.add_parser("check", help="Valida configuración y claves").set_defaults(func=cmd_check)
     sub.add_parser("test-notify", help="Mensaje de prueba").set_defaults(func=cmd_test_notify)
+    sa = sub.add_parser("satif-ajuste", help="Compara el registro del SATIF con el FWI propio y propone cortes")
+    sa.add_argument("--dir", help="Carpeta del registro (por defecto state/satif junto al estado)")
+    sa.add_argument("--indice", default="fwi", choices=["fwi", "fwi_diario", "isi", "bui", "ffmc", "ffwi", "cbi"],
+                    help="Valor propio que se compara (por defecto el FWI de la misma hora)")
+    sa.add_argument("--hora", default="todas", choices=["6", "12", "18", "todas"])
+    sa.add_argument("--desde", metavar="AAAA-MM-DD")
+    sa.add_argument("--hasta", metavar="AAAA-MM-DD")
+    sa.add_argument("--nivel", choices=["PRIORITARIA", "INTERMEDIA", "BAJA"], help="Solo puntos de ese nivel")
+    sa.add_argument("--remuestreos", type=int, default=200, help="Remuestreos por días para el intervalo (0 = ninguno)")
+    sa.add_argument("--sin-equilibrar", action="store_true", help="Que pese más la clase con más casos")
+    sa.set_defaults(func=cmd_satif)
     g = sub.add_parser("gfw-key", help="Crea una API key de GFW")
     g.add_argument("--alias", default="forestalert")
     g.set_defaults(func=cmd_gfw_key)

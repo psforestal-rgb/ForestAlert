@@ -295,3 +295,134 @@ def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
     assert written["deforestacion"]["zonas"] == [{"id": 0}]
     assert saved["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
     assert saved["fuentes"]["gfw"]["estado"] == "error"
+
+
+# ------------------------------------------------------ descargas e historial
+import csv as _csv  # noqa: E402
+import io as _io  # noqa: E402
+
+from forestalert import history as hist_mod  # noqa: E402
+from forestalert.history import recover_from_pages as real_recover  # noqa: E402
+
+NOW_H = datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)  # 09:00 en Costa Rica
+
+
+def _app(tmp_path, fires, fw=None):
+    cfg = make_cfg(tmp_path)
+    sources = [FakeFirms(fires)] + ([fw] if fw else [])
+    app = App(cfg, sources=sources, notifiers={"rec": RecNotifier()})
+    app.clock = lambda: NOW_H
+    return app
+
+
+def test_downloads_csv_geojson_kml(tmp_path):
+    fires = [fire("f1", 9.70, -83.70, 10, frp=12.0), fire("f3", 10.60, -85.40, 15)]
+    app = _app(tmp_path, fires)
+    app.run_once(site_dir=tmp_path / "_site")
+    out = tmp_path / "_site"
+    data = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert data["descargas"]["focos"] == 2
+    raw = (out / "data" / "descargas" / "focos.csv").read_text(encoding="utf-8")
+    assert raw.startswith("﻿")
+    rows = list(_csv.DictReader(_io.StringIO(raw.lstrip("﻿"))))
+    assert len(rows) == 2 and rows[0]["fecha_local"].endswith("-06:00")
+    assert {r["nivel"] for r in rows} == {"PRIORITARIA", "BAJA"} and rows[0]["confianza"] == "alta"
+    gj = json.loads((out / "data" / "descargas" / "focos.geojson").read_text(encoding="utf-8"))
+    assert len(gj["features"]) == 2 and gj["features"][0]["geometry"]["type"] == "Point"
+    kml = (out / "data" / "descargas" / "focos.kml").read_text(encoding="utf-8")
+    assert kml.count("<Placemark>") == 2 and "<coordinates>-83.7,9.7,0</coordinates>" in kml
+
+
+def test_history_accumulates_dedupes_and_prunes(tmp_path):
+    state_hist = tmp_path / "state" / "historial"
+    # Un día viejo, fuera de la retención de 90 días: se borra
+    state_hist.mkdir(parents=True)
+    (state_hist / "2026-01-01.json").write_text(json.dumps({"version": 1, "fecha": "2026-01-01",
+                                                             "incendios": {"puntos": [], "focos": []}, "riesgo": None}))
+    app = _app(tmp_path, [fire("f1", 9.70, -83.70, 10, frp=12.0)])
+    app.run_once(site_dir=tmp_path / "_site")
+    # Segunda ejecución: el mismo punto otra vez y uno nuevo del mismo día
+    app.sources[0].events = [fire("f1", 9.70, -83.70, 10, frp=12.0), fire("f2", 9.71, -83.71, 13, frp=4.0)]
+    app.run_once(site_dir=tmp_path / "_site2")
+    day = json.loads((state_hist / "2026-12-03.json").read_text(encoding="utf-8"))
+    assert len(day["incendios"]["puntos"]) == 2 and len(day["incendios"]["focos"]) == 1
+    assert {p["foco"] for p in day["incendios"]["puntos"]} == {0} and day["incendios"]["focos"][0]["id"] == 0
+    assert day["incendios"]["focos"][0]["productos"] == ["VIIRS_NOAA20_NRT"]
+    assert not (state_hist / "2026-01-01.json").exists()
+    idx = json.loads((tmp_path / "_site2" / "data" / "historial" / "indice.json").read_text(encoding="utf-8"))
+    assert [d["fecha"] for d in idx["dias"]] == ["2026-12-03"] and idx["dias"][0]["puntos"] == 2
+    assert (tmp_path / "_site2" / "data" / "historial" / "2026-12-03.json").exists()
+    data = json.loads((tmp_path / "_site2" / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert data["historial"]["dias"] == 1 and data["historial"]["retencion_dias"] == 90
+
+
+def test_history_dry_run_does_not_touch_state(tmp_path):
+    app = _app(tmp_path, [fire("f1", 9.70, -83.70, 10)])
+    app.run_once(dry_run=True, site_dir=tmp_path / "_site")
+    assert not (tmp_path / "state" / "historial").exists()
+    assert (tmp_path / "_site" / "data" / "historial" / "2026-12-03.json").exists()
+
+
+class FakeFireWeatherHist(FakeFireWeather):
+    def history_day(self, d):
+        if d.isoformat() != "2026-12-03":
+            return None
+        return [{"lat": 9.75, "lon": -83.75, "km": 5, "area": "zona",
+                 "v": [61.0, "2026-12-03T19:00Z", 33.0, 25, 30, 99.0, [[1, 2], [3, 4], [5, 6]], [90, 50, 300, 9, 70, 31.2]]}]
+
+
+def test_history_keeps_risk_of_past_days(tmp_path):
+    app = _app(tmp_path, [], fw=FakeFireWeatherHist())
+    app.run_once(site_dir=tmp_path / "_site")
+    day = json.loads((tmp_path / "state" / "historial" / "2026-12-03.json").read_text(encoding="utf-8"))
+    assert day["riesgo"]["puntos"][0]["v"][7][5] == 31.2 and len(day["riesgo"]["puntos"][0]["crtm05"]) == 2
+    idx = json.loads((tmp_path / "_site" / "data" / "historial" / "indice.json").read_text(encoding="utf-8"))
+    assert idx["dias"][0]["riesgo"] is True and idx["dias"][0]["ffwi_max"] == 61.0 and idx["dias"][0]["fwi_max"] == 31.2
+
+
+def test_channels_summary_has_no_secrets(tmp_path):
+    from forestalert.notifiers import NtfyNotifier
+
+    cfg = make_cfg(tmp_path)
+    n = NtfyNotifier({"topic": "secreto-general", "por_nivel": {"PRIORITARIA": "secreto-zona"}}, http=None)
+    app = App(cfg, sources=[FakeFirms([])], notifiers={"ntfy": n})
+    app.clock = lambda: NOW_H
+    app.run_once(dry_run=True, site_dir=tmp_path / "_site")
+    raw = (tmp_path / "_site" / "data" / "alertas.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
+    assert data["canales"] == {"general": ["ntfy"], "por_nivel": {"PRIORITARIA": ["ntfy"], "INTERMEDIA": [], "BAJA": []}}
+    assert "secreto" not in raw
+
+
+class _Resp:
+    def __init__(self, status, data=None):
+        self.status_code = status
+        self._data = data
+
+    def json(self):
+        return self._data
+
+
+class _Session:
+    def __init__(self, files):
+        self.files = files
+        self.urls = []
+
+    def get(self, url, timeout=None):
+        self.urls.append(url)
+        name = url.rsplit("/", 1)[-1]
+        return _Resp(200, self.files[name]) if name in self.files else _Resp(404)
+
+
+def test_recover_history_from_pages(tmp_path):
+    base = "https://dueno.github.io/repo/data/historial"
+    snap = {"version": 1, "fecha": "2026-12-02", "incendios": {"puntos": [], "focos": []}, "riesgo": None}
+    s = _Session({"indice.json": {"dias": [{"fecha": "2026-12-02"}, {"fecha": "../malo"}, {"fecha": "2026-12-01"}]},
+                  "2026-12-02.json": snap})
+    n = real_recover(tmp_path / "h", base, 90, session=s)
+    assert n == 1 and (tmp_path / "h" / "2026-12-02.json").exists()
+    assert all("malo" not in u for u in s.urls)
+    # Con índice local no se descarga nada
+    (tmp_path / "h" / "indice.json").write_text("{}")
+    assert real_recover(tmp_path / "h", base, 90, session=s) == 0
+    assert hist_mod.pages_history_url("dueno/dueno.github.io") == "https://dueno.github.io/data/historial"

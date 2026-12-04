@@ -19,6 +19,10 @@ on:
         description: "Enviar un mensaje de prueba a dispositivo (ntfy), email y Telegram"
         type: boolean
         default: false
+      comparar_satif:
+        description: "Comparar con el SATIF: cortes del FWI propio que reproducen sus clases (resumen de la ejecución)"
+        type: boolean
+        default: false
 
 concurrency:
   group: forestalert
@@ -42,7 +46,8 @@ jobs:
 
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # La primera ejecución con el FWI reconstruye su estado inicial (unos 4 minutos de pausas).
+    timeout-minutes: 25
     outputs:
       site: ${{ steps.site.outputs.ok }}
     steps:
@@ -66,24 +71,40 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID_PRIORITARIA: ${{ secrets.TELEGRAM_CHAT_ID_PRIORITARIA }}
+          TELEGRAM_CHAT_ID_INTERMEDIA: ${{ secrets.TELEGRAM_CHAT_ID_INTERMEDIA }}
+          TELEGRAM_CHAT_ID_BAJA: ${{ secrets.TELEGRAM_CHAT_ID_BAJA }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_FROM: ${{ secrets.SMTP_FROM }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+          ALERT_EMAILS_PRIORITARIA: ${{ secrets.ALERT_EMAILS_PRIORITARIA }}
+          ALERT_EMAILS_INTERMEDIA: ${{ secrets.ALERT_EMAILS_INTERMEDIA }}
+          ALERT_EMAILS_BAJA: ${{ secrets.ALERT_EMAILS_BAJA }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC_PRIORITARIA: ${{ secrets.NTFY_TOPIC_PRIORITARIA }}
+          NTFY_TOPIC_INTERMEDIA: ${{ secrets.NTFY_TOPIC_INTERMEDIA }}
+          NTFY_TOPIC_BAJA: ${{ secrets.NTFY_TOPIC_BAJA }}
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
         run: |
           ok() { [ -n "$1" ] && echo "✅ configurado" || echo "❌ falta"; }
+          opt() { [ -n "$1" ] && echo "✅" || echo "—"; }
           {
             echo "### Canales de ForestAlert"
-            echo "| Canal | Estado | Secretos |"
+            echo "| Canal | General | PRIORITARIA | INTERMEDIA | BAJA | Secretos |"
+            echo "|---|---|---|---|---|---|"
+            echo "| Dispositivo (ntfy) | $(ok "$NTFY_TOPIC") | $(opt "$NTFY_TOPIC_PRIORITARIA") | $(opt "$NTFY_TOPIC_INTERMEDIA") | $(opt "$NTFY_TOPIC_BAJA") | NTFY_TOPIC, NTFY_TOPIC_&lt;NIVEL&gt; |"
+            echo "| Email | $(ok "$SMTP_HOST$ALERT_EMAILS" ) | $(opt "$ALERT_EMAILS_PRIORITARIA") | $(opt "$ALERT_EMAILS_INTERMEDIA") | $(opt "$ALERT_EMAILS_BAJA") | SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, ALERT_EMAILS, ALERT_EMAILS_&lt;NIVEL&gt; |"
+            echo "| Telegram | $(ok "$TELEGRAM_BOT_TOKEN$TELEGRAM_CHAT_ID") | $(opt "$TELEGRAM_CHAT_ID_PRIORITARIA") | $(opt "$TELEGRAM_CHAT_ID_INTERMEDIA") | $(opt "$TELEGRAM_CHAT_ID_BAJA") | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_CHAT_ID_&lt;NIVEL&gt; |"
+            echo ""
+            echo "| Otros | Estado | Secreto |"
             echo "|---|---|---|"
-            echo "| Dispositivo (ntfy) | $(ok "$NTFY_TOPIC") | NTFY_TOPIC |"
-            echo "| Email | $(ok "$SMTP_HOST$ALERT_EMAILS" ) | SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, ALERT_EMAILS |"
-            echo "| Telegram | $(ok "$TELEGRAM_BOT_TOKEN$TELEGRAM_CHAT_ID") | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID |"
             echo "| NASA FIRMS (recomendado) | $(ok "$FIRMS_MAP_KEY") | FIRMS_MAP_KEY |"
+            echo "| Vigilancia externa (healthchecks.io) | $(ok "$HEALTHCHECK_URL") | HEALTHCHECK_URL |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$NTFY_TOPIC" ] && [ -z "$TELEGRAM_BOT_TOKEN" ] && [ -z "$SMTP_HOST" ]; then
+          any_level="$NTFY_TOPIC_PRIORITARIA$NTFY_TOPIC_INTERMEDIA$NTFY_TOPIC_BAJA$TELEGRAM_CHAT_ID_PRIORITARIA$TELEGRAM_CHAT_ID_INTERMEDIA$TELEGRAM_CHAT_ID_BAJA$ALERT_EMAILS_PRIORITARIA$ALERT_EMAILS_INTERMEDIA$ALERT_EMAILS_BAJA"
+          if [ -z "$NTFY_TOPIC" ] && [ -z "$TELEGRAM_BOT_TOKEN" ] && [ -z "$SMTP_HOST" ] && [ -z "$any_level" ]; then
             echo "::warning::No hay ningún canal configurado: no se enviarán alertas (el mapa sí se publica). Añada los secretos en Settings → Secrets and variables → Actions."
           fi
 
@@ -94,15 +115,25 @@ jobs:
           FORESTALERT_TZ: ${{ vars.FORESTALERT_TZ }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID_PRIORITARIA: ${{ secrets.TELEGRAM_CHAT_ID_PRIORITARIA }}
+          TELEGRAM_CHAT_ID_INTERMEDIA: ${{ secrets.TELEGRAM_CHAT_ID_INTERMEDIA }}
+          TELEGRAM_CHAT_ID_BAJA: ${{ secrets.TELEGRAM_CHAT_ID_BAJA }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_FROM: ${{ secrets.SMTP_FROM }}
           ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+          ALERT_EMAILS_PRIORITARIA: ${{ secrets.ALERT_EMAILS_PRIORITARIA }}
+          ALERT_EMAILS_INTERMEDIA: ${{ secrets.ALERT_EMAILS_INTERMEDIA }}
+          ALERT_EMAILS_BAJA: ${{ secrets.ALERT_EMAILS_BAJA }}
           NTFY_SERVER: ${{ vars.NTFY_SERVER }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC_PRIORITARIA: ${{ secrets.NTFY_TOPIC_PRIORITARIA }}
+          NTFY_TOPIC_INTERMEDIA: ${{ secrets.NTFY_TOPIC_INTERMEDIA }}
+          NTFY_TOPIC_BAJA: ${{ secrets.NTFY_TOPIC_BAJA }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
         # Además de las alertas genera la página web (mapa) en _site/.
         run: |
           if [ "${{ inputs.prueba_canales }}" = "true" ]; then
@@ -113,6 +144,10 @@ jobs:
           else
             python -m forestalert run --site _site
           fi
+
+      - name: Comparar con el SATIF
+        if: always() && inputs.comparar_satif == true
+        run: python -m forestalert satif-ajuste >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comprobar página
         id: site
