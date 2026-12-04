@@ -346,6 +346,8 @@ def test_history_accumulates_dedupes_and_prunes(tmp_path):
     app.run_once(site_dir=tmp_path / "_site2")
     day = json.loads((state_hist / "2026-12-03.json").read_text(encoding="utf-8"))
     assert len(day["incendios"]["puntos"]) == 2 and len(day["incendios"]["focos"]) == 1
+    assert {p["foco"] for p in day["incendios"]["puntos"]} == {0} and day["incendios"]["focos"][0]["id"] == 0
+    assert day["incendios"]["focos"][0]["productos"] == ["VIIRS_NOAA20_NRT"]
     assert not (state_hist / "2026-01-01.json").exists()
     idx = json.loads((tmp_path / "_site2" / "data" / "historial" / "indice.json").read_text(encoding="utf-8"))
     assert [d["fecha"] for d in idx["dias"]] == ["2026-12-03"] and idx["dias"][0]["puntos"] == 2

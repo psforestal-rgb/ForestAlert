@@ -2,12 +2,14 @@
  * Los datos (data/ y capas/) no van en la precarga: pueden no existir todavía.
  * La página los guarda en esta misma caché al leerlos (SHELL_CACHE en app.js)
  * y, si el worker ya controla la página, también se guardan aquí al pedirlos. */
-const CACHE = 'forestalert-shell-v1';
+const CACHE = 'forestalert-shell-v2';
 const SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './verificacion.js',
+  './supabase-config.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

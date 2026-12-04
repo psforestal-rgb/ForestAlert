@@ -1,8 +1,9 @@
 /* ForestAlert · página del mapa de alertas.
  * Lee data/alertas.json (generado por `python -m forestalert run --site`), las capas de
  * capas/ y permite editar ajustes.yaml en GitHub con un token del usuario.
- * Sin dependencias externas aparte de Leaflet y js-yaml (incluidos en vendor/).
- * La verificación en campo (verificacion.js) solo aparece si hay Supabase configurado.
+ * Sin dependencias externas aparte de Leaflet y js-yaml (incluidos en vendor/; js-yaml se
+ * carga solo al abrir los ajustes). La verificación en campo (verificacion.js) solo aparece
+ * si hay Supabase configurado.
  */
 (function () {
   'use strict';
@@ -11,6 +12,7 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const cnt = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
   const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
 
   const storage = {
@@ -29,7 +31,7 @@
   const TOKEN_KEY = 'forestalert.token.v1';
   const REFRESH_MS = 10 * 60 * 1000;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v1';
+  const SHELL_CACHE = 'forestalert-shell-v2';
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
 
@@ -43,7 +45,10 @@
     VIIRS_SNPP_NRT: 'VIIRS Suomi NPP',
     MODIS_NRT: 'MODIS (Terra/Aqua)',
   };
-  const STATUS_ES = { ok: 'correcto', antiguo: 'pronóstico anterior', error: 'error', desactivada: 'desactivada' };
+  const STATUS_ES = {
+    ok: 'correcto', antiguo: 'pronóstico anterior', error: 'error', desactivada: 'desactivada',
+    atrasado: 'sin datos recientes', desconocido: 'sin comprobar',
+  };
   const SOURCE_NAMES = { firms: 'Incendios (FIRMS)', gfw: 'Deforestación (GFW)', riesgo: 'Riesgo (Open-Meteo)' };
 
   const BASEMAPS = {
@@ -76,6 +81,14 @@
       url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
       opt: { maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; <a href="https://carto.com/attributions">CARTO</a>' },
     },
+    // Imagen del día (NASA GIBS, color verdadero): sirve para ver humo y nubes. El satélite y la
+    // fecha se eligen al activarla (chooseGibs): la URL se arma con gibsUrl().
+    nasa: {
+      name: 'Satélite del día (NASA)',
+      daily: true,
+      labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      opt: { maxZoom: 19, maxNativeZoom: 9 },
+    },
   };
 
   const FIRE_AGE = [
@@ -88,6 +101,17 @@
   const DEFO_RECENT_COLOR = '#4a148c';
   const RISK_LOW = '#66bb6a';
   const RISK_COLORS = ['#fbc02d', '#f57c00', '#c62828']; // del umbral más bajo al más alto (se usan los últimos)
+  // Índices de la pestaña Riesgo. Los avisos usan siempre el FFWI; los otros dos son de
+  // referencia, con las clases publicadas para ellos (no calibradas para Costa Rica).
+  const RISK_INDEX = {
+    ffwi: { name: 'FFWI (Fosberg)', short: 'FFWI', note: 'Índice de los avisos: viento, temperatura y humedad.' },
+    cbi: { name: 'Chandler (CBI)', short: 'CBI', note: 'Temperatura y humedad. Clases del Servicio Meteorológico de EE. UU.' },
+    fwi: { name: 'FWI canadiense', short: 'FWI', note: 'Diario, con la sequedad acumulada del combustible. Clases de EFFIS (Europa).' },
+  };
+  const CLASS_COLORS = ['#2e7d32', '#9ccc65', '#fdd835', '#fb8c00', '#e53935', '#6a1b9a'];
+  const HOUR_LABEL = { max: 'máximo del día', 6: '6:00', 12: '12:00', 18: '18:00' };
+  const COMPASS = ['norte', 'noreste', 'este', 'sureste', 'sur', 'suroeste', 'oeste', 'noroeste'];
+  const NEAR_OPTIONS = [5, 10, 25, 50, 0]; // km; 0 = sin límite
   const AREA_STYLE = {
     PRIORITARIA: { color: '#c62828', weight: 2.5, fillColor: '#c62828', fillOpacity: 0.05 },
     INTERMEDIA: { color: '#ef6c00', weight: 1.5, fillColor: '#ef6c00', fillOpacity: 0.04 },
@@ -105,6 +129,12 @@
   let riskLevels = []; // [[nombre, umbral], ...] de menor a mayor
   let ajLoadedFrom = null;
   let memoryToken = '';
+  let LIVE = null; // datos en vivo (alertas.json); DATA puede ser un día del historial
+  let HIST_INDEX = null; // data/historial/indice.json
+  let histDay = null; // 'AAAA-MM-DD' mientras se consulta un día pasado
+  let userPos = null; // { lat, lon, acc, t } de «Mi ubicación»
+  let nearRing = null;
+  let pendingShare = null; // foco compartido por enlace (#foco=lat,lon,fecha)
 
   const defaultPrefs = {
     tab: 'activas',
@@ -118,6 +148,9 @@
     defoPeriod: null, // días; null = todo
     levels: { PRIORITARIA: true, INTERMEDIA: true, BAJA: true },
     riskDay: 0,
+    riskIndex: 'ffwi',
+    riskHour: 'max',
+    nearKm: 10,
     firesSort: 'reciente',
     defoSort: 'reciente',
     panelHidden: false,
@@ -184,6 +217,34 @@
   const confList = (cs) => (cs && cs.length ? cs.map((c) => CONF_ES[c] || c).join('/') : 's/d');
   const product = (p) => PRODUCTS[p] || p || 's/d';
 
+  // Distancia en línea recta (km) y rumbo (grados) entre dos puntos.
+  function distanceKm(lat1, lon1, lat2, lon2) {
+    const r = Math.PI / 180;
+    const dLat = (lat2 - lat1) * r;
+    const dLon = (lon2 - lon1) * r;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+  function bearingDeg(lat1, lon1, lat2, lon2) {
+    const r = Math.PI / 180;
+    const y = Math.sin((lon2 - lon1) * r) * Math.cos(lat2 * r);
+    const x = Math.cos(lat1 * r) * Math.sin(lat2 * r) - Math.sin(lat1 * r) * Math.cos(lat2 * r) * Math.cos((lon2 - lon1) * r);
+    return (Math.atan2(y, x) / r + 360) % 360;
+  }
+  const compass = (deg) => COMPASS[Math.round(deg / 45) % 8];
+  function fmtKm(km) {
+    if (km < 1) return `${Math.round(km * 1000)} m`;
+    return `${num(km, km < 10 ? 1 : 0)} km`;
+  }
+  // «4,2 km al noreste» desde la ubicación del usuario (o '' si no hay ubicación).
+  function fromUser(lat, lon) {
+    if (!userPos) return '';
+    const km = distanceKm(userPos.lat, userPos.lon, lat, lon);
+    if (km < 0.05) return 'en su ubicación';
+    return `a ${fmtKm(km)} al ${compass(bearingDeg(userPos.lat, userPos.lon, lat, lon))}`;
+  }
+  const userKm = (lat, lon) => (userPos ? distanceKm(userPos.lat, userPos.lon, lat, lon) : null);
+
   // -------------------------------------------------------------------- mapa
   const map = L.map('map', { preferCanvas: true, zoomSnap: 0.5, worldCopyJump: true });
   const renderer = L.canvas({ padding: 0.3, tolerance: 5 });
@@ -212,15 +273,117 @@
     renderLegend();
   }
 
+  // ----------------------------------------------------- imagen NASA del día
+  // GIBS publica cada día por fecha UTC. Su fecha 'default' es el día en curso, que sobre Costa Rica
+  // queda en negro hasta que llega el paso de la tarde (comprobado: a las 12:20 de Costa Rica el
+  // mosaico de hoy era 100 % negro), y a veces un satélite no tiene datos un día entero. Por eso se
+  // mide un mosaico que cubre el país y se usa la primera combinación de fecha y satélite con imagen.
+  const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/';
+  const GIBS_SOURCES = [
+    { layer: 'VIIRS_NOAA20_CorrectedReflectance_TrueColor', name: 'VIIRS NOAA-20' },
+    { layer: 'VIIRS_NOAA21_CorrectedReflectance_TrueColor', name: 'VIIRS NOAA-21' },
+    { layer: 'MODIS_Aqua_CorrectedReflectance_TrueColor', name: 'MODIS Aqua' },
+  ];
+  // Mosaico z5 x8 y15 (90° a 78,75° O; 0° a 11,18° N) y ventana de píxeles de Costa Rica dentro de él
+  // (86° a 82,5° O; 8° a 11,18° N).
+  const GIBS_PROBE = { z: 5, x: 8, y: 15, x0: 91, y0: 0, w: 80, h: 74 };
+  const GIBS_LIVE_TTL = 60 * 60 * 1000;
+  const GIBS_OK = 0.2;      // hasta 20 % sin datos se da por buena
+  const GIBS_USABLE = 0.95; // por encima, no hay imagen útil
+  const gibsChoices = {};
+  let baseToken = 0;
+  const gibsUrl = (layer, date) => `${GIBS}${layer}/default/${date}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`;
+  function shiftDay(isoDate, k) {
+    const d = new Date(isoDate + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + k);
+    return d.toISOString().slice(0, 10);
+  }
+  // Fracción de la ventana de Costa Rica sin datos (negro puro); 1 si el mosaico no carga y
+  // null si no se puede medir (el servidor dejó de enviar CORS): entonces se acepta sin medir.
+  function probeGibs(layer, date) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      let settled = false;
+      const finish = (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
+      const timer = setTimeout(() => finish(1), 10000);
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(GIBS_PROBE.x0, GIBS_PROBE.y0, GIBS_PROBE.w, GIBS_PROBE.h).data;
+          let empty = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] <= 9) empty += 1;
+          finish(empty / (GIBS_PROBE.w * GIBS_PROBE.h));
+        } catch (e) {
+          finish(null);
+        }
+      };
+      img.onerror = () => finish(1);
+      img.src = gibsUrl(layer, date).replace('{z}', GIBS_PROBE.z).replace('{y}', GIBS_PROBE.y).replace('{x}', GIBS_PROBE.x);
+    });
+  }
+  // En vivo: del día UTC en curso hacia atrás, cuatro días (el paso de la tarde sobre Costa Rica cae
+  // en la misma fecha UTC que la local; entre las 18 y las 24 h locales el día UTC ya es el siguiente
+  // y no tiene datos aún, por eso uno más). En el archivo, solo ese día.
+  function chooseGibs(day) {
+    const key = day || '';
+    const cached = gibsChoices[key];
+    if (cached && (day || Date.now() - cached.t < GIBS_LIVE_TTL)) return cached.p;
+    const p = (async () => {
+      const utcToday = new Date().toISOString().slice(0, 10);
+      const dates = day ? [day] : [0, -1, -2, -3].map((k) => shiftDay(utcToday, k));
+      let best = null;
+      for (const date of dates) {
+        for (const src of GIBS_SOURCES) {
+          const empty = await probeGibs(src.layer, date);
+          const cand = Object.assign({ date, empty }, src);
+          if (empty === null || empty <= GIBS_OK) return cand;
+          if (empty < GIBS_USABLE && (!best || empty < best.empty)) best = cand;
+        }
+      }
+      return best;
+    })();
+    gibsChoices[key] = { t: Date.now(), p };
+    p.then((v) => { if (!v) delete gibsChoices[key]; }); // si no hubo nada, se reintenta la próxima vez
+    return p;
+  }
   function setBase(key) {
     if (!BASEMAPS[key]) key = 'osm';
     prefs.base = key;
+    const token = ++baseToken;
     if (baseLayer) map.removeLayer(baseLayer);
     if (labelsLayer) map.removeLayer(labelsLayer);
+    baseLayer = null;
     const b = BASEMAPS[key];
-    baseLayer = L.tileLayer(b.url, b.opt).addTo(map);
     labelsLayer = b.labels ? L.tileLayer(b.labels, { maxZoom: b.opt.maxZoom, pane: 'labels' }).addTo(map) : null;
     savePrefs();
+    if (!b.daily) {
+      baseLayer = L.tileLayer(b.url, b.opt).addTo(map);
+      return;
+    }
+    const day = histDay;
+    const fallback = BASEMAPS.osm;
+    // Mientras se elige la imagen (o si no la hay) se ve el mapa base, para no dejar el fondo vacío.
+    baseLayer = L.tileLayer(fallback.url, fallback.opt).addTo(map);
+    chooseGibs(day).then((c) => {
+      if (token !== baseToken) return; // se cambió de fondo o de día mientras tanto
+      if (!c) {
+        toast(`NASA no tiene imagen de Costa Rica ${day ? 'del ' + fmtDay(day, true) : 'de los últimos días'}: se muestra el mapa base.`);
+        return;
+      }
+      map.removeLayer(baseLayer);
+      baseLayer = L.tileLayer(gibsUrl(c.layer, c.date), Object.assign({}, b.opt, {
+        attribution: `Imagen &copy; NASA EOSDIS GIBS (${esc(c.name)}, ${esc(fmtDay(c.date))}) · nombres &copy; Esri`,
+      })).addTo(map);
+      const parts = [];
+      if (!day && c.date !== localDate(new Date().toISOString())) parts.push(`Imagen del ${fmtDay(c.date, true)}: la de hoy aún no está disponible`);
+      if (c.empty !== null && c.empty > GIBS_OK) parts.push(`Hay franjas sin datos (${Math.round(c.empty * 100)} % del país)`);
+      if (parts.length) toast(`${parts.join('. ')}. ${c.name}.`);
+    });
   }
 
   // ------------------------------------------------------------------ filtros
@@ -233,7 +396,7 @@
   }
   function firePass(p) {
     if (!levelOn(p.area)) return false;
-    if (prefs.firePeriod && hoursAgo(p.fecha) > prefs.firePeriod) return false;
+    if (!histDay && prefs.firePeriod && hoursAgo(p.fecha) > prefs.firePeriod) return false;
     if (p.conf && CONF_RANK[p.conf] !== undefined && CONF_RANK[p.conf] < CONF_RANK[fireConfMin()]) return false;
     const frpMin = Number(prefs.fireFrp) || 0;
     if (frpMin > 0 && (p.frp === null || p.frp === undefined || p.frp < frpMin)) return false;
@@ -244,7 +407,10 @@
     if (prefs.defoPeriod && daysAgo(p.fecha) > prefs.defoPeriod) return false;
     return true;
   }
-  const fireColor = (p) => FIRE_AGE.find((a) => hoursAgo(p.fecha) < a.h).color;
+  // En un día pasado todas las detecciones son "del día": un solo color.
+  const HIST_FIRE_COLOR = '#f4511e';
+  const fireColor = (p) => (histDay ? HIST_FIRE_COLOR : FIRE_AGE.find((a) => hoursAgo(p.fecha) < a.h).color);
+  const isRecent = (p) => !histDay && hoursAgo(p.fecha) < FIRE_AGE[0].h;
 
   // Verificación en campo. Si no está configurada, estas funciones no cambian el mapa.
   function verifyApi() {
@@ -289,27 +455,33 @@
   // ------------------------------------------------------------- incendios
   function firePopup(p) {
     const f = focoById[p.foco];
+    const near = fromUser(p.lat, p.lon);
     return `<h4>🔥 Foco de calor (NASA FIRMS)</h4>
       <p><b>${esc(fmtDateTime(p.fecha))}</b> · ${esc(ago(p.fecha))}</p>
+      ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>${esc(product(p.producto))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
       <p>Confianza: ${esc(CONF_ES[p.conf] || p.conf || 's/d')} · FRP: ${esc(num(p.frp))} MW</p>
       <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
       <p>CRTM05: ${esc(crtm(p.crtm05))}<br>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
-      ${f ? `<p>Foco de ${f.n} detección(es). ${esc(f.asp || '')}</p>` : ''}
+      ${f ? `<p>Foco de ${cnt(f.n, 'detección', 'detecciones')}. ${esc(f.asp || '')}</p>` : ''}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
-      <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a></p>
+      <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
+      ${shareButtons(p.lat, p.lon, p.fecha)}</p>
       <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>${verifyPopup(p)}`;
   }
   function focoPopup(f, nShown) {
-    return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${f.n} detección(es)</h4>
+    const near = fromUser(f.lat, f.lon);
+    return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
       <p>${levelBadge(f.area)} ${esc(areaName(f.area))}</p>
+      ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>Última: <b>${esc(fmtDateTime(f.ultima))}</b> (${esc(ago(f.ultima))})</p>
       <p>FRP máx.: ${esc(num(f.frp_max))} MW · conf. ${esc(confList(f.conf))}</p>
       <p>${esc((f.productos || []).map(product).join(', '))}</p>
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
-      <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a></p>`;
+      <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
+      ${shareButtons(f.lat, f.lon, f.ultima)}</p>`;
   }
   function renderFires() {
     groups.incendios.clearLayers();
@@ -338,8 +510,10 @@
           shown[p.foco] = (shown[p.foco] || 0) + 1;
         }
         const r = Math.max(6, 4 + Math.min(8, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5));
+        const recent = isRecent(p);
         const opt = {
-          radius: r, color: '#3e1f00', weight: 1, fillColor: fireColor(p), fillOpacity: 0.92,
+          radius: r, color: recent ? '#000000' : '#3e1f00', weight: recent ? 3 : 1,
+          fillColor: fireColor(p), fillOpacity: 0.92,
         };
         if (v && id) {
           try {
@@ -364,30 +538,51 @@
     if (!inc) { summary.textContent = 'Sin datos de incendios.'; return; }
     let focos = inc.focos.filter((f) => shown[f.id]);
     const prio = (f) => (areaById[f.area] ? areaById[f.area].prioridad : 99);
-    if (prefs.firesSort === 'nivel') focos.sort((a, b) => prio(a) - prio(b) || Date.parse(b.ultima) - Date.parse(a.ultima));
+    const byDistance = prefs.firesSort === 'distancia' && userPos;
+    let outside = 0;
+    if (byDistance) {
+      const all = focos.length;
+      if (prefs.nearKm > 0) focos = focos.filter((f) => userKm(f.lat, f.lon) <= prefs.nearKm);
+      outside = all - focos.length;
+      focos.sort((a, b) => userKm(a.lat, a.lon) - userKm(b.lat, b.lon));
+    } else if (prefs.firesSort === 'nivel') focos.sort((a, b) => prio(a) - prio(b) || Date.parse(b.ultima) - Date.parse(a.ultima));
     else if (prefs.firesSort === 'frp') focos.sort((a, b) => (b.frp_max || 0) - (a.frp_max || 0));
     else focos.sort((a, b) => Date.parse(b.ultima) - Date.parse(a.ultima));
-    summary.textContent = `${focos.length} foco(s), ${nPoints} detección(es) con los filtros actuales` +
-      ` (de ${inc.puntos.length} en ${inc.dias} día(s))${inc.truncado ? ' · lista recortada' : ''}.`;
-    if (!focos.length) { list.innerHTML = '<li class="empty">No hay focos con los filtros actuales.</li>'; return; }
+    const period = histDay ? `del ${fmtDay(histDay, true)}` : `en ${cnt(inc.dias, 'día', 'días')}`;
+    summary.textContent = `${cnt(focos.length, 'foco', 'focos')}, ${cnt(nPoints, 'detección', 'detecciones')} con los filtros actuales` +
+      ` (de ${inc.puntos.length} ${period})${inc.truncado ? ' · lista recortada' : ''}.` +
+      (byDistance ? ` Ordenados por distancia en línea recta a su ubicación`
+        + `${userPos.acc ? ` (precisión ±${fmtKm(userPos.acc / 1000)})` : ''}`
+        + `${prefs.nearKm > 0 ? `, hasta ${prefs.nearKm} km (${outside} más lejos)` : ''}.` : '') +
+      (prefs.firesSort === 'distancia' && !userPos ? ' Pulse «Cerca de mí» para ordenar por distancia.' : '');
+    renderNearRing();
+    if (!focos.length) {
+      list.innerHTML = `<li class="empty">${byDistance && prefs.nearKm > 0
+        ? `No hay focos a menos de ${prefs.nearKm} km con los filtros actuales.` : 'No hay focos con los filtros actuales.'}</li>`;
+      return;
+    }
     const more = focos.length > MAX_CARDS;
     focos = focos.slice(0, MAX_CARDS);
     const frag = document.createDocumentFragment();
     for (const f of focos) {
       const li = document.createElement('li');
       li.className = 'card';
-      li.innerHTML = `<h3>${levelBadge(f.area)} ${shown[f.id]} detección(es)${shown[f.id] !== f.n ? ` <small class="muted">de ${f.n}</small>` : ''}
+      const near = fromUser(f.lat, f.lon);
+      li.innerHTML = `<h3>${levelBadge(f.area)} ${cnt(shown[f.id], 'detección', 'detecciones')}${shown[f.id] !== f.n ? ` <small class="muted">de ${f.n}</small>` : ''}
           · FRP máx. ${esc(num(f.frp_max))} MW</h3>
+        ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
         <p>${esc(f.asp || areaName(f.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
-          <a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
+          <a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
+          ${shareButtons(f.lat, f.lon, f.ultima)}</div>`;
       li.querySelector('[data-go]').addEventListener('click', () => {
         flyTo(f.lat, f.lon, focoPopup(f, shown[f.id]));
       });
       bindVerifyButton(li);
+      bindShare(li);
       frag.appendChild(li);
     }
     if (more) {
@@ -401,7 +596,7 @@
 
   // ---------------------------------------------------------- deforestación
   function zonaPopup(z, nShown) {
-    return `<h4>🌳 Zona: ${nShown !== undefined && nShown !== z.n ? `${nShown} de ` : ''}${z.n} píxel(es)</h4>
+    return `<h4>🌳 Zona: ${nShown !== undefined && nShown !== z.n ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
       <p>${levelBadge(z.area)} ${esc(areaName(z.area))}</p>
       <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
       <p>${esc((z.fuentes || []).join(', '))}</p>
@@ -432,7 +627,7 @@
             <p>${esc(p.fuente)}</p>
             <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
             <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
-            ${z ? `<p>Zona de ${z.n} píxel(es): centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
+            ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
             <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
         });
       }
@@ -457,8 +652,8 @@
     if (prefs.defoSort === 'nivel') zonas.sort((a, b) => prio(a) - prio(b) || last(b) - last(a));
     else if (prefs.defoSort === 'tamano') zonas.sort((a, b) => (shown[b.id] || 0) - (shown[a.id] || 0));
     else zonas.sort((a, b) => last(b) - last(a));
-    summary.textContent = `${zonas.length} zona(s), ${nPoints} píxel(es) con los filtros actuales` +
-      ` (de ${de.puntos.length} en ${de.dias} día(s))${de.truncado ? ' · lista recortada' : ''}.`;
+    summary.textContent = `${cnt(zonas.length, 'zona', 'zonas')}, ${cnt(nPoints, 'píxel', 'píxeles')} con los filtros actuales` +
+      ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')})${de.truncado ? ' · lista recortada' : ''}.`;
     if (!zonas.length) { list.innerHTML = '<li class="empty">No hay alertas con los filtros actuales.</li>'; return; }
     const more = zonas.length > MAX_CARDS;
     zonas = zonas.slice(0, MAX_CARDS);
@@ -466,7 +661,7 @@
     for (const z of zonas) {
       const li = document.createElement('li');
       li.className = 'card';
-      li.innerHTML = `<h3>${levelBadge(z.area)} ${shown[z.id]} píxel(es)${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
+      li.innerHTML = `<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
         <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
         <p>${esc(z.asp || areaName(z.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(z.crtm05))} · ${esc((z.fuentes || []).join(', '))}</p>
@@ -496,15 +691,113 @@
     return RISK_COLORS[Math.max(0, offset + idx)];
   }
   const riskName = (idx) => (idx < 0 ? 'por debajo del umbral' : riskLevels[idx][0]);
-  function riskPopup(p, v) {
+
+  // Índice elegido en la pestaña Riesgo: valor, clase, color y escala.
+  const riskInfo = () => (DATA && DATA.riesgo && DATA.riesgo.indices) || {};
+  function indexAvailable(key) {
+    if (key === 'ffwi') return true;
+    if (key === 'cbi') return !!(riskInfo().cbi);
+    if (key === 'fwi') return !!(riskInfo().fwi && riskInfo().fwi.activo);
+    return false;
+  }
+  function currentIndex() {
+    return indexAvailable(prefs.riskIndex) ? prefs.riskIndex : 'ffwi';
+  }
+  function hourSlot(hour) {
+    const hours = riskInfo().horas || [6, 12, 18];
+    return hours.indexOf(Number(hour));
+  }
+  // v = valores de un punto en un día (ver forestalert/sources/fireweather.py, map_payload)
+  function indexValue(v, key, hour) {
+    if (!v) return null;
+    const h = hour === undefined ? prefs.riskHour : hour;
+    if (key === 'fwi') return v[7] ? v[7][5] : null;
+    const col = key === 'cbi' ? 1 : 0;
+    if (h === 'max' || h === undefined || h === null) {
+      const x = key === 'cbi' ? v[5] : v[0];
+      return x === undefined ? null : x;
+    }
+    const slot = hourSlot(h);
+    const row = v[6] && slot >= 0 ? v[6][slot] : null;
+    return row && row[col] !== undefined ? row[col] : null;
+  }
+  // Clases del índice: [[nombre, mínimo], ...] de menor a mayor.
+  function indexClasses(key) {
+    if (key === 'ffwi') return [['por debajo', 0]].concat(riskLevels);
+    const info = riskInfo()[key];
+    return info && info.clases ? info.clases : [];
+  }
+  function classIndex(value, classes) {
+    if (value === null || value === undefined) return -1;
+    let idx = 0;
+    classes.forEach(([, lo], i) => { if (value >= lo) idx = i; });
+    return idx;
+  }
+  function classColor(key, idx, n) {
+    if (idx < 0) return '#b0bec5';
+    if (key === 'ffwi') return riskColor(idx - 1);
+    const pos = n <= 1 ? 0 : Math.round((idx * (CLASS_COLORS.length - 1)) / (n - 1));
+    return CLASS_COLORS[pos];
+  }
+  function classLabel(key, value) {
+    const cls = indexClasses(key);
+    const i = classIndex(value, cls);
+    return i < 0 ? 'sin dato' : cls[i][0];
+  }
+  function hoursHtml(v) {
+    const hours = riskInfo().horas || [6, 12, 18];
+    if (!v || !v[6]) return '';
+    const cells = hours.map((h, i) => {
+      const row = v[6][i] || [null, null];
+      return `<td>${esc(HOUR_LABEL[h] || h + ':00')}</td><td>${esc(num(row[0], 0))}</td><td>${esc(num(row[1], 0))}</td>`;
+    });
+    return `<table class="table mini"><thead><tr><th>Hora</th><th>FFWI</th><th>CBI</th></tr></thead>
+      <tbody>${cells.map((c) => `<tr>${c}</tr>`).join('')}</tbody></table>`;
+  }
+  function fwiHtml(v) {
+    const f = v && v[7];
+    const fw = riskInfo().fwi;
+    if (!f) {
+      return fw && fw.activo ? `<p class="hint">FWI canadiense: sin dato${fw.error ? ' (' + esc(fw.error) + ')' : ''}.</p>` : '';
+    }
+    return `<p><b>FWI canadiense ${esc(num(f[5]))}</b> (${esc(classLabel('fwi', f[5]))}, clases EFFIS)</p>
+      <p class="hint">FFMC ${esc(num(f[0]))} · DMC ${esc(num(f[1]))} · DC ${esc(num(f[2]))} · ISI ${esc(num(f[3]))} · BUI ${esc(num(f[4]))}</p>`;
+  }
+  function riskPopup(p, v, day) {
     const idx = riskClass(v[0]);
-    return `<h4>⚠️ Riesgo pronosticado · ${esc(fmtDay(DATA.riesgo.dias[prefs.riskDay], true))}</h4>
+    const near = fromUser(p.lat, p.lon);
+    return `<h4>⚠️ Riesgo ${histDay ? 'del día' : 'pronosticado'} · ${esc(fmtDay(day || DATA.riesgo.dias[prefs.riskDay], true))}</h4>
       <p>FFWI máx.: <b>${esc(num(v[0]))}</b> (${esc(riskName(idx))}) a las ${esc(fmtTime(v[1]))}</p>
       <p>Temp. ${esc(num(v[2]))} °C · Humedad ${esc(num(v[3], 0))} % · Viento ${esc(num(v[4], 0))} km/h</p>
+      ${v[5] !== undefined && v[5] !== null ? `<p>Chandler máx.: <b>${esc(num(v[5]))}</b> (${esc(classLabel('cbi', v[5]))})</p>` : ''}
+      ${hoursHtml(v)}
+      ${fwiHtml(v)}
       <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
-      <p>Punto de pronóstico CRTM05: ${esc(crtm(p.crtm05))} (celda de ${esc(num(p.km, 0))} km)</p>
+      <p>Punto de pronóstico CRTM05: ${esc(crtm(p.crtm05))} (celda de ${esc(num(p.km, 0))} km)${near ? ' · ' + esc(near) : ''}</p>
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>
-      <p class="hint">Índice meteorológico de Fosberg: condiciones favorables a la propagación, no un incendio.</p>`;
+      <p class="hint">Los avisos usan el FFWI (Fosberg). Chandler y FWI son de referencia, con clases no calibradas para Costa Rica. Ninguno indica que haya fuego.</p>`;
+  }
+  function renderRiskControls() {
+    const sel = $('#risk-index');
+    const hourSel = $('#risk-hour');
+    if (!sel || !hourSel) return;
+    sel.innerHTML = Object.entries(RISK_INDEX).filter(([k]) => indexAvailable(k))
+      .map(([k, d]) => `<option value="${k}">${esc(d.name)}</option>`).join('');
+    sel.value = currentIndex();
+    const key = currentIndex();
+    const hours = key === 'fwi' ? [] : ['max'].concat(riskInfo().horas || [6, 12, 18]);
+    hourSel.innerHTML = key === 'fwi'
+      ? '<option value="max">mediodía (diario)</option>'
+      : hours.map((h) => `<option value="${h}">${esc(HOUR_LABEL[h] || h + ':00')}</option>`).join('');
+    hourSel.disabled = key === 'fwi';
+    hourSel.value = key === 'fwi' ? 'max' : String(prefs.riskHour);
+    if (hourSel.selectedIndex < 0) { hourSel.value = 'max'; prefs.riskHour = 'max'; }
+    const note = $('#risk-index-note');
+    if (note) {
+      const fw = riskInfo().fwi;
+      note.textContent = RISK_INDEX[key].note + (key === 'fwi' && fw && fw.error ? ` Aviso: ${fw.error}.` : '')
+        + (key === 'fwi' && fw && fw.nota ? ` (${fw.nota}).` : '');
+    }
   }
   function renderRisk() {
     groups.riesgo.clearLayers();
@@ -515,33 +808,44 @@
     $('#risk-levels').innerHTML = '';
     $('#risk-list').innerHTML = '';
     if (!r) { info.textContent = 'El pronóstico de riesgo está desactivado en config.yaml.'; return; }
-    riskLevels = Object.entries(r.umbrales).sort((a, b) => a[1] - b[1]);
+    riskLevels = Object.entries(r.umbrales || {}).sort((a, b) => a[1] - b[1]);
+    renderRiskControls();
     if (!r.puntos.length) {
-      info.textContent = `Sin pronóstico disponible${r.error ? ': ' + r.error : ''}.`;
+      info.textContent = histDay ? 'No hay valores de riesgo guardados para este día.'
+        : `Sin pronóstico disponible${r.error ? ': ' + r.error : ''}.`;
       return;
     }
     if (prefs.riskDay >= r.dias.length) prefs.riskDay = 0;
     const day = prefs.riskDay;
-    info.textContent = `Pronóstico Open-Meteo obtenido ${ago(r.pronostico_utc)} (${fmtDateTime(r.pronostico_utc)}). ` +
-      `${r.puntos.length} puntos de rejilla. Se avisan los ${r.dias_alerta} primeros días (marcados).` +
-      (r.error ? ` Aviso: ${r.error}.` : '');
+    const key = currentIndex();
+    const hour = key === 'fwi' ? 'max' : prefs.riskHour;
+    const classes = indexClasses(key);
+    const valOf = (p, i) => indexValue(p.d[i], key, hour);
+    info.textContent = histDay
+      ? `Valores del ${fmtDay(histDay, true)} (registro del día, no un pronóstico). ${r.puntos.length} puntos de rejilla.`
+      : `Pronóstico Open-Meteo obtenido ${ago(r.pronostico_utc)} (${fmtDateTime(r.pronostico_utc)}). ` +
+        `${r.puntos.length} puntos de rejilla. Se avisan los ${r.dias_alerta} primeros días (marcados), con el FFWI.` +
+        (r.error ? ` Aviso: ${r.error}.` : '');
 
-    // Selector de días con el máximo nacional
-    const maxScale = Math.max(riskLevels.length ? riskLevels[riskLevels.length - 1][1] * 1.25 : 100,
-      ...r.puntos.flatMap((p) => p.d.map((v) => (v ? v[0] : 0))));
+    // Selector de días con el máximo nacional del índice elegido
+    const allVals = r.puntos.flatMap((p) => p.d.map((v, i) => valOf(p, i))).filter((x) => x !== null && x !== undefined);
+    const top = classes.length ? classes[classes.length - 1][1] * 1.25 : 100;
+    const maxScale = Math.max(top || 1, ...allVals);
     r.dias.forEach((d, i) => {
-      const vals = r.puntos.map((p) => p.d[i]).filter(Boolean).map((v) => v[0]);
+      const vals = r.puntos.map((p) => valOf(p, i)).filter((x) => x !== null && x !== undefined);
       const mx = vals.length ? Math.max(...vals) : null;
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('aria-pressed', String(i === day));
-      if (i < r.dias_alerta) b.classList.add('watched');
-      b.title = mx === null ? 'sin datos' : `FFWI máx. ${num(mx)}`;
+      if (i < r.dias_alerta && !histDay) b.classList.add('watched');
+      const cls = mx === null ? 'sin datos' : classLabel(key, mx);
+      b.title = mx === null ? 'sin datos' : `${RISK_INDEX[key].short} máx. ${num(mx)} (${cls})`;
+      b.setAttribute('aria-label', `${weekdayDay(d)}: ${b.title}`);
       const h = mx === null ? 0 : Math.max(4, Math.round((mx / maxScale) * 100));
       b.innerHTML = `<span>${esc(weekdayDay(d))}</span>
-        <span class="bar"><span style="height:${h}%;background:${riskColor(mx === null ? -1 : riskClass(mx))}"></span></span>
-        <small>${mx === null ? '—' : esc(num(mx, 0))}</small>`;
-      b.addEventListener('click', () => { prefs.riskDay = i; savePrefs(); renderRisk(); });
+        <span class="bar"><span style="height:${h}%;background:${classColor(key, classIndex(mx, classes), classes.length)}"></span></span>
+        <small>${mx === null ? '—' : esc(num(mx, 0))}</small><small class="cls">${esc(mx === null ? '' : cls)}</small>`;
+      b.addEventListener('click', () => { prefs.riskDay = i; savePrefs(); renderRisk(); renderLegend(); });
       days.appendChild(b);
     });
 
@@ -549,45 +853,54 @@
     for (const p of r.puntos) {
       const v = p.d[day];
       if (!v) continue;
-      const idx = riskClass(v[0]);
+      const x = valOf(p, day);
+      const ci = classIndex(x, classes);
       const dlat = p.km / 111.32 / 2;
       const dlon = p.km / (111.32 * Math.cos((p.lat * Math.PI) / 180)) / 2;
+      const low = ci <= 0;
       const cell = L.rectangle([[p.lat - dlat, p.lon - dlon], [p.lat + dlat, p.lon + dlon]], {
-        renderer, stroke: false, fillColor: riskColor(idx), fillOpacity: idx < 0 ? 0.18 : 0.5,
+        renderer, stroke: false, fillColor: classColor(key, ci, classes.length), fillOpacity: low ? 0.18 : 0.5,
         bubblingMouseEvents: false,
       });
-      if (!isPhone()) cell.bindTooltip(`FFWI ${esc(num(v[0]))} · ${esc(riskName(idx))}`, { sticky: true });
-      bindAlert(cell, () => riskPopup(p, v));
+      if (!isPhone()) {
+        cell.bindTooltip(`${esc(RISK_INDEX[key].short)} ${esc(num(x))} · ${esc(classLabel(key, x))}`, { sticky: true });
+      }
+      bindAlert(cell, () => riskPopup(p, v, r.dias[day]));
       cell.addTo(groups.riesgo);
     }
 
-    // Resumen por área
+    // Resumen por área: máximo y puntos por clase (de la segunda clase en adelante)
+    const shownClasses = classes.slice(1);
     const rows = DATA.areas.map((a) => {
-      const vals = r.puntos.filter((p) => p.area === a.id && p.d[day]).map((p) => p.d[day][0]);
-      const counts = riskLevels.map(([, thr]) => vals.filter((v) => v >= thr).length);
+      const vals = r.puntos.filter((p) => p.area === a.id && p.d[day]).map((p) => valOf(p, day))
+        .filter((x) => x !== null && x !== undefined);
+      const counts = shownClasses.map(([, thr]) => vals.filter((x) => x >= thr).length);
       const mx = vals.length ? Math.max(...vals) : null;
       return `<tr><td>${a.nivel ? `<span class="badge ${esc(a.nivel)}">${esc(a.nivel)}</span>` : esc(a.id)}</td>
-        <td>${mx === null ? '—' : esc(num(mx))}</td>${counts.map((c) => `<td>${c}</td>`).join('')}<td>${vals.length}</td></tr>`;
+        <td>${mx === null ? '—' : `${esc(num(mx))} <small>${esc(classLabel(key, mx))}</small>`}</td>${counts.map((c) => `<td>${c}</td>`).join('')}<td>${vals.length}</td></tr>`;
     });
-    $('#risk-levels').innerHTML = `<thead><tr><th>Nivel</th><th>FFWI máx.</th>${riskLevels
-      .map(([name, thr]) => `<th>≥ ${esc(name)} (${esc(num(thr, 0))})</th>`).join('')}<th>Puntos</th></tr></thead>
+    $('#risk-levels').innerHTML = `<caption class="hint">${esc(RISK_INDEX[key].name)} · ${esc(key === 'fwi' ? 'mediodía' : HOUR_LABEL[hour] || hour)}</caption>
+      <thead><tr><th>Nivel</th><th>Máx.</th>${shownClasses
+      .map(([name, thr]) => `<th>≥ ${esc(name)} (${esc(num(thr, thr % 1 ? 1 : 0))})</th>`).join('')}<th>Puntos</th></tr></thead>
       <tbody>${rows.join('')}</tbody>`;
 
-    // Puntos con mayor riesgo
-    const top = r.puntos.filter((p) => p.d[day]).sort((a, b) => b.d[day][0] - a.d[day][0]).slice(0, 10);
+    // Puntos con mayor valor del índice elegido
+    const ranked = r.puntos.filter((p) => valOf(p, day) !== null && valOf(p, day) !== undefined)
+      .sort((a, b) => valOf(b, day) - valOf(a, day)).slice(0, 10);
     const list = $('#risk-list');
-    for (const p of top) {
+    for (const p of ranked) {
       const v = p.d[day];
-      const idx = riskClass(v[0]);
+      const x = valOf(p, day);
+      const near = fromUser(p.lat, p.lon);
       const li = document.createElement('li');
       li.className = 'card';
-      li.innerHTML = `<h3>${levelBadge(p.area)} FFWI ${esc(num(v[0]))}
-          ${idx >= 0 ? `<span class="badge ${idx === riskLevels.length - 1 ? 'muy-alto' : 'alto'}">${esc(riskLevels[idx][0])}</span>` : ''}</h3>
-        <p>Máximo a las ${esc(fmtTime(v[1]))} · ${esc(num(v[2]))} °C · ${esc(num(v[3], 0))} % · ${esc(num(v[4], 0))} km/h</p>
-        <p class="muted">CRTM05 ${esc(crtm(p.crtm05))} · ${esc(areaName(p.area))}</p>
+      li.innerHTML = `<h3>${levelBadge(p.area)} ${esc(RISK_INDEX[key].short)} ${esc(num(x))}
+          <span class="badge cls" style="background:${classColor(key, classIndex(x, classes), classes.length)}">${esc(classLabel(key, x))}</span></h3>
+        <p>FFWI máx. ${esc(num(v[0]))} a las ${esc(fmtTime(v[1]))} · ${esc(num(v[2]))} °C · ${esc(num(v[3], 0))} % · ${esc(num(v[4], 0))} km/h</p>
+        <p class="muted">CRTM05 ${esc(crtm(p.crtm05))} · ${esc(areaName(p.area))}${near ? ' · ' + esc(near) : ''}</p>
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
           <a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
-      li.querySelector('[data-go]').addEventListener('click', () => flyTo(p.lat, p.lon, riskPopup(p, v), 11));
+      li.querySelector('[data-go]').addEventListener('click', () => flyTo(p.lat, p.lon, riskPopup(p, v, r.dias[day]), 11));
       list.appendChild(li);
     }
   }
@@ -622,7 +935,7 @@
       <p>${levelBadge(a0.area)} ${esc(areaName(a0.area))}</p>
       ${list.map((a) => `<p>${riskBadge(a.nivel)} <b>${esc(fmtDay(a.fecha, true))}</b>: FFWI máx. ${esc(num(a.ffwi))}
         a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % · ${esc(num(a.viento_kmh, 0))} km/h
-        · ${a.puntos_riesgo} de ${a.puntos_total} punto(s) en riesgo</p>`).join('')}
+        · ${a.puntos_riesgo} de ${cnt(a.puntos_total, 'punto', 'puntos')} en riesgo</p>`).join('')}
       <p>Punto con el valor máximo, CRTM05: ${esc(crtm(a0.crtm05))}</p>
       ${a0.asp ? `<p>${esc(a0.asp)}</p>` : ''}
       ${a0.avisa ? '' : '<p class="hint">Este nivel no envía mensajes de riesgo (ajustes).</p>'}
@@ -674,10 +987,12 @@
       if (!fireShown[f.id]) continue;
       counts.fire += 1;
       activeItems.push({
-        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, noNotify: !areaNotifies(f.area, 'firms'),
+        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima,
+        noNotify: !areaNotifies(f.area, 'firms'),
         popup: () => focoPopup(f, fireShown[f.id]),
-        html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${fireShown[f.id]} detección(es)
+        html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${cnt(fireShown[f.id], 'detección', 'detecciones')}
             · FRP máx. ${esc(num(f.frp_max))} MW</h3>
+          ${userPos ? `<p class="near">📍 ${esc(fromUser(f.lat, f.lon))}</p>` : ''}
           <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
           <p>${esc(f.asp || areaName(f.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${areaNotifies(f.area, 'firms') ? '' : NO_MSG}</p>${focoVerifyHtml(f, (p) => alertFirePass(p) && fireOnMain(p))}`,
@@ -692,7 +1007,7 @@
         type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon,
         noNotify: !areaNotifies(z.area, 'gfw'),
         popup: () => zonaPopup(z, defoShown[z.id]),
-        html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${defoShown[z.id]} píxel(es)</h3>
+        html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}</h3>
           <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
           <p>${esc(z.asp || areaName(z.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}${areaNotifies(z.area, 'gfw') ? '' : NO_MSG}</p>`,
@@ -705,26 +1020,31 @@
         popup: () => riskAlertPopup([a]),
         html: `<h3><span class="type">⚠️</span> ${levelBadge(a.area)} Riesgo ${riskBadge(a.nivel)} · ${esc(fmtDay(a.fecha, true))}</h3>
           <p>FFWI máx. ${esc(num(a.ffwi))} a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % ·
-            ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${a.puntos_total} punto(s)</p>
+            ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${cnt(a.puntos_total, 'punto', 'puntos')}</p>
           <p>${esc(a.asp || areaName(a.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(a.crtm05))}${a.avisa ? '' : NO_MSG}</p>`,
       });
     }
 
     const total = counts.fire + counts.defo + counts.risk;
-    $('#n-activas').textContent = String(total);
+    $('#n-activas').textContent = histDay ? '' : String(total);
     setSheetSummary(total, counts);
     $('#act-n-fire').textContent = String(counts.fire);
     $('#act-n-defo').textContent = String(counts.defo);
     $('#act-n-risk').textContent = String(counts.risk);
     const gfwOff = DATA.fuentes && DATA.fuentes.gfw && DATA.fuentes.gfw.estado === 'desactivada';
     const riskOff = !DATA.riesgo || !DATA.riesgo.puntos.length;
-    $('#act-summary').textContent = total
-      ? `${total} alerta(s) activa(s): ${counts.fire} incendio(s), ${counts.defo} zona(s) de deforestación, ${counts.risk} aviso(s) de riesgo.`
-      : 'No hay alertas activas.';
+    $('#act-summary').textContent = histDay
+      ? `Día pasado (${fmtDay(histDay, true)}): ${cnt(counts.fire, 'foco', 'focos')} que ${counts.fire === 1 ? 'cumple' : 'cumplen'} los criterios de aviso.`
+      : total
+        ? `${cnt(total, 'alerta activa', 'alertas activas')}: ${cnt(counts.fire, 'incendio', 'incendios')}, ${cnt(counts.defo, 'zona', 'zonas')} de deforestación, ${cnt(counts.risk, 'aviso', 'avisos')} de riesgo.`
+        : 'No hay alertas activas.';
     const aj = DATA.ajustes;
-    $('#act-criteria').textContent =
-      `Activas: focos de incendio de los últimos ${DATA.incendios.dias} día(s) con confianza ≥ ${CONF_ES[aj.incendios.confianza_minima]}` +
+    if (histDay) {
+      $('#act-criteria').textContent = 'Está consultando el archivo: estos focos no son alertas activas. '
+        + 'Vuelva a «Hoy (en vivo)» en el selector de fecha para ver las alertas de ahora.';
+    } else $('#act-criteria').textContent =
+      `Activas: focos de incendio ${DATA.incendios.dias === 1 ? 'del último día' : `de los últimos ${DATA.incendios.dias} días`} con confianza ≥ ${CONF_ES[aj.incendios.confianza_minima]}` +
       `${aj.incendios.frp_minimo > 0 ? ` y FRP ≥ ${num(aj.incendios.frp_minimo)} MW` : ''}; ` +
       (gfwOff ? 'deforestación no disponible (falta GFW_API_KEY); '
         : `deforestación de los últimos ${DATA.deforestacion.dias} días con confianza ≥ ${CONF_ES[aj.deforestacion.confianza_minima]}; `) +
@@ -753,9 +1073,11 @@
       const li = document.createElement('li');
       li.className = 'card' + (it.noNotify ? ' no-notify' : '');
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
-        <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
+        <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a>
+        ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''}</div>`;
       li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13));
       bindVerifyButton(li);
+      bindShare(li);
       frag.appendChild(li);
     }
     if (shown.length > MAX_CARDS * 2) {
@@ -784,6 +1106,249 @@
       if (isPhone()) scheduleNudge(L.latLng(pts[0]));
     } else {
       map.flyToBounds(L.latLngBounds(pts), Object.assign({ maxZoom: 12, duration: 0.8 }, pad));
+    }
+  }
+
+  // ------------------------------------------------------------- compartir
+  // Enlace estable (no depende de la publicación): #foco=lat,lon,fecha
+  function shareUrl(lat, lon, when) {
+    const base = location.origin + location.pathname;
+    return `${base}#foco=${Number(lat).toFixed(5)},${Number(lon).toFixed(5)}${when ? ',' + encodeURIComponent(when) : ''}`;
+  }
+  function nearestFoco(lat, lon, maxKm) {
+    if (!DATA || !DATA.incendios) return null;
+    let best = null;
+    let bestKm = Infinity;
+    for (const f of DATA.incendios.focos) {
+      const d = distanceKm(lat, lon, f.lat, f.lon);
+      if (d < bestKm) { best = f; bestKm = d; }
+    }
+    return best && bestKm <= (maxKm || 1) ? best : null;
+  }
+  function shareText(lat, lon, when) {
+    const f = nearestFoco(lat, lon, 0.5);
+    const lines = ['🔥 Foco de calor (NASA FIRMS) · ForestAlert'];
+    if (when) lines.push(`Detección: ${fmtDateTime(when)} (hora de ${tz()})`);
+    if (f) lines.push(`${cnt(f.n, 'detección', 'detecciones')} · FRP máx. ${num(f.frp_max)} MW · ${f.asp || areaName(f.area)}`);
+    if (f && f.crtm05) lines.push(`CRTM05: ${crtm(f.crtm05)}`);
+    lines.push(`Lat/Lon: ${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`);
+    lines.push(`Google Maps: ${gmaps(Number(lat), Number(lon))}`);
+    lines.push(`Ver en el mapa: ${shareUrl(lat, lon, when)}`);
+    lines.push('Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.');
+    return lines.join('\n');
+  }
+  function shareButtons(lat, lon, when) {
+    return `<button type="button" class="share-btn" data-share="${esc(`${Number(lat).toFixed(5)},${Number(lon).toFixed(5)},${when || ''}`)}">Compartir</button>`;
+  }
+  function bindShare(root) {
+    if (!root) return;
+    for (const btn of root.querySelectorAll('[data-share]')) {
+      if (btn._shareBound) continue;
+      btn._shareBound = true;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const [lat, lon, ...rest] = btn.getAttribute('data-share').split(',');
+        shareFoco(Number(lat), Number(lon), rest.join(',') || null);
+      });
+    }
+  }
+  async function shareFoco(lat, lon, when) {
+    const text = shareText(lat, lon, when);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Foco de calor · ForestAlert', text });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    openShareSheet(text);
+  }
+  function openShareSheet(text) {
+    const modal = $('#share-modal');
+    if (!modal) return;
+    $('#share-text').value = text;
+    $('#share-wa').href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    $('#share-msg').textContent = '';
+    modal.hidden = false;
+    $('#share-copy').focus();
+  }
+  function closeShareSheet() {
+    const modal = $('#share-modal');
+    if (modal) modal.hidden = true;
+  }
+  function parseShareHash() {
+    const m = /^#foco=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,(.+))?$/.exec(location.hash || '');
+    if (!m) return null;
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return null;
+    let when = m[3] ? decodeURIComponent(m[3]) : null;
+    if (when && Number.isNaN(Date.parse(when))) when = null;
+    return { lat, lon, when };
+  }
+  function localDate(iso) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz(), year: 'numeric', month: '2-digit', day: '2-digit' })
+        .format(new Date(iso));
+    } catch (e) { return String(iso).slice(0, 10); }
+  }
+  async function handleSharedFoco() {
+    if (!pendingShare || !DATA) return;
+    const share = pendingShare;
+    pendingShare = null;
+    if (!prefs.capas.incendios) { prefs.capas.incendios = true; savePrefs(); renderOverlayControls(); restack(); }
+    const f = nearestFoco(share.lat, share.lon, 1);
+    if (f) {
+      flyTo(f.lat, f.lon, focoPopup(f), 13);
+      return;
+    }
+    const day = share.when ? localDate(share.when) : null;
+    if (!share.triedHistory && day && day !== histDay && HIST_INDEX && (HIST_INDEX.dias || []).some((d) => d.fecha === day)) {
+      await setHistDay(day);
+      pendingShare = Object.assign({}, share, { triedHistory: true });
+      await handleSharedFoco();
+      return;
+    }
+    const html = `<h4>🔥 Foco compartido</h4><p>${share.when ? esc(fmtDateTime(share.when)) : 'Sin fecha'}</p>
+      <p>Ya no está en el periodo del mapa: se muestra su posición.</p>
+      <p>Lat/Lon: ${share.lat.toFixed(5)}, ${share.lon.toFixed(5)}</p>
+      <p class="links"><a href="${gmaps(share.lat, share.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+    L.circleMarker([share.lat, share.lon], { radius: 9, color: '#000', weight: 2, fillColor: HIST_FIRE_COLOR, fillOpacity: 0.9 })
+      .addTo(map);
+    flyTo(share.lat, share.lon, html, 12);
+    toast('El foco compartido ya no está en el periodo del mapa.');
+  }
+
+  // ------------------------------------------------------------ cerca de mí
+  function renderNearRing() {
+    if (nearRing) { map.removeLayer(nearRing); nearRing = null; }
+    if (!userPos || prefs.firesSort !== 'distancia' || !(prefs.nearKm > 0)) return;
+    nearRing = L.circle([userPos.lat, userPos.lon], {
+      radius: prefs.nearKm * 1000, color: '#0d47a1', weight: 2, dashArray: '6 6', fill: false, interactive: false,
+    }).addTo(map);
+  }
+  function showNear(fit) {
+    prefs.firesSort = 'distancia';
+    savePrefs();
+    $('#fires-sort').value = 'distancia';
+    selectTab('incendios', { expand: true });
+    renderFires();
+    if (!fit || !userPos) return;
+    if (isPhone() && sheetSnap === 'collapsed') setSheet('half');
+    if (nearRing) map.flyToBounds(nearRing.getBounds(), Object.assign({ duration: 0.8 }, mapFitPadding()));
+    else map.flyTo([userPos.lat, userPos.lon], 11, { duration: 0.8 });
+  }
+  function onNearClick(btn) {
+    if (userPos && Date.now() - userPos.t < 5 * 60 * 1000) { showNear(true); return; }
+    locateUser(btn, () => showNear(true));
+  }
+
+  // ------------------------------------------------------------- historial
+  let liveRiskDay = 0;
+  async function loadHistIndex() {
+    try {
+      HIST_INDEX = await fetchJson('data/historial/indice.json');
+    } catch (e) {
+      HIST_INDEX = null;
+    }
+    renderDayControls();
+  }
+  function renderDayControls() {
+    const today = LIVE ? localDate(LIVE.generado) : null;
+    const opts = [['', 'Hoy (en vivo)']];
+    for (const d of (HIST_INDEX && HIST_INDEX.dias) || []) {
+      if (d.fecha === today) continue;
+      const extra = [];
+      if (d.focos) extra.push(cnt(d.focos, 'foco', 'focos'));
+      // El índice de los avisos (Fosberg); el FWI y el CBI del día se ven al abrirlo.
+      if (d.ffwi_max !== null && d.ffwi_max !== undefined) extra.push(`FFWI máx. ${num(d.ffwi_max, 0)}`);
+      opts.push([d.fecha, `${fmtDay(d.fecha, true)}${extra.length ? ' · ' + extra.join(' · ') : ''}`]);
+    }
+    for (const sel of $$('.day-select')) {
+      fillSelect(sel, opts, histDay || '');
+      if (sel.value !== (histDay || '')) sel.value = '';
+      sel.disabled = opts.length <= 1;
+      const hint = sel.closest('.day-box') && sel.closest('.day-box').querySelector('.day-hint');
+      if (hint) {
+        hint.textContent = opts.length <= 1
+          ? 'Todavía no hay días guardados: el archivo se llena con cada actualización.'
+          : `Se guardan ${HIST_INDEX.retencion_dias || ''} días: focos detectados y riesgo de cada día.`;
+      }
+    }
+  }
+  function buildHistData(snap, day) {
+    const live = LIVE;
+    const inc = snap.incendios || { puntos: [], focos: [] };
+    const r = snap.riesgo;
+    const focos = (inc.focos || []).map((f, i) => Object.assign({ id: i, productos: [] }, f));
+    return Object.assign({}, live, {
+      generado: snap.actualizado || live.generado,
+      incendios: { dias: 1, focos, puntos: inc.puntos || [], truncado: false },
+      deforestacion: { dias: live.deforestacion.dias, zonas: [], puntos: [] },
+      riesgo: live.riesgo ? Object.assign({}, live.riesgo, {
+        dias: [day],
+        dias_alerta: 0,
+        error: null,
+        alertas: [],
+        umbrales: (r && r.umbrales) || live.riesgo.umbrales,
+        pronostico_utc: r ? r.pronostico_utc : null,
+        puntos: r ? (r.puntos || []).map((x) => ({ lat: x.lat, lon: x.lon, km: x.km, area: x.area, crtm05: x.crtm05, d: [x.v] })) : [],
+      }) : null,
+    });
+  }
+  async function setHistDay(day) {
+    if (!LIVE) return;
+    if (!day) { leaveHist(); return; }
+    let snap;
+    try {
+      snap = await fetchJson(`data/historial/${encodeURIComponent(day)}.json`);
+    } catch (e) {
+      toast('No se pudo cargar ese día del archivo.');
+      renderDayControls();
+      return;
+    }
+    if (!histDay) liveRiskDay = prefs.riskDay;
+    histDay = day;
+    DATA = buildHistData(snap, day);
+    prefs.riskDay = 0;
+    map.closePopup();
+    closeDetail();
+    indexData();
+    renderFilterControls();
+    renderData();
+    renderDayControls();
+    if (BASEMAPS[prefs.base] && BASEMAPS[prefs.base].daily) setBase(prefs.base);
+  }
+  function leaveHist() {
+    if (!histDay) return;
+    histDay = null;
+    DATA = LIVE;
+    prefs.riskDay = liveRiskDay || 0;
+    savePrefs();
+    map.closePopup();
+    closeDetail();
+    indexData();
+    renderFilterControls();
+    renderData();
+    renderDayControls();
+    if (BASEMAPS[prefs.base] && BASEMAPS[prefs.base].daily) setBase(prefs.base);
+  }
+
+  // -------------------------------------------------------------- descargas
+  function renderDownloads() {
+    const live = LIVE || DATA;
+    const d = live && live.descargas && live.descargas.archivos;
+    for (const box of $$('.downloads')) {
+      const parts = [];
+      if (d) {
+        parts.push(`Focos del mapa (${live.descargas.focos}): <a href="${esc(d.csv)}" download>CSV</a>
+          · <a href="${esc(d.geojson)}" download>GeoJSON</a> · <a href="${esc(d.kml)}" download>KML</a>`);
+      }
+      if (histDay) parts.push(`Día consultado: <a href="data/historial/${esc(histDay)}.json" download>JSON del ${esc(fmtDay(histDay))}</a>`);
+      box.innerHTML = parts.join('<br>');
+      box.hidden = !parts.length;
     }
   }
 
@@ -821,7 +1386,7 @@
       ['incendios', 'Incendios (FIRMS)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
       ['deforestacion', 'Deforestación (GFW)', `<span class="swatch dot" style="background:${DEFO_COLOR}"></span>`],
       ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', '<span class="swatch dot" style="background:#c62828"></span>'],
-      ['riesgo', 'Riesgo pronosticado por punto (FFWI)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
+      ['riesgo', 'Riesgo por punto (índice elegido en la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
     ];
     for (const key of areaKeys.slice().reverse()) {
       const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
@@ -855,8 +1420,12 @@
     if (!legend._div) return;
     const parts = [];
     if (prefs.capas.incendios) {
-      parts.push('<b>Incendios · antigüedad</b>' + FIRE_AGE.map((a) =>
-        `<div><span class="swatch dot" style="background:${a.color}"></span>${esc(a.label)}</div>`).join(''));
+      if (histDay) {
+        parts.push(`<b>Incendios · ${esc(fmtDay(histDay, true))}</b><div><span class="swatch dot" style="background:${HIST_FIRE_COLOR}"></span>detección del día</div>`);
+      } else {
+        parts.push('<b>Incendios · antigüedad</b>' + FIRE_AGE.map((a, i) =>
+          `<div><span class="swatch dot${i === 0 ? ' ring' : ''}" style="background:${a.color}"></span>${esc(a.label)}${i === 0 ? ' (borde grueso)' : ''}</div>`).join(''));
+      }
       parts.push('<div class="hint">Tamaño según FRP (potencia)</div>');
     }
     if (verifyApi() && prefs.capas.incendios) parts.push(window.ForestAlertVerify.legendHtml());
@@ -874,10 +1443,14 @@
       parts.push('<b>Avisos de riesgo</b>' + riskLevels.slice().reverse().map(([name], i) =>
         `<div><span class="swatch dot" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
     }
-    if (prefs.capas.riesgo && riskLevels.length) {
-      parts.push('<b>Riesgo (FFWI)</b>' + riskLevels.slice().reverse().map(([name, thr], i) =>
-        `<div><span class="swatch" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>${esc(name)} (≥ ${esc(num(thr, 0))})</div>`).join('') +
-        `<div><span class="swatch" style="background:${RISK_LOW};opacity:.5"></span>por debajo</div>`);
+    if (prefs.capas.riesgo && DATA && DATA.riesgo) {
+      const key = currentIndex();
+      const cls = indexClasses(key);
+      const when = key === 'fwi' ? 'mediodía' : (HOUR_LABEL[prefs.riskHour] || prefs.riskHour);
+      parts.push(`<b>Riesgo · ${esc(RISK_INDEX[key].short)} · ${esc(when)}</b>` + cls.slice().reverse().map(([name, lo], j) => {
+        const i = cls.length - 1 - j;
+        return `<div><span class="swatch" style="background:${classColor(key, i, cls.length)}"></span>${esc(name)}${i > 0 ? ` (≥ ${esc(num(lo, lo % 1 ? 1 : 0))})` : ''}</div>`;
+      }).join('') + (key === 'ffwi' ? '' : '<div class="hint">Clases de referencia, no calibradas para Costa Rica</div>'));
     }
     legend._body.innerHTML = parts.join('') || '<span class="hint">Sin capas de datos visibles</span>';
   }
@@ -984,15 +1557,34 @@
     if (toggle) toggle.setAttribute('aria-expanded', String(snap !== 'collapsed'));
     document.documentElement.style.setProperty('--sheet-offset', (h + navHeight()) + 'px');
     syncChromeVars();
-    const visible = window.innerHeight - chromeTop() - h - navHeight();
-    document.body.classList.toggle('map-strip-small', visible < 120);
+    syncMapControls(h);
+  }
+  // Con la hoja a media altura la franja del mapa es corta: la leyenda (abajo a la
+  // izquierda) quedaría encima del zoom y del botón de ubicación. Se oculta solo
+  // mientras no quepa; la atribución, solo cuando el mapa no se ve.
+  function syncMapControls(sheetH) {
+    const body = document.body;
+    if (!isPhone()) {
+      body.classList.remove('map-strip-small', 'map-strip-tiny');
+      return;
+    }
+    const visible = window.innerHeight - chromeTop() - sheetH - navHeight();
+    const top = document.querySelector('.leaflet-top.leaflet-left');
+    const bottom = document.querySelector('.leaflet-bottom.leaflet-left');
+    // Se mide la leyenda cerrada (botón de 44 px + márgenes); abierta crece, pero eso lo decide quien la abre.
+    const need = (top ? top.offsetHeight : 150) + (bottom ? Math.min(bottom.offsetHeight, 70) : 66) + 12;
+    body.classList.toggle('map-strip-small', visible < need);
+    body.classList.toggle('map-strip-tiny', visible < 48);
   }
   function setSheetSummary(total, counts) {
     const el = $('#sheet-summary');
     const btn = $('#sheet-toggle');
     if (!el) return;
     let text = 'Sin datos';
-    if (total === 0) text = 'Sin alertas';
+    if (histDay) {
+      const n = DATA ? DATA.incendios.focos.length : 0;
+      text = `📅 ${fmtDay(histDay)} · ${n} ${n === 1 ? 'foco' : 'focos'}`;
+    } else if (total === 0) text = 'Sin alertas';
     else if (typeof total === 'number') text = total === 1 ? '1 alerta' : `${total} alertas`;
     el.textContent = text;
     if (!btn) return;
@@ -1005,7 +1597,7 @@
     if (!isPhone()) return { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] };
     return {
       paddingTopLeft: [28, chromeTop() + 28],
-      paddingBottomRight: [28, $('#panel').getBoundingClientRect().height + navHeight() + 28],
+      paddingBottomRight: [28, snapHeight(sheetSnap) + navHeight() + 28],
     };
   }
   let nudgeToken = 0;
@@ -1051,6 +1643,7 @@
     const body = $('#detail-body');
     body.innerHTML = html;
     bindVerifyRoot(body);
+    bindShare(body);
     const detail = $('#detail');
     detail.hidden = false;
     detail.scrollTop = 0;
@@ -1075,7 +1668,12 @@
     el.hidden = false;
     el.textContent = msg;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+    toastTimer = setTimeout(hideToast, 5000);
+  }
+  function hideToast() {
+    clearTimeout(toastTimer);
+    const el = $('#toast');
+    if (el) el.hidden = true;
   }
 
   let drag = null;
@@ -1099,6 +1697,7 @@
       const h = Math.min(snapHeight('full'), Math.max(snapHeight('collapsed'), drag.h + dy));
       $('#panel').style.height = h + 'px';
       document.documentElement.style.setProperty('--sheet-offset', (h + navHeight()) + 'px');
+      syncMapControls(h);
     });
     const endDrag = (e) => {
       if (!drag || (e && e.pointerId !== drag.id)) return;
@@ -1148,13 +1747,68 @@
     chips.innerHTML = '';
     const banner = $('#banner');
     if (!DATA) return;
-    up.textContent = `Datos: ${fmtDateTime(DATA.generado)} (${ago(DATA.generado)}) · ${tz()}`;
-    const ageH = hoursAgo(DATA.generado);
-    if (ageH > STALE_HOURS) {
-      banner.hidden = false;
-      banner.textContent = `Los datos tienen ${Math.round(ageH)} h: compruebe que el workflow de GitHub Actions se esté ejecutando.`;
+    const live = LIVE || DATA;
+    // Hora de cada dato: última detección de la región, pronóstico y publicación.
+    let lastFire = null;
+    for (const p of live.incendios.puntos) if (p.fecha && (!lastFire || p.fecha > lastFire)) lastFire = p.fecha;
+    const compact = isPhone();
+    const times = [];
+    if (histDay && !compact) times.push(`📅 Archivo del ${fmtDay(histDay, true)}`);
+    if (compact) {
+      times.push(lastFire ? `🔥 ${fmtTime(lastFire)}` : '🔥 sin focos');
+      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ ${fmtTime(live.riesgo.pronostico_utc)}`);
+      times.push(`act. ${ago(live.generado)}`);
     } else {
-      banner.hidden = true;
+      times.push(lastFire ? `🔥 última detección ${fmtTime(lastFire)} (${ago(lastFire)})` : '🔥 sin detecciones en el periodo');
+      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ pronóstico ${fmtTime(live.riesgo.pronostico_utc)}`);
+      times.push(`publicado ${ago(live.generado)}`);
+    }
+    up.textContent = times.join(' · ');
+    const fullTimes = `Última detección: ${lastFire ? fmtDateTime(lastFire) : 'ninguna en el periodo'}. `
+      + (live.riesgo && live.riesgo.pronostico_utc ? `Pronóstico de riesgo: ${fmtDateTime(live.riesgo.pronostico_utc)}. ` : '')
+      + `Datos publicados: ${fmtDateTime(live.generado)} (${tz()}).`;
+    up.title = fullTimes;
+    up.setAttribute('aria-label', fullTimes);
+    // Avisos: los de frescura se pueden ocultar hasta que cambien; el del archivo, no.
+    const notes = [];
+    const ageH = hoursAgo(live.generado);
+    if (ageH > STALE_HOURS) {
+      notes.push(compact
+        ? `Datos de hace ${Math.round(ageH)} h: revise que GitHub Actions siga ejecutándose.`
+        : `Los datos tienen ${Math.round(ageH)} h: compruebe que el workflow de GitHub Actions se esté ejecutando.`);
+    }
+    const fresh = (live.fuentes && live.fuentes.firms && live.fuentes.firms.frescura) || {};
+    const late = Object.entries(fresh).filter(([, i]) => i && i.estado === 'atrasado');
+    if (late.length) {
+      const names = late.map(([p]) => product(p)).join(', ');
+      notes.push(compact
+        ? `${names} sin datos recientes: si no hay focos de ese satélite, no significa que no haya fuego.`
+        : `Sin datos recientes de ${names}: que no haya focos de esos satélites no significa que no haya fuego.`);
+    }
+    const noteKey = notes.join('|');
+    let dismissed = '';
+    try { dismissed = sessionStorage.getItem('forestalert.aviso.oculto') || ''; } catch (e) { /* privado */ }
+    const showNotes = notes.length && dismissed !== noteKey;
+    const html = [];
+    if (showNotes) {
+      html.push(`<span class="banner-text">${notes.map(esc).join('<br>')}</span>`
+        + '<button type="button" class="banner-x" data-dismiss aria-label="Ocultar este aviso">✕</button>');
+    }
+    if (histDay) {
+      html.push(`<span class="banner-text">📅 Archivo del ${esc(fmtDay(histDay, true))}</span>`
+        + '<button type="button" class="banner-btn" data-live>Volver a hoy</button>');
+    }
+    banner.hidden = !html.length;
+    banner.innerHTML = html.map((h) => `<div class="banner-row">${h}</div>`).join('');
+    const back = banner.querySelector('[data-live]');
+    if (back) back.addEventListener('click', () => leaveHist());
+    const x = banner.querySelector('[data-dismiss]');
+    if (x) {
+      x.addEventListener('click', () => {
+        try { sessionStorage.setItem('forestalert.aviso.oculto', noteKey); } catch (e) { /* privado */ }
+        renderHeader(); // recoloca la hoja y los controles con la nueva altura de la cabecera
+        map.invalidateSize();
+      });
     }
     const st = DATA.fuentes || {};
     const list = $('#status-list');
@@ -1178,8 +1832,12 @@
       });
       chips.appendChild(chip);
       const li = document.createElement('li');
+      const per = key === 'firms' && s.frescura ? Object.entries(s.frescura).map(([p, i]) =>
+        `<div class="sub ${esc(i.estado || '')}">${esc(product(p))}: ${esc(STATUS_ES[i.estado] || i.estado || 's/d')}`
+        + `${i.detalle ? ' · ' + esc(i.detalle) : ''}`
+        + `${i.ultima_deteccion_region ? ' · última en la región ' + esc(fmtDateTime(i.ultima_deteccion_region)) : ''}</div>`).join('') : '';
       li.innerHTML = `<b>${esc(SOURCE_NAMES[key])}</b>: ${esc(STATUS_ES[s.estado] || s.estado)}${s.detalle ? ' · ' + esc(s.detalle) : ''}` +
-        (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
+        per + (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
       list.appendChild(li);
     }
     syncChromeVars();
@@ -1193,16 +1851,18 @@
     if (sel.selectedIndex < 0) sel.selectedIndex = sel.options.length - 1;
   }
   function renderFilterControls() {
-    const fireDays = DATA ? DATA.incendios.dias : 7;
+    const live = LIVE || DATA;
+    const fireDays = live ? live.incendios.dias : 7;
     const fireOpts = [[6, 'últimas 6 h'], [12, 'últimas 12 h'], [24, 'últimas 24 h'], [48, 'últimas 48 h'],
       [72, 'últimos 3 días'], [120, 'últimos 5 días'], [168, 'últimos 7 días']]
       .filter(([h]) => h <= fireDays * 24);
-    fireOpts.push(['', `todo (${fireDays} día(s))`]);
+    fireOpts.push(['', `todo (${cnt(fireDays, 'día', 'días')})`]);
     fillSelect($('#f-fire-period'), fireOpts, prefs.firePeriod || '');
     prefs.firePeriod = Number($('#f-fire-period').value) || null;
+    $('#f-fire-period').disabled = !!histDay; // en un día pasado se ven todas las detecciones del día
     $('#f-fire-conf').value = fireConfMin();
     $('#f-fire-frp').value = prefs.fireFrp || 0;
-    const defoDays = DATA && DATA.deforestacion.dias ? DATA.deforestacion.dias : 45;
+    const defoDays = live && live.deforestacion.dias ? live.deforestacion.dias : 45;
     const defoOpts = [[7, 'últimos 7 días'], [15, 'últimos 15 días'], [30, 'últimos 30 días'], [45, 'últimos 45 días'],
       [90, 'últimos 90 días']].filter(([d]) => d < defoDays);
     defoOpts.push(['', `todo (${defoDays} días)`]);
@@ -1210,7 +1870,7 @@
     prefs.defoPeriod = Number($('#f-defo-period').value) || null;
     const lv = $('#f-levels');
     lv.innerHTML = '';
-    const present = LEVELS.filter((l) => !DATA || DATA.areas.some((a) => a.nivel === l));
+    const present = LEVELS.filter((l) => !live || live.areas.some((a) => a.nivel === l));
     for (const l of present) {
       const lab = document.createElement('label');
       lab.className = 'check';
@@ -1222,6 +1882,7 @@
     }
     $('#fires-sort').value = prefs.firesSort;
     $('#defo-sort').value = prefs.defoSort;
+    fillSelect($('#near-km'), NEAR_OPTIONS.map((k) => [k, k ? `hasta ${k} km` : 'sin límite']), prefs.nearKm);
   }
   function bindFilterEvents() {
     $('#f-fire-period').addEventListener('change', (e) => { prefs.firePeriod = Number(e.target.value) || null; savePrefs(); renderFires(); });
@@ -1241,6 +1902,41 @@
       box.addEventListener('change', () => { prefs.actTypes[box.value] = box.checked; savePrefs(); renderActive(); });
     }
     $('#act-fit').addEventListener('click', fitActive);
+    $('#near-btn').addEventListener('click', (e) => onNearClick(e.currentTarget));
+    $('#toast').addEventListener('click', hideToast);
+    $('#near-km').addEventListener('change', (e) => {
+      prefs.nearKm = Number(e.target.value) || 0;
+      savePrefs();
+      renderFires();
+      if (userPos && prefs.firesSort === 'distancia' && nearRing) {
+        map.flyToBounds(nearRing.getBounds(), Object.assign({ duration: 0.6 }, mapFitPadding()));
+      }
+    });
+    $('#risk-index').addEventListener('change', (e) => {
+      prefs.riskIndex = e.target.value;
+      if (prefs.riskIndex !== 'ffwi' && !prefs.capas.riesgo) { prefs.capas.riesgo = true; renderOverlayControls(); restack(); }
+      savePrefs(); renderRisk(); renderLegend();
+    });
+    $('#risk-hour').addEventListener('change', (e) => {
+      prefs.riskHour = e.target.value === 'max' ? 'max' : Number(e.target.value);
+      savePrefs(); renderRisk(); renderLegend();
+    });
+    for (const sel of $$('.day-select')) sel.addEventListener('change', (e) => setHistDay(e.target.value || null));
+    $('#share-copy').addEventListener('click', async () => {
+      const text = $('#share-text').value;
+      try {
+        await navigator.clipboard.writeText(text);
+        $('#share-msg').textContent = 'Texto copiado.';
+      } catch (e) {
+        $('#share-text').select();
+        $('#share-msg').textContent = 'Seleccione el texto y cópielo.';
+      }
+    });
+    $('#share-modal').addEventListener('click', (e) => { if (e.target.closest('[data-share-close]')) closeShareSheet(); });
+    window.addEventListener('hashchange', () => {
+      const sh = parseShareHash();
+      if (sh) { pendingShare = sh; handleSharedFoco(); }
+    });
     $('#defo-sort').addEventListener('change', (e) => { prefs.defoSort = e.target.value; savePrefs(); renderDefo(); });
   }
   function renderBasemapControls() {
@@ -1445,6 +2141,22 @@
   }
   const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
 
+  let yamlPromise = null;
+  function ensureYaml() {
+    if (window.jsyaml) return Promise.resolve(window.jsyaml);
+    if (!yamlPromise) {
+      yamlPromise = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'vendor/js-yaml.min.js';
+        sc.async = true;
+        sc.onload = () => (window.jsyaml ? resolve(window.jsyaml) : reject(new Error('js-yaml no se cargó')));
+        sc.onerror = () => { yamlPromise = null; reject(new Error('No se pudo cargar el lector de YAML (sin conexión)')); };
+        document.head.appendChild(sc);
+      });
+    }
+    return yamlPromise;
+  }
+
   async function loadAjustesFromGitHub(silent) {
     const rp = repo();
     if (!rp || !rp.rama) {
@@ -1467,7 +2179,8 @@
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         text = await r.text();
       }
-      const aj = validateAjustes(jsyaml.load(text));
+      const yaml = await ensureYaml();
+      const aj = validateAjustes(yaml.load(text));
       fillForm(aj);
       ajLoadedFrom = 'github';
       $('#aj-origin').innerHTML = `Valores actuales de <code>${esc(rp.ajustes)}</code> en GitHub (rama ${esc(rp.rama)}).`;
@@ -1614,6 +2327,7 @@
     renderRiskAlerts();
     renderActive();
     renderLegend();
+    renderDownloads();
   }
   function rememberForOffline(url, response) {
     if (!('caches' in window) || !response || !response.ok) return;
@@ -1648,7 +2362,15 @@
       }
       return;
     }
-    if (DATA && fresh.generado === DATA.generado) { renderHeader(); return; }
+    if (LIVE && fresh.generado === LIVE.generado) { renderHeader(); return; }
+    LIVE = fresh;
+    if (histDay && !first) {
+      // Se sigue en el día pasado: solo se actualiza la cabecera y el índice del archivo.
+      renderHeader();
+      renderDownloads();
+      loadHistIndex();
+      return;
+    }
     DATA = fresh;
     indexData();
     if (first) {
@@ -1665,7 +2387,7 @@
     renderLegend();
   }
 
-  function locateUser(btn) {
+  function locateUser(btn, done) {
     if (!navigator.geolocation) {
       toast('Este navegador no puede obtener la ubicación.');
       return;
@@ -1677,6 +2399,7 @@
       btn.disabled = false;
       btn.classList.remove('is-busy');
       const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      userPos = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || null, t: Date.now() };
       if (!locateUser.marker) {
         locateUser.accuracy = L.circle(ll, {
           radius: pos.coords.accuracy || 0, color: '#1565c0', weight: 1,
@@ -1692,10 +2415,19 @@
       }
       locateUser.accuracy.addTo(map);
       locateUser.marker.addTo(map);
+      const acc = userPos.acc ? ` (precisión ±${fmtKm(userPos.acc / 1000)})` : '';
+      renderFires();
+      renderActive();
+      if (typeof done === 'function') {
+        // La precisión va en el resumen de la lista: un aviso flotante taparía el círculo.
+        hideToast();
+        done();
+        return;
+      }
       if (isPhone()) setSheet('collapsed');
       map.flyTo(ll, Math.max(map.getZoom(), 13), { duration: 0.8 });
       if (isPhone()) scheduleNudge(ll);
-      toast('Ubicación mostrada en el mapa.');
+      toast(`Ubicación mostrada en el mapa${acc}.`);
     }, (err) => {
       btn.disabled = false;
       btn.classList.remove('is-busy');
@@ -1724,6 +2456,7 @@
   }
 
   async function init() {
+    pendingShare = parseShareHash();
     placeChips();
     addLocateControl();
     setupSheet();
@@ -1731,7 +2464,7 @@
     renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
-    map.on('popupopen', (ev) => bindVerifyRoot(ev.popup.getElement()));
+    map.on('popupopen', (ev) => { bindVerifyRoot(ev.popup.getElement()); bindShare(ev.popup.getElement()); });
     for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => selectTab(b.dataset.tab));
     for (const b of $$('.bottom-nav [data-tab]')) {
       b.addEventListener('click', () => {
@@ -1769,6 +2502,7 @@
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       closeMenu();
+      closeShareSheet();
       if (isPhone() && !$('#detail').hidden) closeDetail();
     });
     const toggle = $('#panel-toggle');
@@ -1811,10 +2545,17 @@
     restack();
     selectTab(prefs.tab);
     if (isPhone()) setSheet('collapsed', false);
+    await loadHistIndex();
+    await handleSharedFoco();
     setInterval(() => loadData(false), REFRESH_MS);
   }
 
   // Para pruebas automáticas (mismo formato y reglas que ajustes.py).
-  window.ForestAlert = { toYaml, validateAjustes, AJ_DEFAULTS, rerender, map };
+  window.ForestAlert = {
+    toYaml, validateAjustes, AJ_DEFAULTS, rerender, map,
+    // para pruebas automáticas
+    distanceKm, bearingDeg, compass, shareUrl, parseShareHash, indexValue, setHistDay, leaveHist,
+    state: () => ({ histDay, userPos, riskIndex: currentIndex() }),
+  };
   init();
 }());

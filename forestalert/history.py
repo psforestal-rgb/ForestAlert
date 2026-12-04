@@ -73,6 +73,7 @@ def point_key(p: dict[str, Any]) -> str:
 
 
 def _focos(points: list[dict[str, Any]], builder: "DashboardBuilder", cluster_km: float) -> list[dict[str, Any]]:
+    """Agrupa los puntos del día en focos. Escribe en cada punto el índice de su foco ("foco")."""
     events = []
     for p in points:
         when = datetime.fromisoformat(p["fecha"].replace("Z", "+00:00")) if p.get("fecha") else None
@@ -81,10 +82,14 @@ def _focos(points: list[dict[str, Any]], builder: "DashboardBuilder", cluster_km
     clusters = cluster_events(events, cluster_km)
     clusters.sort(key=lambda c: (c.last or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     prio = {a.id: a.priority for a in builder.areas}
+    by_key = {point_key(p): p for p in points}
     out = []
-    for c in clusters:
+    for ci, c in enumerate(clusters):
         area = min((e.attrs.get("area") for e in c.events), key=lambda a: prio.get(a, 99))
+        for e in c.events:
+            by_key[e.key]["foco"] = ci
         out.append({
+            "id": ci,
             "lat": round(c.lat, 5),
             "lon": round(c.lon, 5),
             "n": c.size,
@@ -92,6 +97,7 @@ def _focos(points: list[dict[str, Any]], builder: "DashboardBuilder", cluster_km
             "primera": _iso(c.first),
             "ultima": _iso(c.last),
             "conf": c.confidences(),
+            "productos": sorted({str(e.source) for e in c.events}),
             "area": area,
             **builder._location(c.lat, c.lon),
         })
