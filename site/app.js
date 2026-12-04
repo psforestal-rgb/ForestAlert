@@ -733,6 +733,16 @@
     classes.forEach(([, lo], i) => { if (value >= lo) idx = i; });
     return idx;
   }
+  // Texto negro o blanco, el que más contraste dé sobre ese fondo (WCAG 2.x).
+  function textOn(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return '#fff';
+    const n = parseInt(m[1], 16);
+    const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+    const DARK_L = 0.0116; // #1d1d1d
+    return (L + 0.05) / (DARK_L + 0.05) >= 1.05 / (L + 0.05) ? '#1d1d1d' : '#fff';
+  }
   function classColor(key, idx, n) {
     if (idx < 0) return '#b0bec5';
     if (key === 'ffwi') return riskColor(idx - 1);
@@ -895,7 +905,7 @@
       const li = document.createElement('li');
       li.className = 'card';
       li.innerHTML = `<h3>${levelBadge(p.area)} ${esc(RISK_INDEX[key].short)} ${esc(num(x))}
-          <span class="badge cls" style="background:${classColor(key, classIndex(x, classes), classes.length)}">${esc(classLabel(key, x))}</span></h3>
+          ${(() => { const bg = classColor(key, classIndex(x, classes), classes.length); return `<span class="badge cls" style="background:${bg};color:${textOn(bg)}">${esc(classLabel(key, x))}</span>`; })()}</h3>
         <p>FFWI máx. ${esc(num(v[0]))} a las ${esc(fmtTime(v[1]))} · ${esc(num(v[2]))} °C · ${esc(num(v[3], 0))} % · ${esc(num(v[4], 0))} km/h</p>
         <p class="muted">CRTM05 ${esc(crtm(p.crtm05))} · ${esc(areaName(p.area))}${near ? ' · ' + esc(near) : ''}</p>
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>

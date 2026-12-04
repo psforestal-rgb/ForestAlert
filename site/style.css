@@ -112,7 +112,7 @@ body.panel-hidden .panel { display: none; }
   border-bottom: 2px solid transparent; white-space: nowrap; text-align: center;
 }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
-.count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--border); font-size: 11px; color: var(--text); }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--border); font-size: 12px; color: var(--text); }
 .count:empty { display: none; }
 
 /* Formularios */
@@ -159,13 +159,14 @@ label.compact select { width: auto; margin: 0; }
 .card p { margin: 2px 0; font-size: 13px; }
 .card .actions { display: flex; gap: 10px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
 .card .actions button { border: 0; background: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
-.badge { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--border); color: var(--text); }
+.badge { font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--border); color: var(--text); }
+/* Contraste del texto ≥ 4,5:1 sobre cada fondo (blanco 5,6 en rojo; negro 5,5 en naranja; blanco 5,4 en pizarra). */
 .badge.PRIORITARIA { background: #c62828; color: #fff; }
-.badge.INTERMEDIA { background: #ef6c00; color: #fff; }
-.badge.BAJA { background: #607d8b; color: #fff; }
-.badge.alto { background: var(--risk-high); color: #fff; }
+.badge.INTERMEDIA { background: #ef6c00; color: #1d1d1d; }
+.badge.BAJA { background: #546e7a; color: #fff; }
+.badge.alto { background: var(--risk-high); color: #1d1d1d; }
 .badge.muy-alto { background: var(--risk-vhigh); color: #fff; }
-.badge.cls { color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, .7); }
+.badge.cls { color: #fff; } /* el color del texto lo pone textOn() según el fondo */
 .card .near, .detail-body .near { font-weight: 600; }
 .share-btn {
   border: 0; background: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline;
@@ -285,7 +286,7 @@ pre { white-space: pre-wrap; }
 }
 .bottom-nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
 .nav-ico { font-size: 18px; line-height: 1; }
-.nav-label { font-size: 11px; line-height: 1.15; max-width: 100%; text-align: center; }
+.nav-label { font-size: 12px; line-height: 1.15; max-width: 100%; text-align: center; }
 #sheet-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-bottom { visibility: hidden; }
 .detail-back { width: 100%; min-height: 44px; margin: 4px 0 8px; position: sticky; top: 0; z-index: 1; background: var(--panel); }
@@ -404,7 +405,8 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .banner-btn { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; font-size: 15px; }
   .banner-x { width: 44px; height: 44px; }
   .near-row .btn { flex: 1 1 100%; min-height: 48px; font-size: 17px; }
-  .day-strip small.cls { font-size: 12px; }
+  .day-strip small, .day-strip small.cls { font-size: 12px; }
+  .levels small, td small { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .panel.sheet-anim, .sheet-chevron { transition: none; }
@@ -449,7 +451,7 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
 .v-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .card .actions button.v-touch, .v-sum .v-touch { text-decoration: none; }
 .v-pop .v-btn { width: 100%; margin-top: 8px; }
-.v-badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
+.v-badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
 .v-badge.pendiente { background: var(--border); color: var(--text); }
 .v-badge.en_proceso { background: #1565c0; color: #fff; }
 .v-badge.verificado, .v-badge.incendio_forestal { background: #1b6e45; color: #fff; }
@@ -494,3 +496,4 @@ body.v-lock { overflow: hidden; }
 .v-obs-foto { display: block; margin-top: 6px; }
 .v-obs-foto img { display: block; max-width: 100%; max-height: 260px; border-radius: 6px; border: 1px solid var(--border); }
 .v-badge.sin-enviar { background: #f9a825; color: #1d1d1d; }
+.v-dialog .links a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 16px; }
