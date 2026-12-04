@@ -32,7 +32,10 @@ def test_rls_por_rol():
     if probe.returncode != 0:
         pytest.skip("no hay un Postgres local accesible como postgres")
 
-    migration = (ROOT / "supabase" / "migrations" / "20261203180000_verificacion.sql").read_text(encoding="utf-8")
+    # Todas las migraciones, en el orden de su nombre (el mismo en que se pegan en Supabase).
+    files = sorted((ROOT / "supabase" / "migrations").glob("*.sql"))
+    assert len(files) >= 2, files
+    migration = "\n\n".join(f.read_text(encoding="utf-8") for f in files)
     harness = (ROOT / "tests" / "verificacion_rls.sql").read_text(encoding="utf-8")
     marker = "-- @@MIGRATION@@"
     if marker not in harness:

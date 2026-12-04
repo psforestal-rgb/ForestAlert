@@ -69,6 +69,42 @@ create schema if not exists forestalert_privado;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 alter default privileges in schema forestalert_privado grant execute on functions to anon, authenticated, service_role;
 
+-- Almacenamiento de Supabase, reducido a lo que usan las políticas de las fotos.
+create schema if not exists storage;
+create table if not exists storage.buckets (
+  id text primary key,
+  name text not null,
+  public boolean not null default false,
+  file_size_limit bigint,
+  allowed_mime_types text[]
+);
+create table if not exists storage.objects (
+  id uuid primary key default gen_random_uuid(),
+  bucket_id text references storage.buckets (id),
+  name text not null,
+  owner_id text,
+  created_at timestamptz not null default now(),
+  unique (bucket_id, name)
+);
+-- Igual que storage.foldername de Supabase: las carpetas del camino, sin el archivo.
+create or replace function storage.foldername(name text)
+returns text[]
+language plpgsql
+immutable
+as $$
+declare
+  _parts text[];
+begin
+  _parts := string_to_array(name, '/');
+  return _parts[1:array_length(_parts, 1) - 1];
+end;
+$$;
+alter table storage.objects enable row level security;
+grant usage on schema storage to anon, authenticated;
+grant select, insert, update, delete on storage.objects to anon, authenticated;
+grant select on storage.buckets to anon, authenticated;
+grant execute on function storage.foldername(text) to anon, authenticated;
+
 -- @@MIGRATION@@
 
 create or replace function public._expect_error(p_sql text, p_fragment text)
@@ -350,6 +386,247 @@ select public._expect_error(
   $$select public.preparar_cuenta_inicial('otra@forestalert.test')$$,
   'permission denied'
 );
+reset role;
+
+-- ================================================================ evidencia de campo
+-- Foto, GPS y hora de la observación (20261204150000_verificacion_campo.sql).
+
+do $$
+begin
+  if (select public from storage.buckets where id = 'verificacion-fotos') is distinct from false then
+    raise exception 'El depósito de fotos debe existir y ser privado';
+  end if;
+  if (select file_size_limit from storage.buckets where id = 'verificacion-fotos') <> 2097152 then
+    raise exception 'El depósito debe limitar las fotos a 2 MB';
+  end if;
+end $$;
+
+-- La coordinadora asigna con la función nueva (sin observación).
+select public._as('11111111-1111-4111-8111-111111111111', 'authenticated');
+set role authenticated;
+select estado from public.registrar_verificacion(
+  'firms|2026-12-04|9.6000|-83.6000', 'en_proceso', null, '22222222-2222-4222-8222-222222222222', 'Ir por la mañana');
+reset role;
+
+-- Visitante: no sube fotos, no ve observaciones ni fotos.
+select public._as('', 'anon');
+set role anon;
+select public._expect_error(
+  $$insert into storage.objects (bucket_id, name) values ('verificacion-fotos',
+    '22222222-2222-4222-8222-222222222222/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg')$$,
+  'row-level security'
+);
+select public._expect_error('select count(*) from public.alert_observacion', 'permission denied');
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'pendiente')$$,
+  'permission denied'
+);
+reset role;
+
+-- Cuenta sin rol: tampoco.
+select public._as('44444444-4444-4444-8444-444444444444', 'authenticated');
+set role authenticated;
+select public._expect_error(
+  $$insert into storage.objects (bucket_id, name) values ('verificacion-fotos',
+    '44444444-4444-4444-8444-444444444444/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg')$$,
+  'row-level security'
+);
+reset role;
+
+-- Luis sube su foto a su carpeta, no a la de María.
+select public._as('22222222-2222-4222-8222-222222222222', 'authenticated');
+set role authenticated;
+insert into storage.objects (bucket_id, name, owner_id) values (
+  'verificacion-fotos',
+  '22222222-2222-4222-8222-222222222222/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg',
+  '22222222-2222-4222-8222-222222222222');
+select public._expect_error(
+  $$insert into storage.objects (bucket_id, name) values ('verificacion-fotos',
+    '33333333-3333-4333-8333-333333333333/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg')$$,
+  'row-level security'
+);
+
+-- Foto en otra carpeta, foto que no se subió, hora futura y GPS incompleto: rechazados.
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+    '22222222-2222-4222-8222-222222222222', null,
+    jsonb_build_object('cliente_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'observado_en', now(),
+      'foto_path', '33333333-3333-4333-8333-333333333333/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'))$$,
+  'carpeta de quien la sube'
+);
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+    '22222222-2222-4222-8222-222222222222', null,
+    jsonb_build_object('cliente_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'observado_en', now(),
+      'foto_path', '22222222-2222-4222-8222-222222222222/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg'))$$,
+  'no está en el almacenamiento'
+);
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+    '22222222-2222-4222-8222-222222222222', null,
+    jsonb_build_object('cliente_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'observado_en', now() + interval '1 day'))$$,
+  'hora de la observación'
+);
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+    '22222222-2222-4222-8222-222222222222', null,
+    jsonb_build_object('cliente_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'observado_en', now(),
+      'lat', 9.6, 'lon', -83.6))$$,
+  'alert_observacion_gps_chk'
+);
+
+-- Verificación válida con foto y GPS. Repetir el envío no la duplica.
+select estado, resultado from public.registrar_verificacion(
+  'firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+  '22222222-2222-4222-8222-222222222222', 'Frente activo en el borde',
+  jsonb_build_object(
+    'cliente_id', 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    'foto_path', '22222222-2222-4222-8222-222222222222/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg',
+    'lat', 9.60123, 'lon', -83.60456, 'precision_m', 8.5,
+    'gps_en', now() - interval '2 hours', 'observado_en', now() - interval '2 hours'));
+select estado from public.registrar_verificacion(
+  'firms|2026-12-04|9.6000|-83.6000', 'verificado', 'incendio_forestal',
+  '22222222-2222-4222-8222-222222222222', 'Frente activo en el borde',
+  jsonb_build_object(
+    'cliente_id', 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    'foto_path', '22222222-2222-4222-8222-222222222222/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg',
+    'lat', 9.60123, 'lon', -83.60456, 'precision_m', 8.5,
+    'gps_en', now() - interval '2 hours', 'observado_en', now() - interval '2 hours'));
+
+-- No edita ni borra observaciones; no borra una foto que una observación usa.
+select public._expect_error(
+  $$update public.alert_observacion set lat = 0$$, 'permission denied');
+select public._expect_error(
+  $$delete from public.alert_observacion$$, 'permission denied');
+do $$
+declare
+  n int;
+begin
+  delete from storage.objects
+  where name = '22222222-2222-4222-8222-222222222222/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg';
+  get diagnostics n = row_count;
+  if n <> 0 then
+    raise exception 'Luis borró una foto que usa una observación';
+  end if;
+end $$;
+-- Una foto suelta (envío descartado) sí la puede borrar.
+insert into storage.objects (bucket_id, name) values (
+  'verificacion-fotos', '22222222-2222-4222-8222-222222222222/12345678-1234-4234-8234-123456789abc.jpg');
+do $$
+declare
+  n int;
+begin
+  delete from storage.objects
+  where name = '22222222-2222-4222-8222-222222222222/12345678-1234-4234-8234-123456789abc.jpg';
+  get diagnostics n = row_count;
+  if n <> 1 then
+    raise exception 'Luis no pudo borrar su foto suelta';
+  end if;
+end $$;
+-- Y sigue sin poder reabrir el foco.
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'pendiente')$$,
+  'row-level security'
+);
+reset role;
+
+do $$
+declare
+  o public.alert_observacion%rowtype;
+  n int;
+begin
+  select count(*) into n from public.alert_observacion where alert_id = 'firms|2026-12-04|9.6000|-83.6000';
+  if n <> 1 then
+    raise exception 'Debía quedar una sola observación, hay %', n;
+  end if;
+  select * into o from public.alert_observacion where alert_id = 'firms|2026-12-04|9.6000|-83.6000';
+  if o.actor_id <> '22222222-2222-4222-8222-222222222222' or o.actor_nombre is distinct from 'Luis Pérez'
+     or o.estado <> 'verificado' or o.resultado is distinct from 'incendio_forestal'
+     or o.precision_m <> 8.5 or abs(o.lat - 9.60123) > 1e-9
+     or o.observado_en > now() - interval '1 hour' then
+    raise exception 'La observación no quedó bien: %', o;
+  end if;
+  select count(*) into n from public.alert_status_history
+  where alert_id = 'firms|2026-12-04|9.6000|-83.6000' and estado = 'verificado';
+  if n <> 1 then
+    raise exception 'El reenvío no debía duplicar el historial, hay %', n;
+  end if;
+  if (select nota from public.alert_status where alert_id = 'firms|2026-12-04|9.6000|-83.6000') is distinct from 'Frente activo en el borde' then
+    raise exception 'La nota de la verificación no quedó';
+  end if;
+end $$;
+
+-- María (otra funcionaria) ve la observación y la foto, pero no escribe en un foco ajeno.
+select public._as('33333333-3333-4333-8333-333333333333', 'authenticated');
+set role authenticated;
+do $$
+begin
+  if (select count(*) from public.alert_observacion) <> 1 then
+    raise exception 'Una cuenta con rol debe ver las observaciones';
+  end if;
+  if (select count(*) from storage.objects where bucket_id = 'verificacion-fotos') <> 1 then
+    raise exception 'Una cuenta con rol debe ver las fotos';
+  end if;
+end $$;
+select public._expect_error(
+  $$select public.registrar_verificacion('firms|2026-12-04|9.6000|-83.6000', 'verificado', 'falsa_alarma',
+    '33333333-3333-4333-8333-333333333333', null,
+    jsonb_build_object('cliente_id', '99999999-9999-4999-8999-999999999999', 'observado_en', now()))$$,
+  'row-level security'
+);
+select public._expect_error(
+  $$insert into public.alert_observacion (cliente_id, alert_id, estado, actor_id, observado_en)
+    values ('99999999-9999-4999-8999-999999999999', 'firms|2026-12-04|9.6000|-83.6000', 'verificado',
+      '33333333-3333-4333-8333-333333333333', now())$$,
+  'row-level security'
+);
+reset role;
+
+-- Cuenta sin rol: no ve observaciones ni fotos.
+select public._as('44444444-4444-4444-8444-444444444444', 'authenticated');
+set role authenticated;
+do $$
+begin
+  if (select count(*) from public.alert_observacion) <> 0 then
+    raise exception 'Una cuenta sin rol no debe ver observaciones';
+  end if;
+  if (select count(*) from storage.objects) <> 0 then
+    raise exception 'Una cuenta sin rol no debe ver fotos';
+  end if;
+end $$;
+reset role;
+
+-- La coordinadora registra una observación en un foco sin asignar y no borra fotos en uso.
+select public._as('11111111-1111-4111-8111-111111111111', 'authenticated');
+set role authenticated;
+select estado from public.registrar_verificacion(
+  'firms|2026-12-04|9.5000|-83.5000', 'verificado', 'otro_fuego', null, 'Quema autorizada',
+  jsonb_build_object('cliente_id', '77777777-7777-4777-8777-777777777777', 'observado_en', now(),
+    'lat', 9.5, 'lon', -83.5, 'precision_m', 30, 'gps_en', now()));
+do $$
+declare
+  n int;
+begin
+  delete from storage.objects where bucket_id = 'verificacion-fotos';
+  get diagnostics n = row_count;
+  if n <> 0 then
+    raise exception 'La coordinadora borró una foto en uso';
+  end if;
+  if (select count(*) from public.alert_observacion where alert_id = 'firms|2026-12-04|9.5000|-83.5000') <> 1 then
+    raise exception 'La observación de la coordinadora no quedó';
+  end if;
+end $$;
+reset role;
+
+-- El visitante sigue viendo el estado y el historial del foco verificado.
+select public._as('', 'anon');
+set role anon;
+do $$
+begin
+  if (select resultado from public.alert_status where alert_id = 'firms|2026-12-04|9.6000|-83.6000') is distinct from 'incendio_forestal' then
+    raise exception 'El visitante no ve el resultado';
+  end if;
+end $$;
 reset role;
 
 \echo RLS OK
