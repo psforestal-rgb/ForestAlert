@@ -236,6 +236,21 @@ anterior; a las 12 h coincide con el diario. Si el servidor oficial no responde 
 se reintenta a la hora siguiente; nunca afecta a los avisos. Se configura en `satif:` de
 `config.yaml`.
 
+**Limitación actual: el servidor del SINAC no responde a GitHub Actions.** El servidor del
+visor y de sus mapas (`gestion.` y `geopgestion.incendiosforestales.cr`, misma dirección)
+completa la conexión cifrada con las máquinas de GitHub y la cierra sin responder a
+cualquier petición: con la identificación de ForestAlert, con una descriptiva con enlace de
+contacto, con la de `python-requests`, con la de `curl` o sin ninguna, y tanto al mapa como
+a `GetCapabilities` o a la raíz `/`. Otro sitio del Estado (`www.imn.ac.cr`) sí responde
+desde las mismas máquinas, y el visor funciona con normalidad desde Costa Rica: todo apunta
+a que el corte depende de la dirección de origen y no de la identificación (prueba del 6 de
+diciembre de 2026, una máquina por variante; no se probó a hacerse pasar por un navegador).
+Mientras dure, la parte del SATIF de cada día queda vacía y el motivo se anota en `errores`;
+la parte propia sí se guarda, de modo que cuando haya acceso solo faltarán los días del
+SATIF, que no se pueden recuperar porque el visor solo muestra el día en curso. Las vías son
+pedir al PNMF del SINAC que permita el acceso desde GitHub o que facilite las clases diarias
+(o sus umbrales), o registrar las clases desde un equipo en Costa Rica.
+
 Con suficientes días, sobre todo de la época seca, se pide la comparación desde *Actions*
 → *ForestAlert* → *Run workflow* marcando «Comparar con el SATIF» (el resultado sale en el
 resumen de esa ejecución), o en local con `python -m forestalert satif-ajuste`. Busca de
@@ -423,20 +438,63 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
    no el mapa. Debe ser *GitHub Actions*.
 4. *Actions → ForestAlert → Run workflow*. Marque **"Enviar un mensaje de prueba"** para
    comprobar dispositivo, email y Telegram; la página de la ejecución muestra un resumen de
-   qué canales están configurados. Después se ejecuta solo cada hora y actualiza el mapa en
+   qué canales están configurados. El mapa se publica en
    `https://<usuario>.github.io/<repositorio>/`.
+5. Configure el disparo horario (siguiente apartado): sin él, ForestAlert corre solo cuando
+   GitHub tiene a bien ejecutar el respaldo programado, que en la práctica puede ser cada
+   varias horas.
+
+### Disparo horario con cron-job.org (necesario, gratis)
+
+El horario propio de GitHub Actions no es fiable para avisos: GitHub retrasa las ejecuciones
+programadas cuando tiene mucha carga y, si la carga es alta, descarta algunas sin dejar
+ningún error. En este repositorio, con `cron: "17 * * * *"`, corrieron 6 veces en 38 horas
+(del 4 al 6 de diciembre de 2026), con huecos de 5 a 10 horas. Por eso la ejecución horaria
+la pide un servicio externo gratuito, cron-job.org, por la API de GitHub. El horario de
+GitHub queda como respaldo en `respaldo-horario.yml`: cada vez que GitHub lo ejecuta mira
+cuándo empezó la última ejecución de ForestAlert y, si fue hace más de 70 minutos, dispara
+una; si el servicio externo funciona, no hace nada.
+
+1. **Token de GitHub** (solo sirve para lanzar el workflow). En GitHub: foto de perfil →
+   *Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate
+   new token*. Nombre: «ForestAlert disparo horario». Caducidad: la que prefiera (por
+   ejemplo un año; cuando caduque, cron-job.org y healthchecks.io lo avisarán). *Resource
+   owner*: su usuario. *Repository access*: **Only select repositories** y elija este
+   repositorio. *Permissions → Repository permissions*: **Actions: Read and write** y nada
+   más. *Generate token* y cópielo (no se vuelve a mostrar).
+2. **Cuenta en <https://cron-job.org>** (gratuita) → *Create cronjob*:
+   - *Title*: «ForestAlert cada hora».
+   - *URL*: `https://api.github.com/repos/<usuario>/<repositorio>/actions/workflows/forestalert.yml/dispatches`
+   - *Execution schedule*: *Custom*, **minuto 7** de todas las horas, todos los días (lejos
+     de :00, la hora de más carga).
+   - *Notify me when*: active el aviso cuando falle la ejecución y cuando se desactive el
+     trabajo.
+   - Pestaña *Advanced*: *Request method* **POST**; en *Headers* añada
+     `Accept: application/vnd.github+json`, `Authorization: Bearer <token del paso 1>`,
+     `Content-Type: application/json` y `X-GitHub-Api-Version: 2026-03-10`; en *Request body*
+     escriba exactamente `{"ref":"main","inputs":{"origen":"horario"}}`.
+3. Pulse *Test run*. Debe responder con un código 2xx (200 o 204) y en *Actions → ForestAlert*
+   debe aparecer una ejecución nueva en uno o dos minutos. Un 401 indica un token mal
+   copiado o caducado; un 403 o 404, que al token le falta el repositorio o el permiso
+   *Actions*; un 422, un error en el cuerpo (revise `main` y `horario`).
+
+`origen=horario` hace que esa ejecución no repita las pruebas automáticas, que siguen
+corriendo en las ejecuciones manuales. Si dos disparos coinciden, el segundo espera a que
+termine el primero y no se repiten avisos.
 
 ### Vigilancia externa con healthchecks.io (recomendada, gratis)
 
-Si el workflow deja de ejecutarse (GitHub lo desactiva tras 60 días sin actividad, se agota
-la cuota de minutos o falla una clave), ForestAlert no puede avisarlo por sí mismo. Un
-servicio externo sí: espera una señal en cada ejecución y avisa cuando no llega.
+Si el workflow deja de ejecutarse (caduca el token del disparo horario, cron-job.org falla,
+se agota la cuota de minutos o falla una clave), ForestAlert no puede avisarlo por sí mismo.
+Un servicio externo sí: espera una señal en cada ejecución y avisa cuando no llega.
+Actívelo después del disparo horario: con solo el horario de GitHub avisaría de caídas casi
+todo el día.
 
 1. Cree una cuenta en <https://healthchecks.io>. El plan gratuito *Hobbyist* vigila hasta
    20 trabajos.
 2. **Add Check**. En *Period* ponga **1 hour** (el workflow corre cada hora) y en *Grace
-   Time* **1 hour**: GitHub a veces retrasa las ejecuciones programadas cuando tiene mucha
-   carga, y así no hay falsas alarmas.
+   Time* **30 minutes**: cubre la duración de una ejecución y los retrasos habituales de
+   GitHub al arrancarla, y avisa como mucho hora y media después de la última señal.
 3. Copie la *ping URL* (`https://hc-ping.com/…`) y guárdela como secreto `HEALTHCHECK_URL`.
 4. En *Integrations* elija cómo quiere el aviso: el email de la cuenta ya viene activado, y
    puede añadir Telegram u otros.
@@ -447,10 +505,14 @@ no se pudo entregar un aviso) o si empezó y no terminó. Con `--dry-run` no se 
 si `HEALTHCHECK_URL` no está definido no se hace ninguna llamada. Si healthchecks.io no
 responde, la ejecución sigue igual: cada señal espera como mucho 10 s y se intenta dos veces.
 
-Notas: en repositorios **privados** el plan gratuito incluye 2 000 min/mes (cada ejecución
-tarda ~1 min → ~720 min/mes); en **públicos** es ilimitado. GitHub **desactiva los
-workflows programados tras 60 días sin actividad en el repositorio** (le avisa por email);
-basta con volver a activarlo o hacer un commit. El estado se guarda en la caché de Actions.
+Notas: en repositorios **privados** el plan gratuito incluye 2 000 min/mes y GitHub
+redondea cada trabajo al minuto: cada ejecución horaria usa de 2 a 5 minutos facturables
+(ejecución y publicación), entre 1 440 y 3 600 min/mes, así que no alcanza; en **públicos**
+es ilimitado. GitHub **desactiva los workflows programados tras 60 días sin actividad en un
+repositorio público**: por eso el horario de GitHub está en un workflow aparte,
+`respaldo-horario.yml`, y si se desactiva solo se pierde el respaldo; el disparo externo
+sigue funcionando. Para reactivarlo: *Actions → ForestAlert · respaldo horario → Enable
+workflow*. El estado se guarda en la caché de Actions.
 
 ### Opción B: servidor propio con Docker
 Sirve un PC, una Raspberry Pi 4/5, o una VM gratuita (p. ej. Oracle Cloud *Always Free*).
@@ -580,7 +642,8 @@ forestalert/
   protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
   geo.py, state.py, config.py, cli.py
-.github/workflows/        ejecución programada gratuita
+.github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
+                          respaldo-horario.yml (horario de GitHub como respaldo)
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)

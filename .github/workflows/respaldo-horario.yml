@@ -1,0 +1,50 @@
+# Respaldo del disparo horario de ForestAlert.
+#
+# El disparo principal lo hace cada hora un servicio externo (cron-job.org, ver README,
+# «Disparo horario»), porque el horario de GitHub retrasa o descarta muchas ejecuciones.
+# Este horario de GitHub es la red de seguridad: si la última ejecución de ForestAlert
+# empezó hace más de 70 minutos (el servicio externo falló, el token caducó o aún no se
+# configuró), dispara una. Si el servicio externo funciona, no hace nada.
+#
+# Va en un archivo aparte porque GitHub desactiva los workflows programados tras 60 días
+# sin actividad en un repositorio público: así solo se desactivaría este respaldo, y el
+# workflow principal seguiría aceptando el disparo externo.
+name: ForestAlert · respaldo horario
+
+on:
+  schedule:
+    - cron: "41 * * * *"   # minuto 41: lejos de :00 y del disparo externo (minuto 7)
+
+permissions:
+  actions: write   # leer las ejecuciones y disparar forestalert.yml
+  contents: read
+
+concurrency:
+  group: forestalert-respaldo
+  cancel-in-progress: true
+
+jobs:
+  disparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Disparar ForestAlert si no ha corrido en la última hora
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RAMA: ${{ github.event.repository.default_branch }}
+          LIMITE_MIN: "70"
+        run: |
+          ultima=$(gh run list -R "$REPO" --workflow forestalert.yml --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true)
+          if [ -n "$ultima" ]; then
+            edad=$(( ( $(date -u +%s) - $(date -u -d "$ultima" +%s) ) / 60 ))
+            if [ "$edad" -lt "$LIMITE_MIN" ]; then
+              echo "La última ejecución de ForestAlert empezó hace $edad min: no hace falta otra." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "La última ejecución de ForestAlert empezó hace $edad min (límite: $LIMITE_MIN): se dispara una." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::warning::El disparo horario externo no llegó a tiempo (última ejecución hace $edad min). Revise cron-job.org y el token, o configúrelos (README, «Disparo horario»)."
+          else
+            echo "No se pudo leer la última ejecución de ForestAlert: se dispara una por si acaso." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          gh workflow run forestalert.yml -R "$REPO" --ref "$RAMA" -f origen=horario
