@@ -241,6 +241,49 @@ def test_record_errors_fail_fast_and_never_raise(fake_http, tmp_path):
     assert SatifRecorder({"enabled": False}, http2, tmp_path / "x").record(fw, "UTC") == {"estado": "desactivado"}
 
 
+def test_empty_map_is_a_failed_reading_and_keeps_the_good_one(fake_http, tmp_path):
+    fw = FakeFW()
+    colors = {6: (GREEN, YELLOW), 12: (ORANGE, RED), 18: (GREEN, GREEN)}
+    http = fake_http({("GET", satif.DEFAULT_URL): wms_route(colors)})
+    rec = SatifRecorder({"enabled": True}, http, tmp_path / "satif")
+    t1 = datetime(2026, 12, 4, 13, 17, tzinfo=timezone.utc)
+    assert rec.record(fw, "America/Costa_Rica", now=t1)["estado"] == "ok"
+
+    # Una hora después la capa de 12 h llega como imagen válida pero transparente.
+    colors[12] = (None, None)
+    s = rec.record(fw, "America/Costa_Rica", now=t1 + timedelta(hours=1))
+    assert s["estado"] == "parcial", "una hora sin clases no puede pasar por una lectura correcta"
+    assert set(s["horas"]) == {6, 18}
+    assert len(s["errores"]) == 1 and "ninguna clase de la leyenda" in s["errores"][0]
+    assert len(http.calls) == 6, "no es un fallo de red: se siguen leyendo las otras horas"
+    day = json.loads((tmp_path / "satif" / "2026-12-04.json").read_text())
+    assert [x["clases"] for x in day["satif"]["12"]] == ["232"], "el mapa bueno sigue siendo el del día"
+    assert day["errores"][-1]["hora"] == 12
+    pairs = load_pairs(tmp_path / "satif", hours=(12,))
+    assert sorted(c for _, c, *_ in pairs) == [2, 2, 3]
+
+    # Las tres capas vacías: error, y nada se sobrescribe.
+    colors.update({6: (None, None), 18: (None, None)})
+    s = rec.record(fw, "America/Costa_Rica", now=t1 + timedelta(hours=2))
+    assert s["estado"] == "error" and len(s["errores"]) == 3 and not s["horas"]
+    day = json.loads((tmp_path / "satif" / "2026-12-04.json").read_text())
+    assert [len(day["satif"][h]) for h in ("6", "12", "18")] == [1, 1, 1]
+
+
+def test_load_pairs_ignores_readings_without_classes(fake_http, tmp_path):
+    """Un archivo anterior al filtro podría tener una lectura vacía al final del día."""
+    fw = FakeFW()
+    http = fake_http({("GET", satif.DEFAULT_URL): wms_route({6: (GREEN, RED), 12: (GREEN, RED), 18: (GREEN, RED)})})
+    rec = SatifRecorder({"enabled": True}, http, tmp_path / "satif")
+    rec.record(fw, "America/Costa_Rica", now=datetime(2026, 12, 4, 13, 17, tzinfo=timezone.utc))
+    f = tmp_path / "satif" / "2026-12-04.json"
+    doc = json.loads(f.read_text())
+    doc["satif"]["6"].append({"desde": "2026-12-04T20:17Z", "hasta": "2026-12-04T20:17Z",
+                              "clases": NO_DATA * 3, "igual_que_ayer": False})
+    f.write_text(json.dumps(doc))
+    assert sorted(c for _, c, *_ in load_pairs(tmp_path / "satif", hours=(6,))) == [0, 0, 3]
+
+
 def test_retention_prunes_old_days(fake_http, tmp_path):
     fw = FakeFW()
     http = fake_http({("GET", satif.DEFAULT_URL): wms_route({h: (GREEN, GREEN) for h in LAYERS})})
