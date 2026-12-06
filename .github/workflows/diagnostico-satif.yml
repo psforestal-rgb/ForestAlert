@@ -1,0 +1,106 @@
+# Prueba temporal de un solo uso: ¿por qué el servidor del SATIF corta la conexión
+# a las ejecuciones de GitHub? Cada variante corre en su propia máquina, para que un
+# posible bloqueo tras la primera petición no contamine las demás. Esta rama se borra
+# después de leer el resultado.
+name: Diagnóstico SATIF (temporal)
+
+on:
+  push:
+    branches: [diagnostico-satif]
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        variante:
+          - actual            # exactamente como el registrador (ForestAlert/1.0.0, sesión Http)
+          - descriptiva       # identificación con enlace de contacto y encabezados Accept estándar
+          - requests_defecto  # python-requests sin identificación propia
+          - curl_defecto      # curl con su identificación por defecto
+          - capacidades       # GetCapabilities con la identificación actual
+          - raiz              # "/" del mismo servidor con la identificación actual
+          - tls_sin_ua        # conexión cruda: TLS y una petición mínima sin User-Agent
+          - visor             # el otro servidor del SINAC (gestion.incendiosforestales.cr)
+          - control_imn       # otro sitio del Estado costarricense (www.imn.ac.cr)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Probar
+        env:
+          VARIANTE: ${{ matrix.variante }}
+        run: |
+          python - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os, socket, ssl, subprocess, time
+          import requests
+          from forestalert import __version__
+          from forestalert.http import Http
+          from forestalert.satif import DEFAULT_URL, LAYERS
+
+          HOST = "geopgestion.incendiosforestales.cr"
+          PARAMS = {
+              "SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": "GetMap", "LAYERS": LAYERS[6], "STYLES": "",
+              "SRS": "EPSG:4326", "BBOX": "-85.85200,8.16950,-82.61950,11.09920", "WIDTH": 647, "HEIGHT": 586,
+              "FORMAT": "image/png", "TRANSPARENT": "TRUE",
+          }
+          CAPS = {"SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": "GetCapabilities"}
+          UA_ACTUAL = f"ForestAlert/{__version__}"
+          UA_DESC = (f"ForestAlert/{__version__} (+https://github.com/psforestal-rgb/ForestAlert; "
+                     "alertas de incendios forestales, Costa Rica)")
+
+          def resp(r):
+              body = r.content
+              kind = "PNG" if body.startswith(b"\x89PNG") else ("XML" if body.lstrip()[:5] in (b"<?xml", b"<WMT_", b"<!DOC") else "otro")
+              return f"HTTP {r.status_code} · {len(body)} bytes · {r.headers.get('Content-Type', '?')} · {kind}"
+
+          def curl(url, ua=None):
+              cmd = ["curl", "-sS", "-o", "/tmp/cuerpo", "--max-time", "30",
+                     "-w", "HTTP %{http_code} · %{size_download} bytes · %{content_type} · IP %{remote_ip} · TLS %{ssl_verify_result}"]
+              if ua:
+                  cmd += ["-A", ua]
+              p = subprocess.run(cmd + [url], capture_output=True, text=True)
+              return (p.stdout + (" · " + p.stderr.strip() if p.stderr.strip() else "")).strip() + f" · salida curl {p.returncode}"
+
+          def raw_tls():
+              ctx = ssl.create_default_context()
+              with socket.create_connection((HOST, 443), timeout=20) as s:
+                  with ctx.wrap_socket(s, server_hostname=HOST) as t:
+                      info = f"{t.version()} · cert CN={dict(x[0] for x in t.getpeercert()['subject']).get('commonName')}"
+                      t.sendall(f"GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n".encode())
+                      first = t.recv(200).split(b"\r\n", 1)[0].decode("latin-1") or "(cerrada sin respuesta)"
+                      return f"{info} · respuesta: {first}"
+
+          v = os.environ["VARIANTE"]
+          gm = requests.Request("GET", DEFAULT_URL, params=PARAMS).prepare().url
+          pruebas = {
+              "actual": lambda: resp(Http(timeout=30, retries=0).get(DEFAULT_URL, params=PARAMS)),
+              "descriptiva": lambda: resp(requests.get(DEFAULT_URL, params=PARAMS, timeout=30, headers={
+                  "User-Agent": UA_DESC, "Accept": "image/png,image/*;q=0.8,*/*;q=0.5",
+                  "Accept-Language": "es-CR,es;q=0.9"})),
+              "requests_defecto": lambda: resp(requests.get(DEFAULT_URL, params=PARAMS, timeout=30)),
+              "curl_defecto": lambda: curl(gm),
+              "capacidades": lambda: resp(requests.get(DEFAULT_URL, params=CAPS, timeout=30, headers={"User-Agent": UA_ACTUAL})),
+              "raiz": lambda: resp(requests.get(f"https://{HOST}/", timeout=30, headers={"User-Agent": UA_ACTUAL})),
+              "tls_sin_ua": raw_tls,
+              "visor": lambda: curl("https://gestion.incendiosforestales.cr/mapa/mapa", UA_ACTUAL),
+              "control_imn": lambda: curl("https://www.imn.ac.cr/", UA_ACTUAL),
+          }
+          print(f"### {v}\n")
+          for intento in (1, 2):
+              t0 = time.monotonic()
+              try:
+                  out = pruebas[v]()
+              except Exception as e:  # noqa: BLE001 - se informa cualquier falla
+                  out = f"FALLA {type(e).__name__}: {str(e)[-220:]}"
+              print(f"- intento {intento} ({time.monotonic() - t0:.1f} s): {out}")
+              time.sleep(15)
+          EOF
