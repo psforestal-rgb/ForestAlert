@@ -5,7 +5,7 @@ from pathlib import Path
 
 from forestalert.app import App
 from forestalert.config import Config
-from forestalert.dashboard import simplify_ring
+from forestalert.dashboard import compact_payload, decode_rows, encode_rows, expand_payload, simplify_ring
 from forestalert.geo import Area
 from forestalert.models import Event
 
@@ -114,6 +114,8 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     assert all(len(p["crtm05"]) == 2 for p in inc["puntos"])
     assert by_area["zona"]["asp"] is None  # sin capa de ASP configurada
     de = data["deforestacion"]
+    assert "puntos" not in de and de["filas"]["campos"][:2] == ["lat", "lon"], "se publica en filas compactas"
+    de = expand_payload(data)["deforestacion"]
     assert [z["area"] for z in de["zonas"]] == ["pais", "zona"]  # más reciente primero
     assert de["puntos"][0]["fecha"] == "2026-11-25"
     assert data["fuentes"]["firms"]["estado"] == "ok"
@@ -293,8 +295,38 @@ def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
     written = write_site(Builder(), out)
     saved = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
     assert written["deforestacion"]["zonas"] == [{"id": 0}]
-    assert saved["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
+    assert "puntos" not in saved["deforestacion"]
+    assert expand_payload(saved)["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
     assert saved["fuentes"]["gfw"]["estado"] == "error"
+
+    # La publicación anterior ya en filas compactas (la de ahora) también se aprovecha.
+    (out / "data" / "alertas.json").write_text(json.dumps(compact_payload(previous)), encoding="utf-8")
+    again = load_previous_alerts(out, None)
+    assert again["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
+
+
+def test_compact_rows_round_trip_and_size():
+    import random
+    rnd = random.Random(7)
+    pts = [{"lat": round(rnd.uniform(8.1, 11.1), 5), "lon": round(rnd.uniform(-85.9, -82.6), 5),
+            "fecha": f"2026-{rnd.randint(9, 12):02d}-{rnd.randint(1, 28):02d}",
+            "conf": rnd.choice(["high", "nominal", "highest"]), "fuente": rnd.choice(["GLAD-S2", "RADD", "DIST"]),
+            "area": rnd.choice(["cr-prioritaria", "cr-intermedia", "costa-rica"]), "zona": rnd.randint(0, 2500)}
+           for _ in range(20000)]
+    pts[3]["conf"] = None                 # valores ausentes
+    pts[5]["extra"] = {"x": 1}            # una clave que no tienen los demás no se pierde
+    block = encode_rows(pts)
+    assert block["campos"] == ["lat", "lon", "fecha", "conf", "fuente", "area", "zona", "extra"]
+    assert set(block["valores"]) == {"fecha", "conf", "fuente", "area"}
+    back = decode_rows(json.loads(json.dumps(block)))
+    assert back == [dict({k: None for k in block["campos"]}, **p) for p in pts]
+    as_objects = len(json.dumps(pts, separators=(",", ":")))
+    as_rows = len(json.dumps(block, separators=(",", ":")))
+    assert as_rows < 0.5 * as_objects, (as_rows, as_objects)
+    assert decode_rows(None) == [] and decode_rows({"campos": ["a"]}) == []
+    # Lo que no tiene filas (publicaciones antiguas, otras claves) queda igual.
+    old = {"deforestacion": {"puntos": [{"lat": 1}]}}
+    assert expand_payload(old) is old and compact_payload({"x": 1}) == {"x": 1}
 
 
 # ------------------------------------------------------ descargas e historial

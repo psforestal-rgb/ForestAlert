@@ -39,7 +39,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = logging.getLogger(__name__)
 
-DATA_VERSION = 1
+DATA_VERSION = 2  # 2: deforestacion.puntos se publica en filas compactas (deforestacion.filas)
+# Campos de texto repetidos que en las filas compactas se guardan como índice a su lista de valores.
+CODED_FIELDS = ("fecha", "conf", "fuente", "area", "producto", "satelite", "dn")
 MAX_POINTS = 20000  # por tipo; si se supera se conservan los más recientes
 SIMPLIFY_M = {"areas": 20.0, "asp": 25.0}
 _M_PER_DEG = 111320.0
@@ -504,6 +506,72 @@ class DashboardBuilder:
         }
 
 
+def encode_rows(points: list[dict[str, Any]], coded: tuple[str, ...] = CODED_FIELDS) -> dict[str, Any]:
+    """Lista de objetos -> {campos, valores, filas}.
+
+    Los 20 000 píxeles de deforestación como objetos repiten las mismas claves y textos en cada
+    uno (unos 2,5 MB); en filas, con los textos repetidos sustituidos por su índice en
+    `valores[campo]`, ocupan menos de la mitad. Los campos salen de todas las claves, en el
+    orden en que aparecen, así que no se pierde ninguno. La página y decode_rows deshacen el
+    cambio.
+    """
+    fields = list(dict.fromkeys(k for p in points for k in p))
+    values: dict[str, list[Any]] = {}
+    index: dict[str, dict[Any, int]] = {}
+    for k in fields:
+        if k in coded and all(isinstance(p.get(k), (str, type(None))) for p in points):
+            values[k] = []
+            index[k] = {}
+    rows = []
+    for p in points:
+        row = []
+        for k in fields:
+            v = p.get(k)
+            if k in index and v is not None:
+                pos = index[k].get(v)
+                if pos is None:
+                    pos = index[k][v] = len(values[k])
+                    values[k].append(v)
+                v = pos
+            row.append(v)
+        rows.append(row)
+    return {"campos": fields, "valores": values, "filas": rows}
+
+
+def decode_rows(block: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Inversa de encode_rows (los campos ausentes de un punto vuelven como None)."""
+    if not isinstance(block, dict) or not isinstance(block.get("campos"), list):
+        return []
+    fields = block["campos"]
+    values = block.get("valores") or {}
+    out = []
+    for row in block.get("filas") or []:
+        out.append({
+            k: (values[k][v] if k in values and v is not None else v)
+            for k, v in zip(fields, row)
+        })
+    return out
+
+
+def compact_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Copia para publicar: deforestacion.puntos pasa a deforestacion.filas."""
+    de = payload.get("deforestacion")
+    if not isinstance(de, dict) or not isinstance(de.get("puntos"), list):
+        return payload
+    out = dict(payload)
+    out["deforestacion"] = {k: v for k, v in de.items() if k != "puntos"}
+    out["deforestacion"]["filas"] = encode_rows(de["puntos"])
+    return out
+
+
+def expand_payload(data: Any) -> Any:
+    """Publicación leída (nueva o antigua) -> deforestacion.puntos como lista de objetos."""
+    de = data.get("deforestacion") if isinstance(data, dict) else None
+    if isinstance(de, dict) and not isinstance(de.get("puntos"), list) and isinstance(de.get("filas"), dict):
+        de["puntos"] = decode_rows(de.pop("filas"))
+    return data
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -542,7 +610,7 @@ def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str
     local = out_dir / "data" / "alertas.json"
     if local.is_file():
         try:
-            found = _with_deforestation(json.loads(local.read_text(encoding="utf-8")))
+            found = _with_deforestation(expand_payload(json.loads(local.read_text(encoding="utf-8"))))
         except (OSError, json.JSONDecodeError) as exc:
             log.info("No se pudo leer %s (%s)", local, exc)
             found = None
@@ -557,7 +625,7 @@ def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str
         if response.status_code != 200:
             log.info("Publicación anterior HTTP %s (%s)", response.status_code, url)
             return None
-        return _with_deforestation(response.json())
+        return _with_deforestation(expand_payload(response.json()))
     except Exception as exc:  # noqa: BLE001 - no impedir la publicación nueva
         log.info("No se pudo leer la publicación anterior (%s)", exc)
         return None
@@ -609,7 +677,7 @@ def write_site(
     except Exception as exc:  # noqa: BLE001 - el historial no debe impedir el mapa
         log.exception("No se pudo actualizar el historial")
         payload["historial"] = {"error": str(exc)}
-    _write_json(out_dir / "data" / "alertas.json", payload)
+    _write_json(out_dir / "data" / "alertas.json", compact_payload(payload))
     for name, fc in builder.build_layers().items():
         _write_json(out_dir / "capas" / name, fc)
     log.info(

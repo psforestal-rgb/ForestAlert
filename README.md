@@ -4,6 +4,11 @@ Sistema gratuito de **alertas de incendios forestales y deforestación** que con
 servicios satelitales públicos y envía avisos por **tres canales: notificación en el dispositivo (ntfy, push al móvil o PC), email y Telegram**, y publica una
 página web con el mapa de todas las alertas activas.
 
+> **Herramienta de apoyo, no oficial.** ForestAlert no sustituye al SATIF, a los avisos del
+> Programa Nacional de Manejo del Fuego ni a los canales oficiales del SINAC. Lo dicen la
+> página (pestañas *Alertas* y *Mapa*) y el final de cada aviso de incendio, deforestación y
+> riesgo. Todo foco debe verificarse en campo.
+
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS S-NPP, NOAA-20, NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
@@ -156,6 +161,28 @@ y usa la primera con datos: VIIRS NOAA-20, luego NOAA-21 y luego MODIS Aqua, de 
 atrás. La fecha y el satélite usados se leen en la atribución del mapa.
 La página se puede instalar: un service worker guarda la aplicación para abrirla desde
 la pantalla de inicio y volver a verla si la red falla después de haberla cargado.
+
+**Sin señal (en campo).** Tras abrirla una vez con conexión, sin señal funcionan:
+- la página y los últimos datos descargados, con el aviso «📴 Sin conexión: datos guardados
+  de …» en la cabecera; al volver la señal se actualizan solos;
+- los límites de la zona prioritaria, del país y de las ASP, y un **fondo propio** con la
+  tierra firme y la costa, que aparece donde no hay tesela;
+- las **teselas del mapa de fondo que ya se vieron** con conexión (hasta 2000, unos 40 a
+  80 MB; se borran primero las más antiguas). No se descargan zonas por adelantado: las normas
+  de uso de OpenStreetMap lo prohíben. Para tenerlas, recorra antes con señal la zona y los
+  acercamientos que vaya a usar;
+- «Mi ubicación» y «Cerca de mí», con el GPS del teléfono;
+- la verificación en campo, que queda en cola y se envía al volver la conexión.
+
+Con señal débil, una tesela guardada se muestra si la nueva tarda más de 4 s, y se
+reemplaza cuando llega. Solo se guardan teselas de servidores que permiten leerlas (CORS):
+las demás se ven en línea, pero no sin señal.
+
+**Formato de `data/alertas.json`** (versión 2): los píxeles de deforestación van en filas
+compactas, `deforestacion.filas = {campos, valores, filas}`; en los campos con lista en
+`valores`, la fila guarda la posición del valor en esa lista. Con 17 400 píxeles el archivo
+pasa de 2,6 MB a 1 MB. La página y `forestalert.dashboard.expand_payload` lo devuelven a la
+lista de objetos `deforestacion.puntos` de antes.
 
 **Activarla (una sola vez)**: *Settings → Pages → Build and deployment → Source:*
 **GitHub Actions**. Hasta entonces el trabajo `deploy` del workflow fallará (las alertas no se

@@ -130,6 +130,7 @@
   let ajLoadedFrom = null;
   let memoryToken = '';
   let LIVE = null; // datos en vivo (alertas.json); DATA puede ser un día del historial
+  let offlineData = false; // el último alertas.json llegó de la copia guardada (sin red)
   let HIST_INDEX = null; // data/historial/indice.json
   let histDay = null; // 'AAAA-MM-DD' mientras se consulta un día pasado
   let userPos = null; // { lat, lon, acc, t } de «Mi ubicación»
@@ -252,6 +253,14 @@
   map.createPane('labels');
   map.getPane('labels').style.zIndex = 390;
   map.getPane('labels').style.pointerEvents = 'none';
+  // Fondo propio (tierra firme de Costa Rica) debajo de las teselas (200): solo se ve donde no
+  // hay tesela, p. ej. sin señal en una zona que no se había mirado. Viene de capas/areas.geojson,
+  // que se guarda para usar sin red.
+  map.createPane('fondo');
+  map.getPane('fondo').style.zIndex = 150;
+  map.getPane('fondo').style.pointerEvents = 'none';
+  const fondoRenderer = L.canvas({ pane: 'fondo', padding: 0.3 });
+  const fondoLayer = L.layerGroup().addTo(map);
   let baseLayer = null;
   let labelsLayer = null;
   const groups = {
@@ -1363,7 +1372,28 @@
   }
 
   // ---------------------------------------------------------- capas fijas
+  function cssVar(name, fallback) {
+    try {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+    } catch (e) { return fallback; }
+  }
+  function drawFondo() {
+    fondoLayer.clearLayers();
+    if (!AREAS_GEO) return;
+    const land = AREAS_GEO.features.filter((f) => f.geometry && f.properties.nivel === 'BAJA');
+    if (!land.length) return;
+    L.geoJSON({ type: 'FeatureCollection', features: land }, {
+      pane: 'fondo',
+      renderer: fondoRenderer,
+      interactive: false,
+      style: {
+        stroke: true, color: cssVar('--map-costa', '#9e9e9e'), weight: 1,
+        fill: true, fillColor: cssVar('--map-tierra', '#f2efe9'), fillOpacity: 1,
+      },
+    }).addTo(fondoLayer);
+  }
   function buildStaticLayers() {
+    drawFondo();
     groups.asp.clearLayers();
     for (const key of areaKeys) { if (map.hasLayer(groups[key])) map.removeLayer(groups[key]); delete groups[key]; }
     areaKeys = [];
@@ -1782,7 +1812,12 @@
     // Avisos: los de frescura se pueden ocultar hasta que cambien; el del archivo, no.
     const notes = [];
     const ageH = hoursAgo(live.generado);
-    if (ageH > STALE_HOURS) {
+    const sinRed = offlineData || navigator.onLine === false;
+    if (sinRed) {
+      notes.push(compact
+        ? `📴 Sin conexión: datos guardados de ${fmtDateTime(live.generado)}.`
+        : `📴 Sin conexión: se muestran los datos guardados, publicados ${fmtDateTime(live.generado)} (${ago(live.generado)}). Se actualizan solos al volver la señal.`);
+    } else if (ageH > STALE_HOURS) {
       notes.push(compact
         ? `Datos de hace ${Math.round(ageH)} h: revise que GitHub Actions siga ejecutándose.`
         : `Los datos tienen ${Math.round(ageH)} h: compruebe que el workflow de GitHub Actions se esté ejecutando.`);
@@ -2347,11 +2382,36 @@
       caches.open(SHELL_CACHE).then((cache) => cache.put(url, response)).catch(() => {});
     } catch (e) { /* sin caché: la página sigue funcionando en línea */ }
   }
-  async function fetchJson(url) {
+  async function fetchJson(url, meta) {
     const r = await fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-    rememberForOffline(url, r.clone());
+    const guardado = r.headers.get('X-ForestAlert-Sin-Red') === '1';
+    if (meta) meta.guardado = guardado;
+    if (!guardado) rememberForOffline(url, r.clone());
     return r.json();
+  }
+  // Las filas compactas de alertas.json (deforestación) vuelven a ser objetos, como antes:
+  // { campos: [...], valores: { campo: [lista de valores] }, filas: [[...], ...] }. En los campos
+  // con lista de valores la fila guarda el índice; en el resto, el valor.
+  function decodeRows(block) {
+    if (!block || !Array.isArray(block.campos) || !Array.isArray(block.filas)) return [];
+    const vals = block.valores || {};
+    return block.filas.map((row) => {
+      const o = {};
+      block.campos.forEach((k, i) => {
+        const v = row[i];
+        o[k] = vals[k] && v !== null && v !== undefined ? vals[k][v] : v;
+      });
+      return o;
+    });
+  }
+  function expandData(d) {
+    const de = d && d.deforestacion;
+    if (de && !Array.isArray(de.puntos)) {
+      de.puntos = decodeRows(de.filas);
+      delete de.filas;
+    }
+    return d;
   }
   async function prepareOffline() {
     if (!('serviceWorker' in navigator)) return;
@@ -2359,12 +2419,15 @@
       const ready = navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
         .then(() => navigator.serviceWorker.ready);
       await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
+      // Que el navegador no borre la caché (datos y teselas vistas) cuando le falte espacio.
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     } catch (e) { /* la página sigue funcionando en línea */ }
   }
   async function loadData(first) {
     let fresh;
+    const meta = {};
     try {
-      fresh = await fetchJson('data/alertas.json');
+      fresh = expandData(await fetchJson('data/alertas.json', meta));
     } catch (e) {
       if (first) {
         const banner = $('#banner');
@@ -2376,6 +2439,7 @@
       }
       return;
     }
+    offlineData = meta.guardado === true;
     if (LIVE && fresh.generado === LIVE.generado) { renderHeader(); return; }
     LIVE = fresh;
     if (histDay && !first) {
@@ -2562,13 +2626,18 @@
     await loadHistIndex();
     await handleSharedFoco();
     setInterval(() => loadData(false), REFRESH_MS);
+    window.addEventListener('online', () => loadData(false));
+    window.addEventListener('offline', () => renderHeader());
+    try {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawFondo);
+    } catch (e) { /* navegador antiguo: el fondo conserva sus colores */ }
   }
 
   // Para pruebas automáticas (mismo formato y reglas que ajustes.py).
   window.ForestAlert = {
     toYaml, validateAjustes, AJ_DEFAULTS, rerender, map,
     // para pruebas automáticas
-    distanceKm, bearingDeg, compass, shareUrl, parseShareHash, indexValue, setHistDay, leaveHist,
+    distanceKm, bearingDeg, compass, shareUrl, parseShareHash, indexValue, setHistDay, leaveHist, decodeRows, expandData,
     state: () => ({ histDay, userPos, riskIndex: currentIndex() }),
   };
   init();

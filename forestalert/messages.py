@@ -13,6 +13,8 @@ from .protected import ProtectedAreas
 
 DIAS_ES = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta", "highest": "máxima"}
+# Al final de los avisos: quien los recibe en el teléfono no debe confundirlos con un aviso oficial.
+NO_OFICIAL = "ForestAlert es una herramienta de apoyo: no sustituye al SATIF ni a los avisos oficiales del SINAC."
 
 
 def maps_link(lat: float, lon: float) -> str:
@@ -106,6 +108,7 @@ class Formatter:
             "",
             f"Mapa FIRMS: {firms_map_link(top.lat, top.lon)}",
             "Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.",
+            NO_OFICIAL,
         ]
         sev = "critical" if n_high or (top.max_attr("frp") or 0) >= 50 or area.priority == 1 else "warning"
         return Message(
@@ -142,6 +145,7 @@ class Formatter:
             "",
             f"Mapa GFW: {gfw_map_link()}",
             "Fuente: Global Forest Watch. La fecha es la de detección satelital; las alertas pueden publicarse días después.",
+            NO_OFICIAL,
         ]
         high = any(e.confidence in ("high", "highest") for e in events)
         return Message(
@@ -175,6 +179,7 @@ class Formatter:
             "",
             "Índice de Fosberg (FFWI) calculado con el pronóstico de Open-Meteo: indica condiciones "
             "favorables a la propagación, no la existencia de un incendio. Extreme precauciones y evite quemas.",
+            NO_OFICIAL,
         ]
         critical = any(e.attrs["level"] != e.attrs.get("lowest_level") for e in evs)
         return Message(
