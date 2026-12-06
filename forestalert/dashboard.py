@@ -497,6 +497,7 @@ class DashboardBuilder:
             if not polys:
                 w, s, e, n = a.bbox
                 polys = [[[(w, s), (e, s), (e, n), (w, n), (w, s)]]]
+                props["recuadro"] = True  # solo el recuadro del área, no su forma
             f = _feature(simplify_polygons(polys, SIMPLIFY_M["areas"]), props)
             if f:
                 area_feats.append(f)
@@ -554,12 +555,17 @@ def decode_rows(block: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def compact_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Copia para publicar: deforestacion.puntos pasa a deforestacion.filas."""
+    """Copia para publicar: los píxeles de deforestación pasan a deforestacion.filas.
+
+    deforestacion.puntos queda como lista vacía: una página abierta con el app.js anterior
+    (sin decodificar filas) muestra la deforestación vacía hasta recargar, en vez de fallar.
+    """
     de = payload.get("deforestacion")
     if not isinstance(de, dict) or not isinstance(de.get("puntos"), list):
         return payload
     out = dict(payload)
     out["deforestacion"] = {k: v for k, v in de.items() if k != "puntos"}
+    out["deforestacion"]["puntos"] = []
     out["deforestacion"]["filas"] = encode_rows(de["puntos"])
     return out
 
@@ -567,7 +573,7 @@ def compact_payload(payload: dict[str, Any]) -> dict[str, Any]:
 def expand_payload(data: Any) -> Any:
     """Publicación leída (nueva o antigua) -> deforestacion.puntos como lista de objetos."""
     de = data.get("deforestacion") if isinstance(data, dict) else None
-    if isinstance(de, dict) and not isinstance(de.get("puntos"), list) and isinstance(de.get("filas"), dict):
+    if isinstance(de, dict) and isinstance(de.get("filas"), dict):
         de["puntos"] = decode_rows(de.pop("filas"))
     return data
 
@@ -611,7 +617,7 @@ def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str
     if local.is_file():
         try:
             found = _with_deforestation(expand_payload(json.loads(local.read_text(encoding="utf-8"))))
-        except (OSError, json.JSONDecodeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - un archivo dañado no debe impedir la publicación nueva
             log.info("No se pudo leer %s (%s)", local, exc)
             found = None
         if found:

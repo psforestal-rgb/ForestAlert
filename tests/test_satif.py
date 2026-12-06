@@ -283,6 +283,11 @@ def test_load_pairs_ignores_readings_without_classes(fake_http, tmp_path):
     f.write_text(json.dumps(doc))
     assert sorted(c for _, c, *_ in load_pairs(tmp_path / "satif", hours=(6,))) == [0, 0, 3]
 
+    # Al día siguiente, el primer mapa se compara con el último mapa CON clases de ayer.
+    rec.record(fw, "America/Costa_Rica", now=datetime(2026, 12, 5, 13, 17, tzinfo=timezone.utc))
+    nxt = json.loads((tmp_path / "satif" / "2026-12-05.json").read_text())
+    assert nxt["satif"]["6"][0]["igual_que_ayer"] is True
+
 
 def test_retention_prunes_old_days(fake_http, tmp_path):
     fw = FakeFW()

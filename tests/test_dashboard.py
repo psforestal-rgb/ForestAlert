@@ -114,7 +114,8 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     assert all(len(p["crtm05"]) == 2 for p in inc["puntos"])
     assert by_area["zona"]["asp"] is None  # sin capa de ASP configurada
     de = data["deforestacion"]
-    assert "puntos" not in de and de["filas"]["campos"][:2] == ["lat", "lon"], "se publica en filas compactas"
+    assert de["puntos"] == [] and de["filas"]["campos"][:2] == ["lat", "lon"], "se publica en filas compactas"
+    assert data["version"] == 2
     de = expand_payload(data)["deforestacion"]
     assert [z["area"] for z in de["zonas"]] == ["pais", "zona"]  # más reciente primero
     assert de["puntos"][0]["fecha"] == "2026-11-25"
@@ -125,6 +126,8 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
 
     areas = json.loads((out / "capas" / "areas.geojson").read_text(encoding="utf-8"))
     assert [f["properties"]["id"] for f in areas["features"]] == ["zona", "pais"]
+    # «pais» no tiene forma, solo recuadro: la página no lo dibuja como tierra firme.
+    assert [f["properties"].get("recuadro") for f in areas["features"]] == [None, True]
     assert areas["features"][0]["geometry"]["type"] == "MultiPolygon"
 
 
@@ -295,7 +298,7 @@ def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
     written = write_site(Builder(), out)
     saved = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
     assert written["deforestacion"]["zonas"] == [{"id": 0}]
-    assert "puntos" not in saved["deforestacion"]
+    assert saved["deforestacion"]["puntos"] == [], "vacío para páginas con el app.js anterior"
     assert expand_payload(saved)["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
     assert saved["fuentes"]["gfw"]["estado"] == "error"
 
@@ -303,6 +306,12 @@ def test_keeps_previous_deforestation_when_gfw_fails(tmp_path):
     (out / "data" / "alertas.json").write_text(json.dumps(compact_payload(previous)), encoding="utf-8")
     again = load_previous_alerts(out, None)
     assert again["deforestacion"]["puntos"][0]["fecha"] == "2026-11-20"
+
+    # Un archivo dañado (índice fuera de rango) no impide la publicación: se ignora.
+    bad = compact_payload(previous)
+    bad["deforestacion"]["filas"]["filas"][0][2] = 99
+    (out / "data" / "alertas.json").write_text(json.dumps(bad), encoding="utf-8")
+    assert load_previous_alerts(out, None) is None
 
 
 def test_compact_rows_round_trip_and_size():

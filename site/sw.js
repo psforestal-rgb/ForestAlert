@@ -1,22 +1,30 @@
 /* Caché de ForestAlert para usarlo sin red tras una visita.
  *
- * Cascarón y datos (mismo origen): primero la red; si no hay, lo guardado. Los datos (data/ y
- * capas/) no van en la precarga porque pueden no existir todavía: la página los guarda en esta
- * misma caché al leerlos (SHELL_CACHE en app.js) y, si el worker ya controla la página, también
- * se guardan aquí al pedirlos. Lo que se sirve guardado por falta de red lleva la cabecera
- * X-ForestAlert-Sin-Red, para que la página avise de que los datos no son de ahora.
+ * Cascarón y datos (mismo origen): primero la red, revalidando la copia HTTP (cache: no-cache)
+ * para que tras una publicación no se mezcle un app.js viejo con datos nuevos; si no hay red, lo
+ * guardado; con señal débil, si la red tarda más de SAME_WAIT_MS y hay copia guardada, la copia,
+ * y la descarga sigue para dejar guardada la nueva. Los datos (data/ y capas/) no van en la
+ * precarga porque pueden no existir todavía: la página los guarda en esta misma caché al leerlos
+ * (SHELL_CACHE en app.js) y, si el worker ya controla la página, también se guardan aquí al
+ * pedirlos. Lo servido guardado lleva la cabecera X-ForestAlert-Sin-Red ('1' sin red, 'lento'
+ * con señal débil), para que la página avise de que los datos no son de ahora.
  *
  * Teselas del mapa de fondo: se guardan las que se ven, nunca se descargan por adelantado
  * (las normas de uso de OpenStreetMap lo prohíben). Primero la red; con señal débil, si en
  * TILE_WAIT_MS no llega, se muestra la guardada y la nueva la reemplaza al llegar. Solo se
  * guardan respuestas legibles (CORS): las opacas ocupan varios MB de cuota cada una. Hay un
- * tope de TILE_MAX teselas; se borran primero las guardadas hace más tiempo. */
+ * tope de TILE_MAX teselas; se borran primero las guardadas hace más tiempo (se recorta en la
+ * primera tesela que guarda el worker y luego cada TILE_TRIM_EVERY). */
 const CACHE = 'forestalert-shell-v2';
 const TILE_CACHE = 'forestalert-teselas-v1';
 const KEEP = [CACHE, TILE_CACHE];
 const TILE_MAX = 2000;
 const TILE_TRIM_EVERY = 40;
 const TILE_WAIT_MS = 4000;
+const SAME_WAIT_MS = 8000;
+// Un servidor de teselas se da por «sin CORS» cuando NO_CORS_AFTER veces seguidas falla la
+// petición CORS y en cambio la normal funciona (un corte de señal hace fallar las dos).
+const NO_CORS_AFTER = 2;
 const TILE_HOST = /^(tile\.openstreetmap\.org|server\.arcgisonline\.com|[a-c]\.tile\.opentopomap\.org|[a-d]\.basemaps\.cartocdn\.com|gibs\.earthdata\.nasa\.gov)$/;
 const OFFLINE_HEADER = 'X-ForestAlert-Sin-Red';
 const SHELL = [
@@ -56,44 +64,66 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
-    event.respondWith(sameOrigin(req));
+    event.respondWith(sameOrigin(event));
   } else if (url.protocol === 'https:' && TILE_HOST.test(url.hostname)) {
     event.respondWith(tile(event));
   }
 });
 
-async function sameOrigin(req) {
-  const cache = await caches.open(CACHE);
-  try {
-    const fresh = await fetch(req);
-    if (fresh && fresh.ok && fresh.type === 'basic') cache.put(req, fresh.clone());
-    return fresh;
-  } catch (err) {
-    const cached = await cache.match(req, { ignoreSearch: true })
-      || (req.mode === 'navigate' ? await cache.match('./index.html') : null);
-    if (!cached) throw err;
-    const headers = new Headers(cached.headers);
-    headers.set(OFFLINE_HEADER, '1');
-    return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
-  }
+function marked(cached, why) {
+  const headers = new Headers(cached.headers);
+  headers.set(OFFLINE_HEADER, why);
+  return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
 }
 
-// Servidores que no permiten leer sus teselas (sin CORS): no se vuelve a intentar mientras el
-// worker siga vivo, para no pedir dos veces cada tesela.
+async function sameOrigin(event) {
+  const req = event.request;
+  const cache = await caches.open(CACHE);
+  // Una navegación no admite opciones nuevas; el resto revalida su copia HTTP.
+  const network = (req.mode === 'navigate' ? fetch(req) : fetch(req, { cache: 'no-cache' })).then((fresh) => {
+    if (fresh && fresh.ok && fresh.type === 'basic') {
+      return cache.put(req, fresh.clone()).catch(() => {}).then(() => fresh);
+    }
+    return fresh;
+  });
+  const cachedP = cache.match(req, { ignoreSearch: true })
+    .then((c) => c || (req.mode === 'navigate' ? cache.match('./index.html') : null));
+  const slow = new Promise((resolve) => setTimeout(() => resolve('lento'), SAME_WAIT_MS));
+  const first = await Promise.race([network.then((r) => ({ r }), (e) => ({ e })), slow]);
+  if (first !== 'lento') {
+    if (first.r) return first.r;
+    const cached = await cachedP;
+    if (!cached) throw first.e;
+    return marked(cached, '1');
+  }
+  const cached = await cachedP;
+  if (!cached) return network; // nada guardado: se espera a la red
+  try { event.waitUntil(network.catch(() => null)); } catch (e) { /* evento ya cerrado */ }
+  return marked(cached, 'lento');
+}
+
+// Servidores que no permiten leer sus teselas (sin CORS): mientras el worker siga vivo se piden
+// directamente sin CORS, para no pedir dos veces cada tesela. Solo se marca un servidor cuando,
+// varias veces seguidas, falla la petición CORS y funciona la normal: un corte de señal hace
+// fallar las dos y no lo marca.
 const noCors = new Set();
+const corsMisses = new Map();
 let puts = 0;
 
 async function fetchTile(req) {
   const host = new URL(req.url).hostname;
-  if (!noCors.has(host)) {
-    try {
-      return await fetch(req.url, { mode: 'cors', credentials: 'omit' });
-    } catch (err) {
-      if (self.navigator && self.navigator.onLine === false) throw err; // sin red: no es cosa del servidor
-      noCors.add(host);
-    }
+  if (noCors.has(host)) return fetch(req);
+  try {
+    const res = await fetch(req.url, { mode: 'cors', credentials: 'omit' });
+    corsMisses.delete(host);
+    return res;
+  } catch (corsErr) {
+    const res = await fetch(req); // si también falla, es la red: se propaga el error
+    const misses = (corsMisses.get(host) || 0) + 1;
+    corsMisses.set(host, misses);
+    if (misses >= NO_CORS_AFTER) noCors.add(host);
+    return res;
   }
-  return fetch(req);
 }
 
 async function trimTiles(cache) {
@@ -110,7 +140,7 @@ async function tile(event) {
       try {
         await cache.put(req.url, res.clone());
         puts += 1;
-        if (puts % TILE_TRIM_EVERY === 0) await trimTiles(cache);
+        if (puts === 1 || puts % TILE_TRIM_EVERY === 0) await trimTiles(cache);
       } catch (e) { /* cuota llena o caché no disponible: la tesela se muestra igual */ }
     }
     return res;
@@ -123,5 +153,6 @@ async function tile(event) {
     network.catch(() => null),
     new Promise((resolve) => setTimeout(() => resolve(null), TILE_WAIT_MS)),
   ]);
-  return quick && quick.ok ? quick : cached;
+  // Una respuesta opaca (servidor sin CORS) no deja ver su estado: se da por buena.
+  return quick && (quick.ok || quick.type === 'opaque') ? quick : cached;
 }

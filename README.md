@@ -164,7 +164,9 @@ la pantalla de inicio y volver a verla si la red falla después de haberla carga
 
 **Sin señal (en campo).** Tras abrirla una vez con conexión, sin señal funcionan:
 - la página y los últimos datos descargados, con el aviso «📴 Sin conexión: datos guardados
-  de …» en la cabecera; al volver la señal se actualizan solos;
+  de …» en la cabecera; al volver la señal se actualizan solos. Con señal débil, si los datos
+  tardan más de 8 s, se muestran los guardados con el aviso «📶 Señal débil» y los nuevos se
+  descargan aparte: aparecen en la siguiente actualización (cada 10 minutos);
 - los límites de la zona prioritaria, del país y de las ASP, y un **fondo propio** con la
   tierra firme y la costa, que aparece donde no hay tesela;
 - las **teselas del mapa de fondo que ya se vieron** con conexión (hasta 2000, unos 40 a
@@ -176,12 +178,16 @@ la pantalla de inicio y volver a verla si la red falla después de haberla carga
 
 Con señal débil, una tesela guardada se muestra si la nueva tarda más de 4 s, y se
 reemplaza cuando llega. Solo se guardan teselas de servidores que permiten leerlas (CORS):
-las demás se ven en línea, pero no sin señal.
+las demás se ven en línea, pero no sin señal. Desde aquí no se pudo comprobar cuáles de los
+servidores de fondo envían CORS.
 
 **Formato de `data/alertas.json`** (versión 2): los píxeles de deforestación van en filas
 compactas, `deforestacion.filas = {campos, valores, filas}`; en los campos con lista en
-`valores`, la fila guarda la posición del valor en esa lista. Con 17 400 píxeles el archivo
-pasa de 2,6 MB a 1 MB. La página y `forestalert.dashboard.expand_payload` lo devuelven a la
+`valores`, la fila guarda la posición del valor en esa lista. `deforestacion.puntos` queda
+vacío para que una página abierta con la versión anterior no falle (muestra la deforestación
+vacía hasta recargarla). Si la página recibe datos de una versión que no sabe leer, conserva
+los que tiene y pide cerrarla y volver a abrirla. En una prueba con 17 400 píxeles
+simulados, el archivo pasó de 2,6 MB a 1 MB sin comprimir. La página y `forestalert.dashboard.expand_payload` lo devuelven a la
 lista de objetos `deforestacion.puntos` de antes.
 
 **Activarla (una sola vez)**: *Settings → Pages → Build and deployment → Source:*
@@ -506,8 +512,9 @@ una; si el servicio externo funciona, no hace nada.
    *Actions*; un 422, un error en el cuerpo (revise `main` y `horario`).
 
 `origen=horario` hace que esa ejecución no repita las pruebas automáticas, que siguen
-corriendo en las ejecuciones manuales. Si dos disparos coinciden, el segundo espera a que
-termine el primero y no se repiten avisos.
+corriendo en las ejecuciones manuales. Nunca corren dos ejecuciones a la vez: si llega un
+disparo mientras otra corre, espera; si llegan varios, queda en espera solo el más reciente.
+Los avisos no se repiten.
 
 ### Vigilancia externa con healthchecks.io (recomendada, gratis)
 

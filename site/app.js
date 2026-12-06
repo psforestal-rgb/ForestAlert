@@ -30,6 +30,8 @@
   const PREFS_KEY = 'forestalert.prefs.v1';
   const TOKEN_KEY = 'forestalert.token.v1';
   const REFRESH_MS = 10 * 60 * 1000;
+  // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
+  const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
   const SHELL_CACHE = 'forestalert-shell-v2';
   const STALE_HOURS = 3;
@@ -130,7 +132,10 @@
   let ajLoadedFrom = null;
   let memoryToken = '';
   let LIVE = null; // datos en vivo (alertas.json); DATA puede ser un día del historial
-  let offlineData = false; // el último alertas.json llegó de la copia guardada (sin red)
+  // El último alertas.json llegó de la copia guardada: '1' sin red, 'lento' con señal débil.
+  let offlineData = '';
+  let newerData = false; // hay datos de una versión que esta página no sabe leer
+  let loadSeq = 0; // cada carga de datos lleva un número: se descarta la que llega tarde
   let HIST_INDEX = null; // data/historial/indice.json
   let histDay = null; // 'AAAA-MM-DD' mientras se consulta un día pasado
   let userPos = null; // { lat, lon, acc, t } de «Mi ubicación»
@@ -1380,7 +1385,7 @@
   function drawFondo() {
     fondoLayer.clearLayers();
     if (!AREAS_GEO) return;
-    const land = AREAS_GEO.features.filter((f) => f.geometry && f.properties.nivel === 'BAJA');
+    const land = AREAS_GEO.features.filter((f) => f.geometry && f.properties.nivel === 'BAJA' && !f.properties.recuadro);
     if (!land.length) return;
     L.geoJSON({ type: 'FeatureCollection', features: land }, {
       pane: 'fondo',
@@ -1812,11 +1817,17 @@
     // Avisos: los de frescura se pueden ocultar hasta que cambien; el del archivo, no.
     const notes = [];
     const ageH = hoursAgo(live.generado);
-    const sinRed = offlineData || navigator.onLine === false;
-    if (sinRed) {
+    if (newerData) {
+      notes.push('Hay una versión nueva de ForestAlert: cierre la página y vuelva a abrirla para ver los datos más recientes.');
+    }
+    if (offlineData === '1' || navigator.onLine === false) {
       notes.push(compact
         ? `📴 Sin conexión: datos guardados de ${fmtDateTime(live.generado)}.`
-        : `📴 Sin conexión: se muestran los datos guardados, publicados ${fmtDateTime(live.generado)} (${ago(live.generado)}). Se actualizan solos al volver la señal.`);
+        : `📴 Sin conexión: se muestran los datos guardados, publicados el ${fmtDateTime(live.generado)}. Se actualizan solos al volver la señal.`);
+    } else if (offlineData === 'lento') {
+      notes.push(compact
+        ? `📶 Señal débil: datos guardados de ${fmtDateTime(live.generado)}; los nuevos se descargan aparte.`
+        : `📶 Señal débil: se muestran los datos guardados, publicados el ${fmtDateTime(live.generado)}, mientras se descargan los nuevos.`);
     } else if (ageH > STALE_HOURS) {
       notes.push(compact
         ? `Datos de hace ${Math.round(ageH)} h: revise que GitHub Actions siga ejecutándose.`
@@ -2385,7 +2396,7 @@
   async function fetchJson(url, meta) {
     const r = await fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-    const guardado = r.headers.get('X-ForestAlert-Sin-Red') === '1';
+    const guardado = r.headers.get('X-ForestAlert-Sin-Red') || '';
     if (meta) meta.guardado = guardado;
     if (!guardado) rememberForOffline(url, r.clone());
     return r.json();
@@ -2396,18 +2407,20 @@
   function decodeRows(block) {
     if (!block || !Array.isArray(block.campos) || !Array.isArray(block.filas)) return [];
     const vals = block.valores || {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(vals, k) && Array.isArray(vals[k]);
     return block.filas.map((row) => {
       const o = {};
       block.campos.forEach((k, i) => {
         const v = row[i];
-        o[k] = vals[k] && v !== null && v !== undefined ? vals[k][v] : v;
+        o[k] = has(k) && v !== null && v !== undefined ? vals[k][v] : v;
       });
       return o;
     });
   }
+  // deforestacion.puntos viene vacío junto a las filas (para páginas con el app.js anterior).
   function expandData(d) {
     const de = d && d.deforestacion;
-    if (de && !Array.isArray(de.puntos)) {
+    if (de && de.filas) {
       de.puntos = decodeRows(de.filas);
       delete de.filas;
     }
@@ -2419,16 +2432,21 @@
       const ready = navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
         .then(() => navigator.serviceWorker.ready);
       await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
-      // Que el navegador no borre la caché (datos y teselas vistas) cuando le falte espacio.
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      // Que el navegador no borre la caché (datos y teselas vistas) cuando le falte espacio. Se
+      // pregunta antes si ya está concedido: algunos navegadores muestran un permiso cada vez.
+      if (navigator.storage && navigator.storage.persisted && navigator.storage.persist) {
+        navigator.storage.persisted().then((ok) => (ok ? true : navigator.storage.persist())).catch(() => {});
+      }
     } catch (e) { /* la página sigue funcionando en línea */ }
   }
   async function loadData(first) {
     let fresh;
     const meta = {};
+    const seq = ++loadSeq;
     try {
-      fresh = expandData(await fetchJson('data/alertas.json', meta));
+      fresh = await fetchJson('data/alertas.json', meta);
     } catch (e) {
+      if (seq !== loadSeq) return; // ya llegó una carga posterior
       if (first) {
         const banner = $('#banner');
         banner.hidden = false;
@@ -2439,8 +2457,24 @@
       }
       return;
     }
-    offlineData = meta.guardado === true;
-    if (LIVE && fresh.generado === LIVE.generado) { renderHeader(); return; }
+    if (seq !== loadSeq) return; // llegó tarde: ya se mostró una carga posterior
+    if (fresh && Number(fresh.version) > DATA_VERSION_MAX) {
+      // Datos de una versión que esta página no sabe leer: se queda con los que tiene.
+      newerData = true;
+      if (DATA) {
+        renderHeader();
+      } else {
+        const banner = $('#banner');
+        banner.hidden = false;
+        banner.textContent = 'Hay una versión nueva de ForestAlert: cierre la página y vuelva a abrirla.';
+        syncChromeVars();
+      }
+      return;
+    }
+    newerData = false;
+    expandData(fresh);
+    offlineData = meta.guardado;
+    if (LIVE && fresh.generado <= LIVE.generado) { renderHeader(); return; } // igual o más viejo (copia guardada)
     LIVE = fresh;
     if (histDay && !first) {
       // Se sigue en el día pasado: solo se actualiza la cabecera y el índice del archivo.
@@ -2626,8 +2660,13 @@
     await loadHistIndex();
     await handleSharedFoco();
     setInterval(() => loadData(false), REFRESH_MS);
-    window.addEventListener('online', () => loadData(false));
-    window.addEventListener('offline', () => renderHeader());
+    // Con señal intermitente llegan varios «online» seguidos: una sola carga tras 2 s.
+    let onlineTimer = null;
+    window.addEventListener('online', () => {
+      clearTimeout(onlineTimer);
+      onlineTimer = setTimeout(() => loadData(false), 2000);
+    });
+    window.addEventListener('offline', () => { if (DATA) renderHeader(); });
     try {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawFondo);
     } catch (e) { /* navegador antiguo: el fondo conserva sus colores */ }

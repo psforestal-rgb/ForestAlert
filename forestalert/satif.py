@@ -379,7 +379,7 @@ class SatifRecorder:
             else:
                 prev_last = None
                 if not snaps and yesterday is not None:
-                    ys = (yesterday.get("satif") or {}).get(str(hour)) or []
+                    ys = [x for x in (yesterday.get("satif") or {}).get(str(hour)) or [] if has_classes(x.get("clases", ""))]
                     prev_last = ys[-1]["clases"] if ys else None
                 snaps.append({
                     "desde": _iso(now), "hasta": _iso(now), "clases": classes,
