@@ -184,6 +184,25 @@ confirmación, la oculta dos semanas; mientras tanto queda «Instalar la app» e
 desde su icono, o ya instalada en Chrome, no se ofrece. Firefox no informa si se puede
 instalar: ahí se instala desde su menú.
 
+**Filtros guardados en el teléfono.** El período, la confianza, el FRP y los niveles de la
+pestaña Incendios, y las capas de la leyenda, se guardan en el navegador de cada equipo. Si
+quedan puestos (por ejemplo «últimas 6 h», que con el paso de las horas deja el mapa sin focos),
+el mapa muestra menos de lo publicado sin que se note, y en una pestaña de incógnito sí se ven.
+Cuando eso ocurre, bajo la cabecera aparece «🔎 Filtros guardados en este equipo ocultan N de M
+detecciones (…)» —o «La capa «Incendios» está apagada en la leyenda»— con el botón **Mostrar
+todo**, que repone el período, la confianza, el FRP, los niveles y la capa de incendios. Se
+compara con lo que se vería sin filtros (solo con la confianza mínima de los ajustes), de modo
+que no avisa por las detecciones que los ajustes ya descartan. «✕» lo oculta hasta cerrar la
+página (la lógica está en `site/filtros.js`, con pruebas en `tests/filtros.test.cjs`).
+
+**Actualización de la app instalada.** El service worker se actualiza solo (`skipWaiting` y
+`claim`). Si cambia el worker, la página recién abierta se recarga una vez para usar los archivos
+nuevos; si ya se estaba usando (más de 15 s abierta) o se está navegando hacia un foco, no se
+recarga: aparece «🔄 Hay una versión nueva de la app» con el botón **Actualizar**. Los archivos
+de la página se piden primero a la red, así que un cambio de `app.js` llega sin hacer nada más.
+La versión de la caché (`forestalert-shell-vN`) está en `site/sw.js` y en `SHELL_CACHE` de
+`site/app.js`: se suben juntas para limpiar lo guardado.
+
 **Sin señal (en campo).** Tras abrirla una vez con conexión, sin señal funcionan:
 - la página y los últimos datos descargados, con el aviso «📴 Sin conexión: datos guardados
   de …» en la cabecera; al volver la señal se actualizan solos. Con señal débil, si los datos
@@ -751,6 +770,7 @@ ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
+site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)

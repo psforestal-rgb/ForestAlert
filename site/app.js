@@ -33,7 +33,8 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v2';
+  const SHELL_CACHE = 'forestalert-shell-v3'; // igual que CACHE en sw.js
+  const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
 
@@ -135,6 +136,9 @@
   // El último alertas.json llegó de la copia guardada: '1' sin red, 'lento' con señal débil.
   let offlineData = '';
   let newerData = false; // hay datos de una versión que esta página no sabe leer
+  let appUpdateReady = false; // el navegador ya instaló una versión nueva de la app (se aplica al recargar)
+  let appReloading = false;
+  let filterNoteKey = ''; // aviso de filtros guardados que ocultan focos (ver filtros.js)
   let loadSeq = 0; // cada carga de datos lleva un número: se descarta la que llega tarde
   let HIST_INDEX = null; // data/historial/indice.json
   let histDay = null; // 'AAAA-MM-DD' mientras se consulta un día pasado
@@ -557,6 +561,7 @@
     $('#n-incendios').textContent = inc ? String(Object.keys(shown).length) : '';
     renderFireList(shown, n);
     if (verifyApi()) { try { renderOverlayControls(); } catch (err) { /* sigue el mapa */ } }
+    syncFilterNote();
   }
   function renderFireList(shown, nPoints) {
     const list = $('#fires-list');
@@ -1820,6 +1825,7 @@
         prefs.capas[key] = ev.target.checked;
         savePrefs();
         restack();
+        if (key === 'incendios') syncFilterNote();
       });
       box.appendChild(l);
     }
@@ -2366,6 +2372,36 @@
   });
 
   // ------------------------------------------------------ cabecera y estado
+  // Filtros o capa de incendios guardados en este equipo que ocultan detecciones publicadas.
+  function fireFilterNote() {
+    const lib = window.ForestAlertFiltros;
+    if (!DATA || histDay || !lib) return null;
+    try {
+      return lib.explainHiddenFires(DATA.incendios.puntos, prefs, {
+        minConf: DATA.ajustes && DATA.ajustes.incendios ? DATA.ajustes.incendios.confianza_minima : 'nominal',
+        levelOf, noLevel: NO_LEVEL, now: Date.now(),
+      });
+    } catch (e) { return null; }
+  }
+  // Tras cambiar un filtro o la capa: la cabecera solo se redibuja si el aviso cambió.
+  function syncFilterNote() {
+    const n = fireFilterNote();
+    if ((n ? n.key : '') !== filterNoteKey) renderHeader();
+  }
+  function resetFireFilters() {
+    prefs.firePeriod = null;
+    prefs.fireConf = null;
+    prefs.fireFrp = 0;
+    for (const l of LEVELS) prefs.levels[l] = true;
+    prefs.capas.incendios = true;
+    savePrefs();
+    try { sessionStorage.removeItem('forestalert.filtros.oculto'); } catch (e) { /* privado */ }
+    renderFilterControls();
+    try { renderOverlayControls(); } catch (err) { /* la leyenda se redibuja al abrirla */ }
+    restack();
+    renderData();
+    toast('Filtros de incendios restablecidos: se muestran todas las detecciones.');
+  }
   function renderHeader() {
     renderPrioBox();
     const up = $('#updated');
@@ -2435,6 +2471,19 @@
       html.push(`<span class="banner-text">📅 Archivo del ${esc(fmtDay(histDay, true))}</span>`
         + '<button type="button" class="banner-btn" data-live>Volver a hoy</button>');
     }
+    if (appUpdateReady) {
+      html.push('<span class="banner-text">🔄 Hay una versión nueva de la app.</span>'
+        + '<button type="button" class="banner-btn" data-app-reload>Actualizar</button>');
+    }
+    const ffn = fireFilterNote();
+    filterNoteKey = ffn ? ffn.key : '';
+    let ffnDismissed = '';
+    try { ffnDismissed = sessionStorage.getItem('forestalert.filtros.oculto') || ''; } catch (e) { /* privado */ }
+    if (ffn && ffnDismissed !== ffn.key) {
+      html.push(`<span class="banner-text">🔎 ${esc(ffn.text)}</span>`
+        + '<button type="button" class="banner-btn" data-fire-reset>Mostrar todo</button>'
+        + '<button type="button" class="banner-x" data-fire-x aria-label="Ocultar este aviso">✕</button>');
+    }
     const install = installRow(compact);
     if (install) html.push(install);
     banner.hidden = !html.length;
@@ -2446,6 +2495,18 @@
       x.addEventListener('click', () => {
         try { sessionStorage.setItem('forestalert.aviso.oculto', noteKey); } catch (e) { /* privado */ }
         renderHeader(); // recoloca la hoja y los controles con la nueva altura de la cabecera
+        map.invalidateSize();
+      });
+    }
+    const reload = banner.querySelector('[data-app-reload]');
+    if (reload) reload.addEventListener('click', () => { appReloading = true; location.reload(); });
+    const fireReset = banner.querySelector('[data-fire-reset]');
+    if (fireReset) fireReset.addEventListener('click', resetFireFilters);
+    const fireX = banner.querySelector('[data-fire-x]');
+    if (fireX) {
+      fireX.addEventListener('click', () => {
+        try { sessionStorage.setItem('forestalert.filtros.oculto', filterNoteKey); } catch (e) { /* privado */ }
+        renderHeader();
         map.invalidateSize();
       });
     }
@@ -3021,6 +3082,20 @@
   async function prepareOffline() {
     if (!('serviceWorker' in navigator)) return;
     try {
+      // Una versión nueva del worker toma el control en segundos (skipWaiting + claim). Si la
+      // página acaba de abrirse y no se está navegando, se recarga sola para usar el app.js nuevo;
+      // si ya se estaba usando, se ofrece un botón para no cortar lo que se esté haciendo.
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || appReloading) return; // primera instalación: no hay nada que actualizar
+        if (Date.now() - PAGE_START < 15000 && !NAV.dest) {
+          appReloading = true;
+          location.reload();
+          return;
+        }
+        appUpdateReady = true;
+        renderHeader();
+      });
       const ready = navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
         .then(() => navigator.serviceWorker.ready);
       await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
