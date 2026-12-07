@@ -2112,6 +2112,104 @@
     L.popup({ maxWidth: 320, autoPanPadding: [20, 20] }).setLatLng(ll).setContent(html).openOn(map);
   }
 
+  // ------------------------------------------------------ instalar la app
+  // Chrome, Edge y Samsung Internet avisan con «beforeinstallprompt» cuando la página se puede
+  // instalar: se guarda el aviso y se ofrece con un botón en la cabecera y en el menú. Safari
+  // (iPhone, iPad) no tiene ese aviso ni deja instalar desde la página: se explica cómo hacerlo.
+  // Con la app ya instalada (abierta desde su icono) no se ofrece nada; el navegador tampoco
+  // manda el aviso si ya está instalada en el teléfono.
+  const INSTALL_KEY = 'forestalert.instalar.oculto';
+  const INSTALL_SNOOZE_MS = 14 * 24 * 3600 * 1000; // «✕» lo oculta dos semanas
+  const INSTALL = { prompt: null, snoozedNow: false };
+  function isInstalled() {
+    try {
+      if (window.navigator.standalone === true) return true; // Safari, abierta desde el icono
+      return ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay']
+        .some((m) => window.matchMedia(`(display-mode: ${m})`).matches);
+    } catch (e) {
+      return false;
+    }
+  }
+  function isIos() {
+    const ua = navigator.userAgent || '';
+    // El iPad con iPadOS se presenta como un Mac: se distingue por la pantalla táctil.
+    return /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  // 'prompt': el navegador puede instalarla con un botón; 'ios': solo con el menú Compartir;
+  // '': nada que ofrecer (ya instalada, o un navegador que no lo informa).
+  function installMode() {
+    if (isInstalled()) return '';
+    if (INSTALL.prompt) return 'prompt';
+    if (isIos()) return 'ios';
+    return '';
+  }
+  function installSnoozed() {
+    if (INSTALL.snoozedNow) return true;
+    const t = Number(storage.get(INSTALL_KEY)) || 0;
+    return t > 0 && Date.now() - t < INSTALL_SNOOZE_MS;
+  }
+  function snoozeInstall() {
+    INSTALL.snoozedNow = true;
+    storage.set(INSTALL_KEY, Date.now());
+  }
+  function unsnoozeInstall() {
+    INSTALL.snoozedNow = false;
+    storage.del(INSTALL_KEY);
+  }
+  function installRow(compact) {
+    const mode = installMode();
+    if (!mode || installSnoozed()) return '';
+    const x = '<button type="button" class="banner-x" data-install-x aria-label="No instalar por ahora">✕</button>';
+    if (mode === 'ios') {
+      return '<span class="banner-text">📲 Para instalar ForestAlert, toque Compartir (el cuadro con una flecha hacia '
+        + 'arriba) y elija la opción de agregarla a la pantalla de inicio.</span>' + x;
+    }
+    const text = compact
+      ? '📲 Instale ForestAlert: se abre desde un icono y funciona sin señal.'
+      : '📲 Instale ForestAlert en este equipo: se abre desde un icono, como una aplicación, y funciona sin señal.';
+    return `<span class="banner-text">${esc(text)}</span>`
+      + '<button type="button" class="banner-btn" data-install>Instalar</button>' + x;
+  }
+  async function runInstall() {
+    const ev = INSTALL.prompt;
+    if (!ev) {
+      if (installMode() === 'ios') {
+        unsnoozeInstall(); // el menú vuelve a mostrar las instrucciones en la cabecera
+        refreshInstallUi();
+      }
+      return;
+    }
+    INSTALL.prompt = null; // el navegador deja usar cada aviso una sola vez
+    let accepted = false;
+    try {
+      await ev.prompt();
+      const choice = await ev.userChoice;
+      accepted = !!choice && choice.outcome === 'accepted';
+    } catch (e) {
+      accepted = false;
+    }
+    if (!accepted) snoozeInstall();
+    refreshInstallUi();
+  }
+  function refreshInstallUi() {
+    const item = $('#menu-install');
+    if (item) item.hidden = !installMode();
+    if (DATA) {
+      renderHeader(); // recoloca la hoja y los controles con la nueva altura de la cabecera
+      map.invalidateSize();
+    }
+  }
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault(); // sin la barra propia del navegador: se ofrece en la cabecera
+    INSTALL.prompt = ev;
+    refreshInstallUi();
+  });
+  window.addEventListener('appinstalled', () => {
+    INSTALL.prompt = null;
+    refreshInstallUi();
+    toast('ForestAlert quedó instalada: ábrala desde su icono.');
+  });
+
   // ------------------------------------------------------ cabecera y estado
   function renderHeader() {
     const up = $('#updated');
@@ -2181,6 +2279,8 @@
       html.push(`<span class="banner-text">📅 Archivo del ${esc(fmtDay(histDay, true))}</span>`
         + '<button type="button" class="banner-btn" data-live>Volver a hoy</button>');
     }
+    const install = installRow(compact);
+    if (install) html.push(install);
     banner.hidden = !html.length;
     banner.innerHTML = html.map((h) => `<div class="banner-row">${h}</div>`).join('');
     const back = banner.querySelector('[data-live]');
@@ -2191,6 +2291,15 @@
         try { sessionStorage.setItem('forestalert.aviso.oculto', noteKey); } catch (e) { /* privado */ }
         renderHeader(); // recoloca la hoja y los controles con la nueva altura de la cabecera
         map.invalidateSize();
+      });
+    }
+    const inst = banner.querySelector('[data-install]');
+    if (inst) inst.addEventListener('click', () => runInstall());
+    const instX = banner.querySelector('[data-install-x]');
+    if (instX) {
+      instX.addEventListener('click', () => {
+        snoozeInstall();
+        refreshInstallUi();
       });
     }
     const st = DATA.fuentes || {};
@@ -2924,6 +3033,14 @@
     }
     for (const b of $$('#more-menu [data-tab]')) {
       b.addEventListener('click', () => selectTab(b.dataset.tab, { expand: true }));
+    }
+    const menuInstall = $('#menu-install');
+    if (menuInstall) {
+      menuInstall.hidden = !installMode();
+      menuInstall.addEventListener('click', () => {
+        closeMenu();
+        runInstall();
+      });
     }
     $('#menu-legend').addEventListener('click', () => {
       closeMenu();

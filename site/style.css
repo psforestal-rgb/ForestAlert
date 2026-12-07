@@ -277,6 +277,7 @@ pre { white-space: pre-wrap; }
   text-align: left; padding: 8px 12px; border-radius: 8px; cursor: pointer;
 }
 .more-menu button.is-current { background: var(--bg); font-weight: 700; color: var(--accent); }
+.more-menu button[hidden] { display: none !important; } /* «display: flex» le ganaba a [hidden] */
 .toast {
   cursor: pointer;
   position: fixed; z-index: 1700; left: 50%;

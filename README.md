@@ -166,7 +166,14 @@ tarde, y algún día un satélite no tiene datos; por eso el mapa mide la imagen
 y usa la primera con datos: VIIRS NOAA-20, luego NOAA-21 y luego MODIS Aqua, de hoy hacia
 atrás. La fecha y el satélite usados se leen en la atribución del mapa.
 La página se puede instalar: un service worker guarda la aplicación para abrirla desde
-la pantalla de inicio y volver a verla si la red falla después de haberla cargado.
+la pantalla de inicio y volver a verla si la red falla después de haberla cargado. La propia
+página lo ofrece: en Chrome, Edge y Samsung Internet, cuando el navegador avisa que se puede
+instalar (`beforeinstallprompt`), aparece en la cabecera «📲 Instale ForestAlert» con el botón
+**Instalar**, que abre la confirmación del navegador; en iPhone y iPad, donde Safari no deja
+instalar desde la página, la cabecera explica cómo agregarla con Compartir. «✕», o rechazar la
+confirmación, la oculta dos semanas; mientras tanto queda «Instalar la app» en el menú. Abierta
+desde su icono, o ya instalada en Chrome, no se ofrece. Firefox no informa si se puede
+instalar: ahí se instala desde su menú.
 
 **Sin señal (en campo).** Tras abrirla una vez con conexión, sin señal funcionan:
 - la página y los últimos datos descargados, con el aviso «📴 Sin conexión: datos guardados
