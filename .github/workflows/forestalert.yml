@@ -1,8 +1,12 @@
 name: ForestAlert
 
+# Cada hora lo dispara un servicio externo (cron-job.org) por la API de GitHub, con
+# origen=horario: el horario propio de GitHub retrasa o descarta muchas ejecuciones (en
+# diciembre de 2026 corría cada 5 a 10 horas). El horario de GitHub queda solo como
+# respaldo, en respaldo-horario.yml, para que si GitHub lo desactiva por inactividad
+# (60 días sin actividad en el repositorio) no se desactive también este workflow.
+# Pasos en el README, «Disparo horario».
 on:
-  schedule:
-    - cron: "17 * * * *"   # cada hora (minuto 17 para evitar la congestión de :00)
   # Al fusionar cambios en main se ejecuta en el acto y se actualiza el mapa.
   push:
     branches: [main]
@@ -23,6 +27,11 @@ on:
         description: "Comparar con el SATIF: cortes del FWI propio que reproducen sus clases (resumen de la ejecución)"
         type: boolean
         default: false
+      origen:
+        description: "Quién lo pide: deje «manual»; «horario» lo usan el disparo externo y el respaldo (no corre las pruebas)"
+        type: choice
+        options: [manual, horario]
+        default: manual
 
 concurrency:
   group: forestalert
@@ -32,9 +41,10 @@ permissions:
   contents: read
 
 jobs:
+  # Las pruebas corren en las ejecuciones manuales, no en cada disparo horario.
   test:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.origen != 'horario'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

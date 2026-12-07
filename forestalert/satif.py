@@ -53,6 +53,13 @@ COLOR_TOLERANCE = 30  # distancia RGB máxima a un color de la leyenda
 PIXEL_DEG = 0.005  # ~550 m: más fino que las celdas de 1 km del SATIF
 MAX_SIDE = 2000
 NO_DATA = "-"
+
+
+def has_classes(classes: str) -> bool:
+    """True si al menos un punto tiene una clase de la leyenda (no todo «sin dato»)."""
+    return any(ch != NO_DATA for ch in classes)
+
+
 INDEX = "indice.json"
 POINTS = "puntos.json"
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
@@ -351,6 +358,12 @@ class SatifRecorder:
         for hour in LAYERS:
             try:
                 classes = sample_classes(self.fetch_map(hour, bbox), bbox, latlon)
+                if not has_classes(classes):
+                    # Imagen válida pero sin ningún color de la leyenda en los puntos (capa vacía,
+                    # aún sin publicar o mal dibujada): es una lectura fallida, no un mapa del día.
+                    # Si se guardara, pasaría a ser la última lectura y el ajuste ignoraría la buena.
+                    raise ValueError("el mapa no tiene ninguna clase de la leyenda en los puntos "
+                                     "(imagen vacía o sin publicar)")
             except Exception as exc:  # noqa: BLE001 - nunca afecta a los avisos
                 msg = f"SATIF {hour} h: {exc}"
                 summary["errores"].append(msg)
@@ -366,7 +379,7 @@ class SatifRecorder:
             else:
                 prev_last = None
                 if not snaps and yesterday is not None:
-                    ys = (yesterday.get("satif") or {}).get(str(hour)) or []
+                    ys = [x for x in (yesterday.get("satif") or {}).get(str(hour)) or [] if has_classes(x.get("clases", ""))]
                     prev_last = ys[-1]["clases"] if ys else None
                 snaps.append({
                     "desde": _iso(now), "hasta": _iso(now), "clases": classes,
@@ -393,8 +406,10 @@ class SatifRecorder:
         if site_dir is not None and self.publish:
             self._publish(site_dir, index)
         summary["dias"] = len(index["dias"])
-        if summary["errores"] and not summary["horas"]:
-            summary["estado"] = "error"
+        if summary["errores"]:
+            # «ok» solo si todas las horas dieron un mapa con clases: así un mapa vacío o una hora
+            # fallida no pasan por lecturas correctas.
+            summary["estado"] = "parcial" if summary["horas"] else "error"
         return summary
 
     def _load_day(self, d: date, tz_name: str, phash: str) -> dict[str, Any]:
@@ -499,7 +514,9 @@ def load_pairs(satif_dir: Path, index: str = "fwi", hours: Iterable[int] = (6, 1
             continue  # rejilla distinta: no se puede emparejar punto a punto
         own = doc["forestalert"]
         for hour in hours:
-            snaps = (doc.get("satif") or {}).get(str(hour)) or []
+            # Las lecturas sin ninguna clase no cuentan (no se guardan desde que se filtran al
+            # registrar, pero un archivo anterior podría tenerlas).
+            snaps = [x for x in ((doc.get("satif") or {}).get(str(hour)) or []) if has_classes(x.get("clases", ""))]
             if not snaps:
                 continue
             last = snaps[-1]

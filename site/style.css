@@ -18,6 +18,10 @@
   --error-bg: #fdecea;
   --banner-bg: #fff4e5;
   --shadow: 0 1px 3px rgba(0, 0, 0, .12);
+  /* Fondo propio del mapa: se ve donde no hay tesela (p. ej. sin señal). */
+  --map-agua: #cfe0e8;
+  --map-tierra: #f2efe9;
+  --map-costa: #9aa5ab;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -32,6 +36,9 @@
     --error-bg: #3b1f1f;
     --banner-bg: #3a2c12;
     --shadow: 0 1px 3px rgba(0, 0, 0, .5);
+    --map-agua: #1c272c;
+    --map-tierra: #2b302d;
+    --map-costa: #5b6660;
     color-scheme: dark;
   }
 }
@@ -230,7 +237,11 @@ pre { white-space: pre-wrap; }
 .leaflet-popup-content h4 { margin: 0 0 4px; font-size: 14px; }
 .leaflet-popup-content p { margin: 2px 0; }
 .leaflet-popup-content .links { margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; }
-.leaflet-container { font: inherit; }
+.leaflet-container { font: inherit; background: var(--map-agua); }
+.note-oficial {
+  margin: 4px 0 10px; padding: 8px 10px; border-left: 3px solid var(--chip-warn);
+  background: var(--banner-bg); border-radius: 4px;
+}
 
 /* Hoja inferior, navegación y controles táctiles (teléfono) */
 .sheet-grab { touch-action: none; user-select: none; padding: 4px 12px 8px; }
