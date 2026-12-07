@@ -15,7 +15,7 @@
  * guardan respuestas legibles (CORS): las opacas ocupan varios MB de cuota cada una. Hay un
  * tope de TILE_MAX teselas; se borran primero las guardadas hace más tiempo (se recorta en la
  * primera tesela que guarda el worker y luego cada TILE_TRIM_EVERY). */
-const CACHE = 'forestalert-shell-v2';
+const CACHE = 'forestalert-shell-v3';
 const TILE_CACHE = 'forestalert-teselas-v1';
 const KEEP = [CACHE, TILE_CACHE];
 const TILE_MAX = 2000;
@@ -34,6 +34,7 @@ const SHELL = [
   './app.js',
   './verificacion.js',
   './navegacion.js',
+  './filtros.js',
   './supabase-config.js',
   './manifest.json',
   './icons/icon-192.png',
