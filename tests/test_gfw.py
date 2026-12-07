@@ -182,3 +182,54 @@ def test_split_geometry_clips_and_stops_when_small():
     assert len(pieces) == 4
     tiny = {"type": "Polygon", "coordinates": [[[0, 0], [0.2, 0], [0.2, 0.2], [0, 0.2], [0, 0]]]}
     assert split_geometry(tiny) == []
+
+
+def test_gateway_error_retries_with_shorter_windows(fake_http):
+    """Un 502 de la pasarela (consulta lenta) se reintenta partiendo la ventana, no se pierde."""
+    calls = []
+
+    def query(url, kw):
+        sql = kw["json"]["sql"]
+        calls.append(sql)
+        start = sql.split(">= '")[1][:10]
+        end = sql.split("< '")[1][:10]
+        if (date.fromisoformat(end) - date.fromisoformat(start)).days > 4:
+            return FakeResponse(status=502, text="<html><h1>502 Bad Gateway</h1></html>")
+        return FakeResponse(json_data={"status": "success", "data": [
+            {"latitude": 9.5, "longitude": -84.0, "gfw_integrated_alerts__date": start,
+             "gfw_integrated_alerts__confidence": "high"},
+        ]})
+
+    http = fake_http({
+        ("GET", f"{BASE}/dataset/gfw_integrated_alerts/latest/fields"): FakeResponse(json_data={"data": []}),
+        ("POST", f"{BASE}/dataset/gfw_integrated_alerts/latest/query/json"): query,
+    })
+    big = Area(id="pais", name="País", bbox=(-86.0, 8.0, -82.5, 11.2))
+    src = GfwSource({"api_key": "K", "lookback_days": 10,
+                     "datasets": [{"id": "gfw_integrated_alerts", "min_confidence": "high"}]},
+                    http, today=date(2026, 12, 3))
+    events, errors = src.fetch(big)
+    assert errors == []
+    assert len(events) == 3  # 7 días partido en 3 y 4 + el tramo final de 4
+    assert len(calls) == 4
+
+
+def test_gateway_error_that_persists_is_reported(fake_http):
+    http = fake_http({
+        ("GET", f"{BASE}/dataset/gfw_integrated_alerts/latest/fields"): FakeResponse(json_data={"data": []}),
+        ("POST", f"{BASE}/dataset/gfw_integrated_alerts/latest/query/json"):
+            lambda url, kw: FakeResponse(status=503, text="Service Unavailable"),
+    })
+    src = GfwSource({"api_key": "K", "lookback_days": 3, "datasets": ["gfw_integrated_alerts"]},
+                    http, today=date(2026, 12, 3))
+    events, errors = src.fetch(area())
+    assert events == [] and errors and "HTTP 503" in errors[0]
+    # Un GFW caído no multiplica las consultas: como mucho 2 por partición permitida, más la primera.
+    from forestalert.sources.gfw import _MAX_GATEWAY_SPLITS
+    posts = len([c for c in http.calls if c[0] == "POST"])
+    assert posts <= 1 + 2 * _MAX_GATEWAY_SPLITS
+    big = Area(id="pais", name="País", bbox=(-86.0, 8.0, -82.5, 11.2))
+    src.fetch(big)  # el tope es de toda la ejecución: el país ya no se parte
+    assert len([c for c in http.calls if c[0] == "POST"]) - posts <= 7
+    src.begin_run()
+    assert src._gateway_left == _MAX_GATEWAY_SPLITS

@@ -11,7 +11,7 @@ página web con el mapa de todas las alertas activas.
 
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
-| 🔥 Incendio activo | **NASA FIRMS** (VIIRS S-NPP, NOAA-20, NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
+| 🔥 Incendio activo | **NASA FIRMS** (VIIRS NOAA-20 y NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
 | ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
@@ -636,6 +636,9 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
+En GitHub corren solas en cada solicitud de cambios (*pull request*) hacia `main`
+(`.github/workflows/pruebas.yml`), antes de fusionar.
+
 Las pruebas simulan las respuestas de FIRMS, GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
@@ -684,7 +687,16 @@ incluidas las de las fotos.
   respuesta de la API. Cada dataset se pide por tramos de fechas y, si un tramo sigue siendo
   grande, por trozos de geometría. La confianza se filtra en el programa: la API no acepta
   `IS NULL`. Si la consulta falla por completo, el mapa conserva la deforestación de la
-  última publicación que sí tenía píxeles.
+  última publicación que sí tenía píxeles. Un tramo que GFW corta con 502, 503 o 504 (una
+  semana con miles de alertas tarda demasiado) se vuelve a pedir en tramos más cortos, con un
+  tope de 6 particiones por ejecución para que un GFW caído no alargue la ejecución.
+- **Tope de 20 000 puntos por tipo en el mapa**: cuando GFW publica un lote grande (DIST-ALERT)
+  la deforestación de 45 días lo supera. Se conservan primero los del área de mayor prioridad
+  y, en cada área, los más recientes; la pestaña lo indica con «lista recortada». Los avisos
+  por mensaje no tienen este tope.
+- **Suomi NPP ya no publica**: FIRMS dejó de producir sus focos el 2 de noviembre de 2026.
+  Quedan VIIRS en NOAA-20 y NOAA-21 (mismo horario) y MODIS. Si `VIIRS_SNPP_NRT` sigue en
+  `config.yaml`, se omite con un aviso en el registro.
 - **Rendimiento**: la carga de las capas oficiales (≈800 000 vértices) tarda ~2 s por
   ejecución y ~200 MB de memoria; cada consulta de ASP, ~3 ms.
 

@@ -42,7 +42,17 @@ log = logging.getLogger(__name__)
 DATA_VERSION = 2  # 2: deforestacion.puntos se publica en filas compactas (deforestacion.filas)
 # Campos de texto repetidos que en las filas compactas se guardan como índice a su lista de valores.
 CODED_FIELDS = ("fecha", "conf", "fuente", "area", "producto", "satelite", "dn")
-MAX_POINTS = 20000  # por tipo; si se supera se conservan los más recientes
+MAX_POINTS = 20000  # por tipo; si se supera se conservan las áreas de mayor prioridad y, en cada una, lo más reciente
+
+
+def _priority_then_newest(items: list[tuple[Area, Event]]) -> list[tuple[Area, Event]]:
+    """Orden para recortar: primero el área de mayor prioridad y, dentro de ella, lo más
+    reciente. Así, si hay más de MAX_POINTS, se pierden los más viejos de las áreas de menor
+    prioridad y nunca los del área prioritaria (la deforestación pasa de 20 000 píxeles en
+    45 días cuando GFW publica un lote de DIST-ALERT)."""
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    newest_first = sorted(items, key=lambda ae: ae[1].when or oldest, reverse=True)
+    return sorted(newest_first, key=lambda ae: ae[0].priority)  # estable: conserva lo reciente
 SIMPLIFY_M = {"areas": 20.0, "asp": 25.0}
 _M_PER_DEG = 111320.0
 
@@ -205,7 +215,7 @@ class DashboardBuilder:
             a = self.owner(e.lat, e.lon)
             if a is not None:
                 owned.append((a, e))
-        owned.sort(key=lambda ae: ae[1].when or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        owned = _priority_then_newest(owned)
         truncated = len(owned) > MAX_POINTS
         owned = owned[:MAX_POINTS]
         area_of = {e.key: a for a, e in owned}
@@ -244,7 +254,7 @@ class DashboardBuilder:
         return {"dias": self.fire_days, "focos": focos, "puntos": points, "truncado": truncated}
 
     def _defo_payload(self) -> dict[str, Any]:
-        items = sorted(self.defo, key=lambda ae: ae[1].when or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        items = _priority_then_newest(self.defo)
         truncated = len(items) > MAX_POINTS
         items = items[:MAX_POINTS]
         area_of = {e.key: a for a, e in items}

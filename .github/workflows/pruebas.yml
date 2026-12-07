@@ -1,0 +1,28 @@
+# Pruebas en cada solicitud de cambios (pull request) hacia main: un cambio que rompa algo no
+# se fusiona sin verlo. No envía alertas ni publica el mapa.
+name: Pruebas
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      # Incluye las pruebas de JavaScript (node viene en el ejecutor de GitHub).
+      - run: python -m pytest -q

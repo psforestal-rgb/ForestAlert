@@ -112,7 +112,7 @@ sources:
   firms:                       # NASA FIRMS – focos activos (incendios)
     enabled: true
     map_key: "${FIRMS_MAP_KEY}"  # gratis: https://firms.modaps.eosdis.nasa.gov/api/map_key/  (sin clave: CSV global 24 h)
-    products: [VIIRS_SNPP_NRT, VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT]
+    products: [VIIRS_NOAA20_NRT, VIIRS_NOAA21_NRT, MODIS_NRT]   # Suomi NPP (VIIRS_SNPP_NRT) dejó de publicarse el 2-11-2026
     day_range: 2               # días hacia atrás en cada consulta (1-10); el estado evita duplicados
     min_confidence: nominal    # low | nominal | high   (ajustes.yaml lo reemplaza)
     min_frp: 0                 # potencia radiativa mínima (MW); 0 = sin filtro (ajustes.yaml)

@@ -1870,6 +1870,11 @@
     this._div.open = !isPhone();
     L.DomUtil.create('summary', '', this._div).textContent = 'Leyenda';
     this._body = L.DomUtil.create('div', '', this._div);
+    // En el teléfono, abierta con la hoja a media altura crecía hacia arriba bajo la cabecera:
+    // tapaba el zoom y «Mi ubicación», y su título (para cerrarla) quedaba oculto. Se baja la hoja.
+    this._div.addEventListener('toggle', () => {
+      if (this._div.open && isPhone() && sheetSnap !== 'collapsed') setSheet('collapsed');
+    });
     L.DomEvent.disableClickPropagation(this._div);
     L.DomEvent.disableScrollPropagation(this._div);
     return this._div;
@@ -2136,6 +2141,12 @@
     };
     map.once('moveend', run);
     setTimeout(run, 900);
+  }
+  // Si la persona mueve o acerca el mapa antes de que corra el ajuste pendiente, se anula:
+  // si no, el mapa «saltaría» después de su gesto.
+  map.on('dragstart', () => { nudgeToken += 1; });
+  for (const evName of ['wheel', 'touchstart']) {
+    map.getContainer().addEventListener(evName, () => { nudgeToken += 1; }, { passive: true });
   }
   function closeDetail() {
     const detail = $('#detail');
@@ -3192,7 +3203,7 @@
       const legendEl = document.querySelector('.legend');
       if (legendEl) {
         legendEl.open = true;
-        if (isPhone() && sheetSnap === 'full') setSheet('half');
+        if (isPhone() && sheetSnap !== 'collapsed') setSheet('collapsed');
       }
     });
     $('#more-btn').addEventListener('click', (ev) => {

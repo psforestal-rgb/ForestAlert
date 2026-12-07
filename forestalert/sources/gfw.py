@@ -48,6 +48,18 @@ class PayloadTooLarge(RuntimeError):
     """La respuesta de GFW supera el tamaño que acepta su función."""
 
 
+class GatewayError(RuntimeError):
+    """GFW respondió 502, 503 o 504: en la práctica, una consulta que tardó demasiado (por
+    ejemplo una semana con miles de alertas DIST-ALERT). Se reintenta con ventanas más cortas."""
+
+
+GATEWAY_STATUS = (502, 503, 504)
+# Particiones por errores de pasarela en toda la ejecución (todas las áreas y conjuntos). Cada
+# fallo así puede tardar medio minuto: sin tope, un GFW caído alargaría la ejecución más allá
+# de su límite de tiempo. Con el tope, una semana lenta se recupera y un GFW caído se informa pronto.
+_MAX_GATEWAY_SPLITS = 6
+
+
 def _is_payload_too_large(text: str) -> bool:
     t = (text or "").lower()
     return "responsesizetoolarge" in t or "payload size" in t or "maximum allowed payload" in t
@@ -265,9 +277,11 @@ class GfwSource:
         # Caché por ejecución: varias áreas con la misma geometría de consulta
         # (p. ej. todo el país) hacen una sola petición por dataset.
         self._query_cache: dict[tuple[str, str], list[dict[str, Any]] | Exception] = {}
+        self._gateway_left = _MAX_GATEWAY_SPLITS
 
     def begin_run(self) -> None:
         self._query_cache.clear()
+        self._gateway_left = _MAX_GATEWAY_SPLITS
 
     @property
     def headers(self) -> dict[str, str]:
@@ -359,8 +373,14 @@ class GfwSource:
         budget[0] -= 1
         try:
             return self._post_query(ds, geometry, date_f, conf_f, start, end), []
-        except PayloadTooLarge as exc:
+        except (PayloadTooLarge, GatewayError) as exc:
             span = (end - start).days
+            gateway = isinstance(exc, GatewayError)
+            if gateway:
+                # Solo se parte en el tiempo, y mientras quede tope de particiones.
+                if span <= 1 or self._gateway_left <= 0:
+                    return [], [f"{label}: {exc}"]
+                self._gateway_left -= 1
             if depth < 8 and span > 1:
                 mid = start + timedelta(days=span // 2)
                 left, lerr = self._fetch_window(ds, geometry, date_f, conf_f, start, mid, depth + 1, budget)
@@ -392,6 +412,8 @@ class GfwSource:
             msg = f"HTTP {r.status_code}: {text[:400]}"
             if _is_payload_too_large(text):
                 raise PayloadTooLarge(msg)
+            if r.status_code in GATEWAY_STATUS:
+                raise GatewayError(msg)
             raise RuntimeError(msg)
         try:
             payload = r.json()
