@@ -110,6 +110,8 @@ Cada ejecución del workflow publica una página en GitHub Pages
   topográfico OpenTopoMap, claro CARTO y **satélite del día de NASA**) y capas que se pueden ver u ocultar:
   incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado (rejilla), avisos de riesgo,
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
+  El **contorno rojo de la zona prioritaria se dibuja siempre por encima de los puntos** (incendios,
+  deforestación, riesgo), aunque haya miles; no intercepta toques, así que cada punto bajo la línea se sigue abriendo.
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
   deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con

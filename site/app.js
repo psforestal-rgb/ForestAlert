@@ -291,8 +291,30 @@
   function restack() {
     for (const key of stackOrder()) if (groups[key] && map.hasLayer(groups[key])) map.removeLayer(groups[key]);
     for (const key of stackOrder()) if (groups[key] && prefs.capas[key]) groups[key].addTo(map);
+    raiseAreaOutlines();
     renderLegend();
   }
+
+  // Contorno de la zona prioritaria: en el lienzo único se pinta en el orden en que se añadió cada
+  // trazo, así que todo lo que se redibuja después (incendios, deforestación, riesgo) lo taparía.
+  // Cada vez que se añaden capas se vuelve a subir el contorno al final de la cola de dibujo.
+  // No es interactivo: los toques siguen llegando a los puntos que quedan debajo.
+  let areaOutlines = []; // [{ key, layer }]
+  let outlinePending = false;
+  function raiseAreaOutlines() {
+    for (const o of areaOutlines) {
+      if (!groups[o.key] || !map.hasLayer(groups[o.key])) continue;
+      try { o.layer.bringToFront(); } catch (err) { /* sin lienzo todavía: se sube en el siguiente dibujo */ }
+    }
+  }
+  function scheduleRaiseOutlines() {
+    if (outlinePending || !areaOutlines.length) return;
+    outlinePending = true;
+    // Un solo aviso por tanda (decenas de miles de puntos añadidos seguidos).
+    const run = () => { outlinePending = false; raiseAreaOutlines(); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 0);
+  }
+  map.on('layeradd', scheduleRaiseOutlines);
 
   // ----------------------------------------------------- imagen NASA del día
   // GIBS publica cada día por fecha UTC. Su fecha 'default' es el día en curso, que sobre Costa Rica
@@ -1771,6 +1793,7 @@
     groups.asp.clearLayers();
     for (const key of areaKeys) { if (map.hasLayer(groups[key])) map.removeLayer(groups[key]); delete groups[key]; }
     areaKeys = [];
+    areaOutlines = [];
     if (ASP_GEO) {
       L.geoJSON(ASP_GEO, {
         renderer,
@@ -1785,7 +1808,18 @@
       for (const f of feats) {
         const key = 'area:' + f.properties.id;
         const style = Object.assign({ interactive: false }, AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE);
-        groups[key] = L.layerGroup([L.geoJSON(f, { renderer, style, interactive: false })]);
+        if (f.properties.prioridad === 1) {
+          // Relleno abajo (sin borde) y contorno aparte, que se mantiene por encima de los puntos.
+          const fillOnly = Object.assign({}, style, { stroke: false });
+          const outline = L.geoJSON(f, {
+            renderer, interactive: false,
+            style: { interactive: false, color: style.color, weight: style.weight, opacity: 1, fill: false },
+          });
+          groups[key] = L.layerGroup([L.geoJSON(f, { renderer, style: fillOnly, interactive: false }), outline]);
+          areaOutlines.push({ key, layer: outline });
+        } else {
+          groups[key] = L.layerGroup([L.geoJSON(f, { renderer, style, interactive: false })]);
+        }
         areaKeys.push(key);
         if (prefs.capas[key] === undefined) prefs.capas[key] = f.properties.prioridad === 1 || f.properties.nivel === 'BAJA';
       }
