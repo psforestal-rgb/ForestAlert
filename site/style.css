@@ -277,7 +277,22 @@ pre { white-space: pre-wrap; }
   text-align: left; padding: 8px 12px; border-radius: 8px; cursor: pointer;
 }
 .more-menu button.is-current { background: var(--bg); font-weight: 700; color: var(--accent); }
-.more-menu button[hidden] { display: none !important; } /* «display: flex» le ganaba a [hidden] */
+.more-menu button[hidden] { display: none !important; }
+.prio-box {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 6px 10px; font-size: 13px; line-height: 1.4;
+  max-width: min(60vw, 260px); pointer-events: auto;
+}
+.prio-box[hidden] { display: none !important; }
+.prio-box .pb-title { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--accent); }
+.prio-box .pb-muted { color: var(--muted); }
+.prio-box .pb-stale { color: var(--chip-warn); font-weight: 600; }
+.prio-box .pb-go {
+  border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline;
+  padding: 2px 4px; cursor: pointer;
+}
+/* Navegando con el mapa a la vista, el aviso de navegación ocupa la parte de arriba. */
+body:has(#nav-chip:not([hidden])) .prio-box { display: none !important; } /* «display: flex» le ganaba a [hidden] */
 .toast {
   cursor: pointer;
   position: fixed; z-index: 1700; left: 50%;

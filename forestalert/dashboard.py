@@ -611,12 +611,20 @@ def _with_deforestation(data: Any) -> dict[str, Any] | None:
     return None
 
 
-def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Última publicación que todavía tiene píxeles de deforestación."""
+def _any_publication(data: Any) -> dict[str, Any] | None:
+    return data if isinstance(data, dict) and data.get("generado") else None
+
+
+def load_previous_alerts(
+    out_dir: Path, repo: dict[str, Any] | None, need_deforestation: bool = True
+) -> dict[str, Any] | None:
+    """Última publicación: la local o, si no sirve, la de GitHub Pages. Con need_deforestation,
+    solo una que todavía tenga píxeles de deforestación."""
+    check = _with_deforestation if need_deforestation else _any_publication
     local = out_dir / "data" / "alertas.json"
     if local.is_file():
         try:
-            found = _with_deforestation(expand_payload(json.loads(local.read_text(encoding="utf-8"))))
+            found = check(expand_payload(json.loads(local.read_text(encoding="utf-8"))))
         except Exception as exc:  # noqa: BLE001 - un archivo dañado no debe impedir la publicación nueva
             log.info("No se pudo leer %s (%s)", local, exc)
             found = None
@@ -631,7 +639,7 @@ def load_previous_alerts(out_dir: Path, repo: dict[str, Any] | None) -> dict[str
         if response.status_code != 200:
             log.info("Publicación anterior HTTP %s (%s)", response.status_code, url)
             return None
-        return _with_deforestation(expand_payload(response.json()))
+        return check(expand_payload(response.json()))
     except Exception as exc:  # noqa: BLE001 - no impedir la publicación nueva
         log.info("No se pudo leer la publicación anterior (%s)", exc)
         return None
@@ -661,15 +669,47 @@ def keep_previous_deforestation(payload: dict[str, Any], previous: dict[str, Any
     return payload
 
 
+# Estados de una fuente que no son una consulta correcta ("antiguo": se publicó el pronóstico anterior).
+FAILED_STATES = ("error", "antiguo")
+
+
+def mark_last_success(payload: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
+    """Pone en cada fuente `ultimo_ok`: la hora de la última publicación en que su consulta fue
+    correcta. Si ahora falló, la toma de la publicación anterior; None si no se sabe."""
+    generado = payload.get("generado")
+    prev_fuentes = (previous or {}).get("fuentes") or {}
+    for key, st in (payload.get("fuentes") or {}).items():
+        if not isinstance(st, dict) or st.get("estado") == "desactivada":
+            continue
+        if st.get("estado") not in FAILED_STATES:
+            st["ultimo_ok"] = generado
+            continue
+        prev = prev_fuentes.get(key) if isinstance(prev_fuentes.get(key), dict) else {}
+        when = prev.get("ultimo_ok")
+        if not when and prev.get("estado") and prev.get("estado") not in FAILED_STATES + ("desactivada",):
+            when = (previous or {}).get("generado")  # publicación anterior a este campo
+        st["ultimo_ok"] = when
+    return payload
+
+
 def write_site(
     builder: DashboardBuilder, out_dir: Path, history_dir: Path | None = None, persist: bool = True
 ) -> dict[str, Any]:
     """Escribe la página. `history_dir` guarda el historial entre ejecuciones; con
     persist=False (simulación, `site`) se lee pero no se modifica."""
     payload = builder.build()
-    gfw = (payload.get("fuentes") or {}).get("gfw") or {}
+    fuentes = payload.get("fuentes") or {}
+    repo = payload.get("repositorio")
+    # La publicación anterior solo hace falta si alguna fuente falló.
+    gfw = fuentes.get("gfw") or {}
+    previous = None
     if gfw.get("estado") == "error" and not (payload.get("deforestacion") or {}).get("puntos"):
-        payload = keep_previous_deforestation(payload, load_previous_alerts(out_dir, payload.get("repositorio")))
+        previous = load_previous_alerts(out_dir, repo)
+        payload = keep_previous_deforestation(payload, previous)
+    failed = any(isinstance(st, dict) and st.get("estado") in FAILED_STATES for st in fuentes.values())
+    if failed and previous is None:
+        previous = load_previous_alerts(out_dir, repo, need_deforestation=False)
+    mark_last_success(payload, previous)
     try:
         payload["descargas"] = write_downloads(payload, out_dir)
     except Exception as exc:  # noqa: BLE001 - las descargas no deben impedir el mapa

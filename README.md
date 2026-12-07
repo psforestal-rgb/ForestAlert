@@ -129,12 +129,21 @@ Cada ejecución del workflow publica una página en GitHub Pages
   mapa. Las distancias son en línea recta.
 - **Compartir un foco**: enlace que abre el mapa en ese foco y texto listo para WhatsApp
   (fecha, coordenadas CRTM05, ASP y Google Maps).
-- **Navegar con brújula** (🧭 en cada foco y zona de deforestación): flecha hacia el destino,
+- **Navegar con brújula** («🧭 Navegar» junto a Google Maps, FIRMS y Compartir en cada punto
+  de calor, foco, zona y píxel de deforestación del mapa y de las listas): flecha hacia el destino,
   azimut respecto al norte geográfico, distancia en línea recta, precisión del GPS y estado de
   la brújula; en el mapa, la línea hasta el destino y la zona de llegada. Ver *Navegar con
   brújula y GPS Garmin*.
 - **GPX (Garmin)**: descarga el foco o la zona como punto GPX para cargarlo en un GPS Garmin
   (por Garmin Explore o por cable) o en Avenza.
+- **Recuadro del área prioritaria** (arriba a la derecha del mapa): cuántos puntos de calor
+  activos hay en las áreas de mayor prioridad y en cuántos focos, la fecha y hora del más
+  reciente (con «Ver» para abrirlo) y la hora de la última actualización correcta de FIRMS.
+  «Activo» es lo mismo que en la pestaña *Activas* (confianza y FRP mínimos de los ajustes,
+  dentro de los días del mapa y sin los descartados al verificar), sin el filtro de niveles.
+  Si la última consulta a FIRMS falló, lo dice y muestra la hora de la última correcta; con
+  datos de más de 3 h, la hora se ve en naranja. Mientras se navega con el mapa a la vista, se
+  oculta para dejar sitio al aviso de navegación.
 - **Descargas**: los focos del mapa en CSV (abre en Excel), GeoJSON (QGIS) y KML (Google
   Earth, Avenza), en las pestañas *Mapa* e *Incendios*.
 - **Horas de los datos** en la cabecera: última detección, hora del pronóstico y de la
@@ -231,7 +240,10 @@ vacío para que una página abierta con la versión anterior no falle (muestra l
 vacía hasta recargarla). Si la página recibe datos de una versión que no sabe leer, conserva
 los que tiene y pide cerrarla y volver a abrirla. En una prueba con 17 400 píxeles
 simulados, el archivo pasó de 2,6 MB a 1 MB sin comprimir. La página y `forestalert.dashboard.expand_payload` lo devuelven a la
-lista de objetos `deforestacion.puntos` de antes.
+lista de objetos `deforestacion.puntos` de antes. Cada fuente de `fuentes` trae `ultimo_ok`,
+la hora de la última publicación en que su consulta fue correcta: si la consulta de ahora
+falla (`error`, o `antiguo` en el riesgo), se toma de la publicación anterior; `null` si no
+se sabe.
 
 **Activarla (una sola vez)**: *Settings → Pages → Build and deployment → Source:*
 **GitHub Actions**. Hasta entonces el trabajo `deploy` del workflow fallará (las alertas no se

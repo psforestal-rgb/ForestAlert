@@ -467,3 +467,47 @@ def test_recover_history_from_pages(tmp_path):
     (tmp_path / "h" / "indice.json").write_text("{}")
     assert real_recover(tmp_path / "h", base, 90, session=s) == 0
     assert hist_mod.pages_history_url("dueno/dueno.github.io") == "https://dueno.github.io/data/historial"
+
+
+def test_last_success_per_source(tmp_path):
+    from forestalert.dashboard import mark_last_success, write_site
+
+    now = "2026-12-07T02:10:00Z"
+
+    def payload(**estados):
+        return {"generado": now, "fuentes": {k: {"estado": v} for k, v in estados.items()}}
+
+    ok = mark_last_success(payload(firms="ok", gfw="atrasado", riesgo="desactivada"), None)
+    assert ok["fuentes"]["firms"]["ultimo_ok"] == now
+    assert ok["fuentes"]["gfw"]["ultimo_ok"] == now  # atrasado: la consulta respondió
+    assert "ultimo_ok" not in ok["fuentes"]["riesgo"]
+
+    prev = {"generado": "2026-12-07T01:10:00Z",
+            "fuentes": {"firms": {"estado": "ok", "ultimo_ok": "2026-12-07T01:10:00Z"},
+                        "gfw": {"estado": "error", "ultimo_ok": "2026-12-06T20:00:00Z"},
+                        "riesgo": {"estado": "ok"}}}
+    failed = mark_last_success(payload(firms="error", gfw="error", riesgo="antiguo"), prev)
+    assert failed["fuentes"]["firms"]["ultimo_ok"] == "2026-12-07T01:10:00Z"
+    assert failed["fuentes"]["gfw"]["ultimo_ok"] == "2026-12-06T20:00:00Z"  # se arrastra
+    assert failed["fuentes"]["riesgo"]["ultimo_ok"] == "2026-12-07T01:10:00Z"  # anterior sin el campo
+
+    unknown = mark_last_success(payload(firms="error"), {"generado": "x", "fuentes": {"firms": {"estado": "error"}}})
+    assert unknown["fuentes"]["firms"]["ultimo_ok"] is None
+    assert mark_last_success(payload(firms="error"), None)["fuentes"]["firms"]["ultimo_ok"] is None
+
+    # write_site lee la publicación anterior cuando FIRMS falla.
+    class Builder:
+        def build(self):
+            return {"generado": now, "repositorio": None,
+                    "fuentes": {"firms": {"estado": "error", "errores": ["HTTP 500"]}, "gfw": {"estado": "ok"}},
+                    "incendios": {"puntos": []}, "deforestacion": {"puntos": []}, "riesgo": None}
+
+        def build_layers(self):
+            return {}
+
+    out = tmp_path / "site"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "alertas.json").write_text(json.dumps(prev), encoding="utf-8")
+    written = write_site(Builder(), out)
+    assert written["fuentes"]["firms"]["ultimo_ok"] == "2026-12-07T01:10:00Z"
+    assert written["fuentes"]["gfw"]["ultimo_ok"] == now
