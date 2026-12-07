@@ -33,6 +33,7 @@ const SHELL = [
   './style.css',
   './app.js',
   './verificacion.js',
+  './navegacion.js',
   './supabase-config.js',
   './manifest.json',
   './icons/icon-192.png',

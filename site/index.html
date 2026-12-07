@@ -353,6 +353,40 @@
     </button>
   </nav>
 
+  <div id="nav-modal" class="v-modal nav-modal" hidden>
+    <div class="v-backdrop" data-nav-min></div>
+    <div class="v-dialog nav-dialog" role="dialog" aria-modal="true" aria-labelledby="nav-title">
+      <div class="v-head">
+        <h2 id="nav-title">🧭 Navegar</h2>
+        <button type="button" class="v-btn ghost" data-nav-min>Ver el mapa</button>
+      </div>
+      <p class="nav-dest"><b id="nav-title-dest"></b><br><span id="nav-place"></span><br><span id="nav-detail" class="muted"></span></p>
+      <div class="nav-arrow-wrap" aria-hidden="true">
+        <svg id="nav-arrow" class="nav-arrow" viewBox="0 0 100 100" focusable="false">
+          <path d="M50 4 L80 88 L50 70 L20 88 Z"/>
+        </svg>
+      </div>
+      <p id="nav-turn" class="nav-turn" aria-live="polite"></p>
+      <dl class="nav-data">
+        <div><dt>Azimut</dt><dd id="nav-az">—</dd></div>
+        <div><dt>Distancia</dt><dd id="nav-dist">—</dd></div>
+        <div><dt>GPS</dt><dd id="nav-gps">—</dd></div>
+        <div><dt>Brújula</dt><dd id="nav-compass">—</dd></div>
+      </dl>
+      <div class="v-actions nav-actions">
+        <button type="button" class="v-btn primary" data-nav-stop>Detener navegación</button>
+        <button type="button" class="v-btn" data-nav-gpx>Descargar GPX (Garmin, Avenza)</button>
+      </div>
+      <p class="hint">Orientación en línea recta: no sigue caminos ni tiene en cuenta el relieve ni los obstáculos. Sostenga el teléfono horizontal, como una brújula.</p>
+      <p id="nav-screen" class="hint"></p>
+      <p id="nav-decl" class="hint"></p>
+    </div>
+  </div>
+  <div id="nav-chip" class="nav-chip" hidden>
+    <button type="button" class="nav-chip-open" data-nav-open>🧭 <span id="nav-chip-text">buscando GPS…</span></button>
+    <button type="button" class="nav-chip-stop" data-nav-stop aria-label="Detener navegación">✕</button>
+  </div>
+
   <div id="share-modal" class="v-modal" hidden>
     <div class="v-backdrop" data-share-close></div>
     <div class="v-dialog" role="dialog" aria-modal="true" aria-labelledby="share-title">
@@ -385,6 +419,7 @@
   <script src="supabase-config.js"></script>
   <script src="verificacion.js"></script>
   <script src="vendor/leaflet.js"></script>
+  <script src="navegacion.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

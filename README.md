@@ -129,6 +129,12 @@ Cada ejecución del workflow publica una página en GitHub Pages
   mapa. Las distancias son en línea recta.
 - **Compartir un foco**: enlace que abre el mapa en ese foco y texto listo para WhatsApp
   (fecha, coordenadas CRTM05, ASP y Google Maps).
+- **Navegar con brújula** (🧭 en cada foco y zona de deforestación): flecha hacia el destino,
+  azimut respecto al norte geográfico, distancia en línea recta, precisión del GPS y estado de
+  la brújula; en el mapa, la línea hasta el destino y la zona de llegada. Ver *Navegar con
+  brújula y GPS Garmin*.
+- **GPX (Garmin)**: descarga el foco o la zona como punto GPX para cargarlo en un GPS Garmin
+  (por Garmin Explore o por cable) o en Avenza.
 - **Descargas**: los focos del mapa en CSV (abre en Excel), GeoJSON (QGIS) y KML (Google
   Earth, Avenza), en las pestañas *Mapa* e *Incendios*.
 - **Horas de los datos** en la cabecera: última detección, hora del pronóstico y de la
@@ -180,6 +186,36 @@ Con señal débil, una tesela guardada se muestra si la nueva tarda más de 4 s,
 reemplaza cuando llega. Solo se guardan teselas de servidores que permiten leerlas (CORS):
 las demás se ven en línea, pero no sin señal. Desde aquí no se pudo comprobar cuáles de los
 servidores de fondo envían CORS.
+
+**Navegar con brújula y GPS Garmin.** Al tocar 🧭 Navegar se abre una pantalla con una
+flecha hacia el foco o la zona, el azimut, la distancia en línea recta, la precisión del GPS y
+el estado de la brújula. «Ver el mapa» la reduce a un aviso arriba del mapa, con la línea hasta
+el destino; «Detener navegación» la cierra.
+- **Norte geográfico.** La brújula del teléfono marca el norte magnético; se corrige con la
+  declinación del Modelo Magnético Mundial WMM2025 (NOAA y BGS, válido de 2025 a 2030), calculada
+  en el teléfono sin red (`site/navegacion.js`, que reproduce los valores de prueba oficiales).
+  En Costa Rica, a fines de 2026, la declinación va de unos 2° al oeste en el noroeste de
+  Guanacaste a casi 4° al oeste en el Caribe sur (en Dota, unos 3°), y aumenta unos 0,14° por año.
+- **Brújula.** En Android, Chrome da la orientación absoluta sin pedir permiso; en iPhone se
+  pide al tocar «Navegar». Si no hay brújula, la flecha marca el azimut respecto al norte y el
+  aviso lo dice. Con lecturas que saltan (metales, vehículos) avisa que está inestable y
+  sugiere calibrarla moviendo el teléfono en forma de 8. La brújula de un teléfono suele errar
+  varios grados: para una aproximación seria, use el GPS Garmin.
+- **Llegada a una zona, no a un punto.** Un foco de VIIRS es el centro de un cuadro de unos
+  375 m y uno de MODIS de 1 km: se da por alcanzada la zona a 190 m (VIIRS) o 500 m (solo MODIS)
+  más la precisión del GPS (tope de 200 m), y se pide buscar humo o calor alrededor. Para una
+  zona de deforestación, 150 m más la precisión.
+- **Pantalla encendida.** Mientras se navega se pide al navegador que no apague la pantalla
+  (Screen Wake Lock); con la pantalla apagada el navegador deja de dar la posición. Si no se
+  puede, el aviso lo dice.
+- **GPS Garmin.** Una conexión Bluetooth directa entre la página y un GPSMAP 65s no es posible:
+  Chrome en Android solo se conecta a equipos Bluetooth de baja energía con servicios
+  estándar, Garmin usa un protocolo propio con sus apps, y el 65s no admite apps Connect IQ. El
+  camino es el archivo GPX: «GPX (Garmin)» lo descarga (Chrome no deja compartir archivos .gpx
+  directamente), se importa en la app Garmin Explore y Explore lo sincroniza al GPS por
+  Bluetooth; o se copia por cable a la carpeta `Garmin/GPX` del equipo. En el GPS, el punto
+  aparece como «FA foco 06dic 16h07» y se navega con su propia brújula. Avenza también abre el
+  GPX. Esta parte depende de las apps de Garmin y debe probarse con el equipo.
 
 **Formato de `data/alertas.json`** (versión 2): los píxeles de deforestación van en filas
 compactas, `deforestacion.filas = {campos, valores, filas}`; en los campos con lista en
@@ -585,7 +621,8 @@ Las pruebas simulan las respuestas de FIRMS, GFW, Open-Meteo y Telegram: verific
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
-se prueban las reglas de la verificación en el navegador; si hay un Postgres local
+se prueban las reglas de la verificación en el navegador y la navegación con brújula
+(declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX); si hay un Postgres local
 accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
 incluidas las de las fotos.
 
@@ -682,6 +719,7 @@ config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
+site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
