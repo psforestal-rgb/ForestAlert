@@ -663,8 +663,26 @@
       ${navButtons('z:' + z.id)}</p>
       <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>`;
   }
+  // Tamaño de los puntos de deforestación según el zoom. Con miles de píxeles de alerta, un
+  // círculo fijo de 6 px tapa el mapa entero al alejar (y a los incendios y al contorno que
+  // hay debajo). Pequeño al alejar, el tamaño de siempre desde el zoom 13. El área para tocar
+  // (HIT_RADIUS) no cambia, así que cada punto se sigue abriendo igual.
+  function defoDotStyle(zoom) {
+    const z = Number.isFinite(zoom) ? zoom : 8;
+    return { radius: Math.max(2, Math.min(6, Math.round((z - 7) * 2) / 2)), weight: z < 11 ? 0.5 : 1 };
+  }
+  let defoDots = [];
+  function applyDefoZoom() {
+    if (!defoDots.length) return;
+    const st = defoDotStyle(map.getZoom());
+    if (defoDots[0].options.radius === st.radius && defoDots[0].options.weight === st.weight) return;
+    for (const d of defoDots) d.setStyle(st);
+  }
+  map.on('zoomend', applyDefoZoom);
   function renderDefo() {
     groups.deforestacion.clearLayers();
+    defoDots = [];
+    const dotStyle = defoDotStyle(map.getZoom());
     const de = DATA ? DATA.deforestacion : null;
     const shown = {};
     let n = 0;
@@ -674,8 +692,8 @@
         n += 1;
         shown[p.zona] = (shown[p.zona] || 0) + 1;
         const recent = daysAgo(p.fecha) <= 7;
-        addPointAlert(groups.deforestacion, [p.lat, p.lon], {
-          radius: 6, color: '#2a0636', weight: 1,
+        defoDots.push(addPointAlert(groups.deforestacion, [p.lat, p.lon], {
+          radius: dotStyle.radius, color: '#2a0636', weight: dotStyle.weight,
           fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
         }, () => {
           const z = zonaById[p.zona];
@@ -691,7 +709,7 @@
               titulo: 'Alerta de deforestación (píxel)', lugar: (z && z.asp) || areaName(p.area),
               detalle: `Detección: ${fmtDay(p.fecha)} · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`, crtm: '',
             })}</p>`;
-        });
+        }));
       }
     }
     $('#n-deforestacion').textContent = de ? String(Object.keys(shown).length) : '';
@@ -2047,7 +2065,7 @@
     }
   }
   function addPointAlert(group, latlng, style, contentFn) {
-    L.circleMarker(latlng, Object.assign({
+    const dot = L.circleMarker(latlng, Object.assign({
       renderer, interactive: false, bubblingMouseEvents: false,
     }, style)).addTo(group);
     const hit = L.circleMarker(latlng, {
@@ -2056,6 +2074,7 @@
     });
     bindAlert(hit, contentFn);
     hit.addTo(group);
+    return dot;
   }
 
   function topbarHeight() {
