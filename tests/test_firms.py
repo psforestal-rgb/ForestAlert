@@ -200,3 +200,15 @@ def test_keyed_freshness_uses_availability(fake_http):
     down = fake_http({("GET", "https://firms.modaps.eosdis.nasa.gov/api/data_availability/"): FakeResponse(status=503, text="x")})
     s2 = FirmsSource({"map_key": "KEY", "products": ["MODIS_NRT"]}, down)
     assert s2.freshness()["MODIS_NRT"]["estado"] == "desconocido"
+
+
+def test_retired_products_are_skipped(caplog):
+    import pytest
+    from forestalert.sources.firms import DEFAULT_PRODUCTS, RETIRED_PRODUCTS
+
+    assert not set(DEFAULT_PRODUCTS) & set(RETIRED_PRODUCTS)
+    src = FirmsSource({"products": ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT"]}, None)
+    assert src.products == ["VIIRS_NOAA20_NRT"] and src.retired == ["VIIRS_SNPP_NRT"]
+    assert "retirado" in caplog.text
+    with pytest.raises(ValueError):
+        FirmsSource({"products": ["VIIRS_SNPP_NRT"]}, None)

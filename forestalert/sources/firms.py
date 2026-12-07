@@ -35,7 +35,13 @@ log = logging.getLogger(__name__)
 
 API_BASE = "https://firms.modaps.eosdis.nasa.gov"
 
-DEFAULT_PRODUCTS = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT"]
+DEFAULT_PRODUCTS = ["VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT"]
+
+# Productos que FIRMS dejó de publicar: se descartan aunque estén en config.yaml, porque un
+# producto que ya no existe saldría siempre «sin datos recientes» y taparía los avisos reales.
+RETIRED_PRODUCTS = {
+    "VIIRS_SNPP_NRT": "Suomi NPP: FIRMS dejó de publicar sus datos el 2 de noviembre de 2026",
+}
 
 # CSV globales públicos (sin clave). Se usan solo si no hay MAP_KEY.
 _PUBLIC_FILES = {
@@ -199,7 +205,13 @@ class FirmsSource:
     def __init__(self, cfg: dict[str, Any], http: Http, now: datetime | None = None) -> None:
         self.http = http
         self.map_key = (cfg.get("map_key") or "").strip()
-        self.products = [str(p) for p in (cfg.get("products") or DEFAULT_PRODUCTS)]
+        configured = [str(p) for p in (cfg.get("products") or DEFAULT_PRODUCTS)]
+        self.retired = [p for p in configured if p in RETIRED_PRODUCTS]
+        for p in self.retired:
+            log.warning("FIRMS %s retirado (%s): se omite; quítelo de config.yaml", p, RETIRED_PRODUCTS[p])
+        self.products = [p for p in configured if p not in RETIRED_PRODUCTS]
+        if not self.products:
+            raise ValueError("firms.products: ninguno de los productos configurados sigue activo en FIRMS")
         self.day_range = min(10, max(1, int(cfg.get("day_range", 2))))
         self.min_conf = str(cfg.get("min_confidence", "nominal")).lower()
         if self.min_conf not in CONF_RANK:

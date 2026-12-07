@@ -412,8 +412,13 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .grid2 { grid-template-columns: 1fr; }
   .day-strip { display: flex; overflow-x: auto; padding-bottom: 4px; }
   .day-strip button { flex: 0 0 52px; min-height: 64px; }
-  .legend { max-width: min(260px, calc(100vw - 24px)); max-height: 42vh; overflow: auto; font-size: 14px; }
-  .legend summary { min-height: 44px; display: flex; align-items: center; }
+  .legend {
+    max-width: min(260px, calc(100vw - 24px)); overflow: auto; font-size: 14px;
+    /* Nunca más alta que la franja visible del mapa: el título queda a la vista para cerrarla. */
+    max-height: min(42vh, calc(100vh - var(--chrome-top, 64px) - var(--sheet-offset, 158px) - 24px));
+    max-height: min(42vh, calc(100dvh - var(--chrome-top, 64px) - var(--sheet-offset, 158px) - 24px));
+  }
+  .legend summary { min-height: 44px; display: flex; align-items: center; position: sticky; top: -6px; background: var(--panel); z-index: 1; }
   .leaflet-top { top: calc(var(--chrome-top, 64px) + 8px) !important; }
   .leaflet-bottom { bottom: var(--sheet-offset, 158px) !important; }
   .leaflet-left { left: max(0px, env(safe-area-inset-left)); }

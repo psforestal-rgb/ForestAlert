@@ -511,3 +511,35 @@ def test_last_success_per_source(tmp_path):
     written = write_site(Builder(), out)
     assert written["fuentes"]["firms"]["ultimo_ok"] == "2026-12-07T01:10:00Z"
     assert written["fuentes"]["gfw"]["ultimo_ok"] == now
+
+
+def test_truncation_keeps_priority_area(tmp_path, monkeypatch):
+    """Con más píxeles que el tope, se recortan los viejos de menor prioridad, no los prioritarios."""
+    from datetime import timedelta
+
+    import forestalert.dashboard as dash
+    from forestalert.config import load_config
+    from forestalert.dashboard import DashboardBuilder
+
+    cfg = load_config(ROOT / "config.yaml")
+    app = App(cfg, sources=[FakeFirms([])], notifiers={})
+    builder = DashboardBuilder(app)
+    by_id = {a.id: a for a in builder.areas}
+    prio, rest = by_id["cr-prioritaria"], by_id["costa-rica"]
+    t0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+    def ev(i, lat, lon, days):
+        return Event(kind="deforestation", source="GFW", key=f"d{i}", lat=lat, lon=lon,
+                     when=t0 + timedelta(days=days), confidence="high", attrs={"label": "x"})
+
+    old_prio = [(prio, ev(i, 9.60 + i * 0.03, -83.75, 0)) for i in range(3)]  # los más viejos
+    new_rest = [(rest, ev(10 + i, 10.5 + i * 0.03, -85.3, 20)) for i in range(5)]
+    builder.defo = new_rest + old_prio
+    monkeypatch.setattr(dash, "MAX_POINTS", 4)
+    payload = builder._defo_payload()
+    areas = [p["area"] for p in payload["puntos"]]
+    assert payload["truncado"] is True and len(areas) == 4
+    assert areas.count("cr-prioritaria") == 3  # los prioritarios se conservan todos
+    assert areas.count("costa-rica") == 1
+    kept = [p for p in payload["puntos"] if p["area"] == "costa-rica"]
+    assert kept[0]["fecha"] == "2026-11-21"
