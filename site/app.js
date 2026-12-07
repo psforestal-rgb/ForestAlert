@@ -252,8 +252,11 @@
   const userKm = (lat, lon) => (userPos ? distanceKm(userPos.lat, userPos.lon, lat, lon) : null);
 
   // -------------------------------------------------------------------- mapa
-  const map = L.map('map', { preferCanvas: true, zoomSnap: 0.5, worldCopyJump: true });
+  // Un solo lienzo para todas las capas vectoriales de datos, también el de las que no lo
+  // indican (ubicación, «Cerca de mí», navegación): Leaflet crearía otro lienzo encima que,
+  // aunque quede vacío, se queda con los toques y los puntos del mapa dejan de abrirse.
   const renderer = L.canvas({ padding: 0.3, tolerance: 5 });
+  const map = L.map('map', { preferCanvas: true, renderer, zoomSnap: 0.5, worldCopyJump: true });
   // Nombres del mapa satelital: encima del fondo y debajo de los datos, sin capturar clics.
   map.createPane('labels');
   map.getPane('labels').style.zIndex = 390;
@@ -480,8 +483,19 @@
       ${f ? `<p>Foco de ${cnt(f.n, 'detección', 'detecciones')}. ${esc(f.asp || '')}</p>` : ''}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
-      ${shareButtons(p.lat, p.lon, p.fecha)}</p>
+      ${shareButtons(p.lat, p.lon, p.fecha)} ${navButtonsFor(firePointDest(p))}</p>
       <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>${verifyPopup(p)}`;
+  }
+  // Destino de navegación de una sola detección (el punto del mapa), no del foco agrupado.
+  function firePointDest(p) {
+    const f = focoById[p.foco];
+    return {
+      kind: 'fire', lat: p.lat, lon: p.lon, when: p.fecha, productos: p.producto ? [p.producto] : [],
+      titulo: 'Foco de calor (NASA FIRMS)',
+      lugar: (f && f.asp) || areaName(p.area),
+      detalle: `${fmtDateTime(p.fecha)} · ${product(p.producto)} · FRP ${num(p.frp)} MW · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`,
+      crtm: p.crtm05 ? crtm(p.crtm05) : '',
+    };
   }
   function focoPopup(f, nShown) {
     const near = fromUser(f.lat, f.lon);
@@ -644,7 +658,12 @@
             <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
             <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
             ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
-            <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+            <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
+            ${navButtonsFor({
+              kind: 'defo', lat: p.lat, lon: p.lon, when: p.fecha, productos: [],
+              titulo: 'Alerta de deforestación (píxel)', lugar: (z && z.asp) || areaName(p.area),
+              detalle: `Detección: ${fmtDay(p.fecha)} · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`, crtm: '',
+            })}</p>`;
         });
       }
     }
@@ -996,6 +1015,7 @@
     }
   }
   function renderActive() {
+    renderPrioBox();
     activeItems = [];
     const list = $('#act-list');
     list.innerHTML = '';
@@ -1243,7 +1263,11 @@
     const html = `<h4>🔥 Foco compartido</h4><p>${share.when ? esc(fmtDateTime(share.when)) : 'Sin fecha'}</p>
       <p>Ya no está en el periodo del mapa: se muestra su posición.</p>
       <p>Lat/Lon: ${share.lat.toFixed(5)}, ${share.lon.toFixed(5)}</p>
-      <p class="links"><a href="${gmaps(share.lat, share.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+      <p class="links"><a href="${gmaps(share.lat, share.lon)}" target="_blank" rel="noopener">Google Maps</a>
+      ${navButtonsFor({
+        kind: 'fire', lat: share.lat, lon: share.lon, when: share.when || null, productos: [],
+        titulo: 'Foco compartido', lugar: '', detalle: share.when ? fmtDateTime(share.when) : 'Sin fecha', crtm: '',
+      })}</p>`;
     L.circleMarker([share.lat, share.lon], { radius: 9, color: '#000', weight: 2, fillColor: HIST_FIRE_COLOR, fillOpacity: 0.9 })
       .addTo(map);
     flyTo(share.lat, share.lon, html, 12);
@@ -1267,7 +1291,20 @@
     return `<button type="button" class="share-btn" data-nav="${esc(key)}">🧭 Navegar</button>`
       + `<button type="button" class="share-btn" data-gpx="${esc(key)}" aria-label="Descargar GPX para Garmin o Avenza">GPX (Garmin)</button>`;
   }
+  // Los puntos sueltos no tienen id estable entre actualizaciones: su destino se guarda al
+  // abrir la ventana y el botón lo nombra con una llave «s:n».
+  const NAV_SNAP = new Map();
+  let navSnapSeq = 0;
+  function navButtonsFor(dest) {
+    if (!navLib() || !dest) return '';
+    navSnapSeq += 1;
+    const key = 's:' + navSnapSeq;
+    NAV_SNAP.set(key, Object.assign({}, dest, { key }));
+    while (NAV_SNAP.size > 300) NAV_SNAP.delete(NAV_SNAP.keys().next().value);
+    return navButtons(key);
+  }
   function navDest(key) {
+    if (String(key).startsWith('s:')) return NAV_SNAP.get(String(key)) || null;
     const [t, id] = String(key).split(':');
     if (t === 'f' && focoById[id]) {
       const f = focoById[id];
@@ -1839,6 +1876,112 @@
   };
   legend.addTo(map);
 
+  // ------------------------------------------------- resumen del área prioritaria
+  // Recuadro en el mapa con la última actualización correcta de FIRMS y, para las áreas de
+  // mayor prioridad, cuántos puntos de calor activos hay y la hora del más reciente. «Activo»
+  // es lo mismo que en la pestaña Activas (confianza y FRP mínimos de los ajustes, dentro del
+  // periodo del mapa, sin los descartados al verificar), pero sin el filtro de niveles: el
+  // recuadro habla siempre del área prioritaria. Usa los datos en vivo aunque se mire el archivo.
+  const prioBox = L.control({ position: 'topright' });
+  prioBox.onAdd = function () {
+    this._div = L.DomUtil.create('div', 'prio-box');
+    this._div.hidden = true;
+    this._div.setAttribute('role', 'status');
+    L.DomEvent.disableClickPropagation(this._div);
+    L.DomEvent.disableScrollPropagation(this._div);
+    return this._div;
+  };
+  prioBox.addTo(map);
+  // «hoy 17:07», «ayer 23:40» o «05/12 08:15», en la zona horaria de los datos.
+  function fmtWhen(iso) {
+    if (!iso) return 's/d';
+    const day = localDate(iso);
+    const t = fmtTime(iso);
+    if (day === localDate(new Date().toISOString())) return `hoy ${t}`;
+    if (day === localDate(new Date(Date.now() - 86400000).toISOString())) return `ayer ${t}`;
+    return `${dtf({ day: '2-digit', month: '2-digit' }).format(new Date(iso))} ${t}`;
+  }
+  function fireMeetsCriteria(p, aj) {
+    if (p.conf && CONF_RANK[p.conf] !== undefined && aj.confianza_minima && CONF_RANK[aj.confianza_minima] !== undefined
+      && CONF_RANK[p.conf] < CONF_RANK[aj.confianza_minima]) return false;
+    if (aj.frp_minimo > 0 && (p.frp === null || p.frp === undefined || p.frp < aj.frp_minimo)) return false;
+    return true;
+  }
+  function prioSummary(live) {
+    const areas = live.areas || [];
+    if (!areas.length) return null;
+    const top = Math.min(...areas.map((a) => (a.prioridad === undefined || a.prioridad === null ? 99 : a.prioridad)));
+    const prio = areas.filter((a) => (a.prioridad === undefined || a.prioridad === null ? 99 : a.prioridad) === top);
+    const ids = new Set(prio.map((a) => a.id));
+    const aj = (live.ajustes && live.ajustes.incendios) || {};
+    let n = 0;
+    let last = null;
+    const focos = new Set();
+    for (const p of (live.incendios && live.incendios.puntos) || []) {
+      if (!ids.has(p.area) || !fireMeetsCriteria(p, aj) || !fireOnMain(p)) continue;
+      n += 1;
+      focos.add(p.foco);
+      if (!last || String(p.fecha) > String(last.fecha)) last = p;
+    }
+    const nivel = String(prio[0].nivel || 'prioritaria').toLowerCase();
+    return {
+      titulo: prio.length > 1 ? `Áreas ${nivel}s` : `Área ${nivel}`,
+      nombres: prio.map((a) => a.nombre).join(' · '),
+      n, focos: focos.size, last,
+      dias: (live.incendios && live.incendios.dias) || (aj.dias_mapa || 0),
+    };
+  }
+  function renderPrioBox() {
+    const el = prioBox._div;
+    if (!el) return;
+    const live = LIVE || DATA;
+    if (!live) { el.hidden = true; return; }
+    const firms = (live.fuentes && live.fuentes.firms) || {};
+    const compact = isPhone(); // en el teléfono, «hace …» solo si los datos están atrasados
+    const lines = [];
+    let title = '';
+    const sum = firms.estado === 'desactivada' ? null : prioSummary(live);
+    if (sum) {
+      title = sum.nombres;
+      lines.push(`<div class="pb-title">${esc(sum.titulo)}</div>`);
+      const period = sum.dias === 1 ? 'último día' : (sum.dias ? `últimos ${sum.dias} días` : 'periodo del mapa');
+      lines.push(sum.n
+        ? `<div>🔥 <b>${esc(cnt(sum.n, 'punto activo', 'puntos activos'))}</b> · ${esc(cnt(sum.focos, 'foco', 'focos'))}</div>`
+        : `<div>🔥 Sin puntos activos <span class="pb-muted">(${esc(period)})</span></div>`);
+      if (sum.last) {
+        lines.push(`<div>🕒 Último: <b>${esc(fmtWhen(sum.last.fecha))}</b>`
+          + `${compact ? '' : ` <span class="pb-muted">(${esc(ago(sum.last.fecha))})</span>`}`
+          + `${histDay ? '' : ' <button type="button" class="pb-go" data-pb-go aria-label="Ver el punto más reciente">Ver</button>'}</div>`);
+      }
+    }
+    if (firms.estado === 'desactivada') {
+      lines.push('<div class="pb-muted">Incendios (FIRMS) desactivado</div>');
+    } else {
+      // ultimo_ok falta en datos publicados antes de este campo: entonces vale la publicación,
+      // salvo que FIRMS haya fallado.
+      const okAt = firms.ultimo_ok !== undefined ? firms.ultimo_ok : (firms.estado === 'error' ? null : live.generado);
+      const stale = !okAt || hoursAgo(okAt) > STALE_HOURS;
+      lines.push(`<div class="${stale ? 'pb-stale' : ''}">🔄 Actualizado: <b>${esc(okAt ? fmtWhen(okAt) : 's/d')}</b>`
+        + `${okAt && (stale || !compact) ? ` <span class="${stale ? '' : 'pb-muted'}">(${esc(ago(okAt))})</span>` : ''}</div>`);
+      if (firms.estado === 'error') {
+        lines.push(`<div class="pb-stale">⚠️ FIRMS falló en la consulta de ${esc(fmtWhen(live.generado))}</div>`);
+      }
+    }
+    el.innerHTML = lines.join('');
+    const days = (sum && sum.dias) || 0;
+    el.title = title ? `${title}. Activos: con la confianza y la potencia mínimas de los ajustes, `
+      + `${days === 1 ? 'en el último día' : `en los últimos ${days} días`} del mapa.` : '';
+    el.hidden = !lines.length;
+    const go = el.querySelector('[data-pb-go]');
+    if (go && sum && sum.last) {
+      const p = sum.last;
+      go.addEventListener('click', () => {
+        if (!prefs.capas.incendios) { prefs.capas.incendios = true; savePrefs(); renderOverlayControls(); restack(); }
+        flyTo(p.lat, p.lon, firePopup(p), 13);
+      });
+    }
+  }
+
   function bindAlert(layer, contentFn) {
     if (isPhone()) {
       layer.on('click', (ev) => {
@@ -2016,6 +2159,7 @@
     body.innerHTML = html;
     bindVerifyRoot(body);
     bindShare(body);
+    bindNav(body);
     const detail = $('#detail');
     detail.hidden = false;
     detail.scrollTop = 0;
@@ -2212,6 +2356,7 @@
 
   // ------------------------------------------------------ cabecera y estado
   function renderHeader() {
+    renderPrioBox();
     const up = $('#updated');
     const chips = $('#chips');
     chips.innerHTML = '';
