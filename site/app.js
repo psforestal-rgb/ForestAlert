@@ -495,7 +495,7 @@
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
-      ${shareButtons(f.lat, f.lon, f.ultima)}</p>`;
+      ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</p>`;
   }
   function renderFires() {
     groups.incendios.clearLayers();
@@ -591,12 +591,13 @@
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
           <a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
-          ${shareButtons(f.lat, f.lon, f.ultima)}</div>`;
+          ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</div>`;
       li.querySelector('[data-go]').addEventListener('click', () => {
         flyTo(f.lat, f.lon, focoPopup(f, shown[f.id]));
       });
       bindVerifyButton(li);
       bindShare(li);
+      bindNav(li);
       frag.appendChild(li);
     }
     if (more) {
@@ -617,7 +618,8 @@
       <p>Punto central CRTM05: ${esc(crtm(z.crtm05))}</p>
       ${z.asp ? `<p>${esc(z.asp)}</p>` : ''}
       <p class="links"><a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
-      <a href="https://www.globalforestwatch.org/map/" target="_blank" rel="noopener">Mapa GFW</a></p>
+      <a href="https://www.globalforestwatch.org/map/" target="_blank" rel="noopener">Mapa GFW</a>
+      ${navButtons('z:' + z.id)}</p>
       <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>`;
   }
   function renderDefo() {
@@ -680,8 +682,10 @@
         <p>${esc(z.asp || areaName(z.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(z.crtm05))} · ${esc((z.fuentes || []).join(', '))}</p>
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
-          <a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
+          <a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
+          ${navButtons('z:' + z.id)}</div>`;
       li.querySelector('[data-go]').addEventListener('click', () => flyTo(z.lat, z.lon, zonaPopup(z, shown[z.id])));
+      bindNav(li);
       frag.appendChild(li);
     }
     if (more) {
@@ -1011,7 +1015,7 @@
       if (!fireShown[f.id]) continue;
       counts.fire += 1;
       activeItems.push({
-        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima,
+        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima, nav: 'f:' + f.id,
         noNotify: !areaNotifies(f.area, 'firms'),
         popup: () => focoPopup(f, fireShown[f.id]),
         html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${cnt(fireShown[f.id], 'detección', 'detecciones')}
@@ -1028,7 +1032,7 @@
       if (!defoShown[z.id]) continue;
       counts.defo += 1;
       activeItems.push({
-        type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon,
+        type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon, nav: 'z:' + z.id,
         noNotify: !areaNotifies(z.area, 'gfw'),
         popup: () => zonaPopup(z, defoShown[z.id]),
         html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}</h3>
@@ -1098,10 +1102,11 @@
       li.className = 'card' + (it.noNotify ? ' no-notify' : '');
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
         <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a>
-        ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''}</div>`;
+        ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''} ${it.nav ? navButtons(it.nav) : ''}</div>`;
       li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13));
       bindVerifyButton(li);
       bindShare(li);
+      bindNav(li);
       frag.appendChild(li);
     }
     if (shown.length > MAX_CARDS * 2) {
@@ -1243,6 +1248,328 @@
       .addTo(map);
     flyTo(share.lat, share.lon, html, 12);
     toast('El foco compartido ya no está en el periodo del mapa.');
+  }
+
+  // -------------------------------------------------- navegación con brújula
+  // Pantalla con una flecha hacia el foco o la zona elegida, el azimut (norte geográfico) y la
+  // distancia en línea recta, que se actualizan con el GPS y la brújula del teléfono. Los cálculos
+  // puros (declinación WMM2025, rumbo desde los eventos de orientación, GPX) están en
+  // navegacion.js. Mientras se navega, la pantalla se mantiene encendida si el navegador lo
+  // permite: con la pantalla apagada el navegador deja de dar la posición.
+  const NAV = {
+    dest: null, fix: null, watch: null, timer: null, wake: null, wakeTried: false, evName: null,
+    samples: [], heading: null, headingAt: 0, spread: null, accuracy: null, denied: false,
+    decl: null, arrived: false, started: 0, layers: null, lastText: '', gpsError: '',
+  };
+  const navLib = () => window.ForestAlertNav || null;
+  function navButtons(key) {
+    if (!navLib()) return '';
+    return `<button type="button" class="share-btn" data-nav="${esc(key)}">🧭 Navegar</button>`
+      + `<button type="button" class="share-btn" data-gpx="${esc(key)}" aria-label="Descargar GPX para Garmin o Avenza">GPX (Garmin)</button>`;
+  }
+  function navDest(key) {
+    const [t, id] = String(key).split(':');
+    if (t === 'f' && focoById[id]) {
+      const f = focoById[id];
+      return {
+        key, kind: 'fire', lat: f.lat, lon: f.lon, when: f.ultima, productos: f.productos || [],
+        titulo: `Foco de calor: ${cnt(f.n, 'detección', 'detecciones')}`,
+        lugar: f.asp || areaName(f.area),
+        detalle: `Última: ${fmtDateTime(f.ultima)} · FRP máx. ${num(f.frp_max)} MW · conf. ${confList(f.conf)}`,
+        crtm: f.crtm05 ? crtm(f.crtm05) : '',
+      };
+    }
+    if (t === 'z' && zonaById[id]) {
+      const z = zonaById[id];
+      return {
+        key, kind: 'defo', lat: z.lat, lon: z.lon, when: z.ultima, productos: [],
+        titulo: `Deforestación: ${cnt(z.n, 'píxel', 'píxeles')}`,
+        lugar: z.asp || areaName(z.area),
+        detalle: `Detección: ${fmtDay(z.primera)}${z.ultima !== z.primera ? ' a ' + fmtDay(z.ultima) : ''} · conf. ${confList(z.conf)}`,
+        crtm: z.crtm05 ? crtm(z.crtm05) : '',
+      };
+    }
+    return null;
+  }
+  function bindNav(root) {
+    if (!root) return;
+    for (const btn of root.querySelectorAll('[data-nav], [data-gpx]')) {
+      if (btn._navBound) continue;
+      btn._navBound = true;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const key = btn.getAttribute('data-nav') || btn.getAttribute('data-gpx');
+        const dest = navDest(key);
+        if (!dest) { toast('Ese punto ya no está en los datos actuales.'); return; }
+        if (btn.hasAttribute('data-nav')) startNav(dest);
+        else downloadGpx(dest);
+      });
+    }
+  }
+
+  // GPX del destino. Chrome no deja compartir archivos .gpx (solo imágenes, PDF, texto…), así
+  // que se descarga; si algún navegador sí lo permite, se ofrece compartir.
+  async function downloadGpx(dest) {
+    const nav = navLib();
+    if (!nav) return;
+    const name = nav.waypointName(dest.kind, dest.when);
+    const desc = [dest.titulo, dest.lugar, dest.detalle, dest.crtm ? `CRTM05 ${dest.crtm}` : '',
+      'ForestAlert: herramienta de apoyo, no oficial. Verificar en campo.'].filter(Boolean).join(' · ');
+    const text = nav.gpx([{
+      lat: dest.lat, lon: dest.lon, name, desc, cmt: dest.lugar, time: dest.when,
+      sym: dest.kind === 'defo' ? 'Flag, Green' : 'Flag, Red',
+    }], `ForestAlert · ${dest.titulo}`);
+    const d = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+    const fname = `forestalert-${dest.kind === 'defo' ? 'deforestacion' : 'foco'}-${stamp}.gpx`;
+    const blob = new Blob([text], { type: 'application/gpx+xml' });
+    try {
+      const file = new File([blob], fname, { type: 'application/gpx+xml' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `ForestAlert · ${dest.titulo}` });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`GPX descargado (${fname}). Ábralo con Garmin Explore para pasarlo al GPS, o con Avenza.`);
+  }
+
+  function screenAngle() {
+    try {
+      if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+    } catch (e) { /* sin API */ }
+    return typeof window.orientation === 'number' ? window.orientation : 0;
+  }
+  function onNavOrientation(e) {
+    const nav = navLib();
+    if (!NAV.dest || !nav) return;
+    const h = nav.headingFromEvent(e, screenAngle());
+    if (!h) return;
+    const now = performance.now();
+    const trueHeading = nav.normDeg(h.heading + (NAV.decl ? NAV.decl.d : 0));
+    NAV.samples.push({ t: now, deg: trueHeading });
+    while (NAV.samples.length && now - NAV.samples[0].t > 400) NAV.samples.shift();
+    // Media de los últimos 0,4 s (suaviza el temblor) y su dispersión: girar el teléfono con
+    // normalidad la deja por debajo de ~15°; saltos mayores en tan poco tiempo son interferencia.
+    const stats = nav.circularStats(NAV.samples.map((s) => s.deg));
+    NAV.heading = stats.mean;
+    NAV.spread = NAV.samples.length >= 5 ? stats.spread : null;
+    NAV.accuracy = h.accuracy;
+    NAV.headingAt = now;
+    drawNavArrow();
+  }
+  function compassActive() {
+    return NAV.heading !== null && performance.now() - NAV.headingAt < 3000;
+  }
+  function navGeometry() {
+    if (!NAV.dest || !NAV.fix) return null;
+    const nav = navLib();
+    const km = distanceKm(NAV.fix.lat, NAV.fix.lon, NAV.dest.lat, NAV.dest.lon);
+    const bearing = bearingDeg(NAV.fix.lat, NAV.fix.lon, NAV.dest.lat, NAV.dest.lon);
+    const radius = nav.arrivalRadiusM(NAV.dest, NAV.fix.acc);
+    return { km, m: km * 1000, bearing, radius };
+  }
+  function drawNavArrow() {
+    const arrow = $('#nav-arrow');
+    const g = navGeometry();
+    if (!arrow) return;
+    if (!g) { arrow.style.opacity = '0.25'; arrow.style.transform = 'rotate(0deg)'; return; }
+    // Con brújula: la flecha gira respecto al borde superior del teléfono. Sin brújula: respecto al norte.
+    const rot = compassActive() ? navLib().relativeTurn(g.bearing, NAV.heading) : g.bearing;
+    arrow.style.opacity = NAV.arrived ? '0.35' : '1';
+    arrow.style.transform = `rotate(${rot.toFixed(1)}deg)`;
+    arrow.classList.toggle('north-up', !compassActive());
+  }
+  function setText(sel, text) {
+    const el = $(sel);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+  function renderNav() {
+    if (!NAV.dest) return;
+    const nav = navLib();
+    const g = navGeometry();
+    const fix = NAV.fix;
+    const ageS = fix ? Math.round((Date.now() - fix.t) / 1000) : null;
+    if (g) {
+      const inside = g.m <= g.radius;
+      if (inside && !NAV.arrived && navigator.vibrate) { try { navigator.vibrate([150, 80, 150]); } catch (e) { /* sin vibración */ } }
+      NAV.arrived = inside || (NAV.arrived && g.m <= g.radius * 1.2); // margen para no parpadear en el borde
+    }
+    const pad3 = (d) => String(Math.round(d) % 360).padStart(3, '0');
+    setText('#nav-az', g ? `${pad3(g.bearing)}° (${compass(g.bearing)})` : '—');
+    setText('#nav-dist', g ? `${fmtKm(g.km)} en línea recta` : '—');
+    let gps;
+    if (!fix) gps = NAV.gpsError || 'buscando señal GPS…';
+    else gps = `±${Math.round(fix.acc || 0)} m · hace ${ageS} s${ageS > 30 ? ' (sin posición reciente)' : ''}`;
+    setText('#nav-gps', gps);
+    // Si llegan lecturas, la brújula funciona aunque el navegador haya contestado otra cosa al permiso.
+    let comp;
+    if (compassActive()) {
+      comp = (NAV.accuracy !== null && NAV.accuracy > 25) || (NAV.spread !== null && NAV.spread > 20)
+        ? 'inestable: aléjese de metales o vehículos y mueva el teléfono en forma de 8'
+        : `activa${NAV.accuracy !== null ? ` (±${Math.round(NAV.accuracy)}°)` : ''}`;
+    } else if (NAV.denied) comp = 'sin permiso: use el azimut con una brújula';
+    else comp = performance.now() - NAV.started < 3000 ? 'esperando lectura…' : 'no disponible en este teléfono o navegador';
+    setText('#nav-compass', comp);
+    const decl = NAV.decl;
+    setText('#nav-decl', decl ? `Azimut y flecha respecto al norte geográfico; la brújula se corrige con la declinación magnética de ${num(Math.abs(decl.d), 1)}° ${decl.d < 0 ? 'al oeste' : 'al este'} (${decl.model}${decl.valid ? '' : ', fuera de su vigencia'}).` : '');
+    let turn;
+    if (!g) turn = fix ? '' : 'Esperando la posición…';
+    else if (NAV.arrived) {
+      turn = NAV.dest.kind === 'fire'
+        ? `Está en la zona del foco (unos ${Math.round(g.radius)} m). El fuego puede estar en cualquier punto de ella: busque humo o calor alrededor.`
+        : `Está en la zona de deforestación (unos ${Math.round(g.radius)} m).`;
+    } else if (compassActive()) turn = nav.turnText(nav.relativeTurn(g.bearing, NAV.heading));
+    else turn = 'Sin brújula: la flecha marca el azimut respecto al norte. Oriente el teléfono con una brújula o con el GPS Garmin.';
+    setText('#nav-turn', turn);
+    const chip = g ? `${fmtKm(g.km)} · ${pad3(g.bearing)}°${NAV.arrived ? ' · en la zona' : ''}` : 'buscando GPS…';
+    setText('#nav-chip-text', chip);
+    let screenNote = '';
+    if (NAV.wake) screenNote = 'La pantalla se mantiene encendida mientras navega.';
+    else if (NAV.wakeTried) screenNote = 'No se puede mantener la pantalla encendida: no bloquee el teléfono, porque el navegador deja de dar la posición.';
+    setText('#nav-screen', screenNote);
+    drawNavArrow();
+    drawNavMap(g);
+  }
+  function drawNavMap(g) {
+    if (!NAV.dest) return;
+    if (!NAV.layers) {
+      NAV.layers = {
+        group: L.layerGroup().addTo(map),
+        zone: L.circle([NAV.dest.lat, NAV.dest.lon], {
+          radius: 190, color: '#c62828', weight: 2, dashArray: '6 6', fillColor: '#c62828', fillOpacity: 0.08, interactive: false,
+        }),
+        target: L.circleMarker([NAV.dest.lat, NAV.dest.lon], {
+          radius: 7, color: '#7f0000', weight: 3, fillColor: '#ff5252', fillOpacity: 1, interactive: false,
+        }),
+        line: L.polyline([], { color: '#0d47a1', weight: 3, dashArray: '8 6', interactive: false }),
+        acc: L.circle([0, 0], { radius: 0, color: '#1565c0', weight: 1, fillColor: '#42a5f5', fillOpacity: 0.15, interactive: false }),
+        me: L.circleMarker([0, 0], { radius: 8, color: '#0d47a1', weight: 3, fillColor: '#42a5f5', fillOpacity: 1, interactive: false }),
+      };
+      NAV.layers.zone.addTo(NAV.layers.group);
+      NAV.layers.target.addTo(NAV.layers.group);
+    }
+    const L_ = NAV.layers;
+    if (g) L_.zone.setRadius(g.radius);
+    if (NAV.fix) {
+      const me = [NAV.fix.lat, NAV.fix.lon];
+      L_.line.setLatLngs([me, [NAV.dest.lat, NAV.dest.lon]]);
+      L_.acc.setLatLng(me).setRadius(NAV.fix.acc || 0);
+      L_.me.setLatLng(me);
+      for (const l of [L_.line, L_.acc, L_.me]) if (!L_.group.hasLayer(l)) l.addTo(L_.group);
+    }
+  }
+  async function keepScreenOn() {
+    if (!NAV.dest || NAV.wake || document.visibilityState !== 'visible') return;
+    NAV.wakeTried = true;
+    try {
+      if (!('wakeLock' in navigator)) return;
+      NAV.wake = await navigator.wakeLock.request('screen');
+      NAV.wake.addEventListener('release', () => { NAV.wake = null; renderNav(); });
+    } catch (e) { NAV.wake = null; }
+    renderNav();
+  }
+  function openNavPanel() {
+    $('#nav-chip').hidden = true;
+    $('#nav-modal').hidden = false;
+    document.body.classList.add('v-lock');
+    renderNav();
+  }
+  function minimizeNav() {
+    $('#nav-modal').hidden = true;
+    document.body.classList.remove('v-lock');
+    $('#nav-chip').hidden = false;
+    if (NAV.fix) {
+      // Margen arriba para el aviso de navegación y la cabecera.
+      map.fitBounds(L.latLngBounds([[NAV.fix.lat, NAV.fix.lon], [NAV.dest.lat, NAV.dest.lon]]),
+        { maxZoom: 16, paddingTopLeft: [40, 90], paddingBottomRight: [40, 40] });
+    } else map.setView([NAV.dest.lat, NAV.dest.lon], Math.max(map.getZoom(), 13));
+    if (isPhone()) setSheet('collapsed');
+  }
+  async function startNav(dest) {
+    const nav = navLib();
+    if (!nav) return;
+    // El permiso de orientación de iPhone hay que pedirlo dentro del toque, antes de esperar nada.
+    let permission = null;
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      permission = DeviceOrientationEvent.requestPermission().catch(() => 'denied');
+    }
+    stopNav(true);
+    closeDetail();
+    Object.assign(NAV, {
+      dest, fix: null, samples: [], heading: null, headingAt: 0, spread: null, accuracy: null, denied: false,
+      decl: nav.declination(dest.lat, dest.lon, new Date()), arrived: false, started: performance.now(),
+      layers: null, gpsError: '', wakeTried: false,
+    });
+    setText('#nav-title-dest', dest.titulo);
+    setText('#nav-place', [dest.lugar, dest.crtm ? `CRTM05 ${dest.crtm}` : ''].filter(Boolean).join(' · '));
+    setText('#nav-detail', dest.detalle);
+    openNavPanel();
+    if (navigator.geolocation) {
+      NAV.watch = navigator.geolocation.watchPosition((pos) => {
+        NAV.fix = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || null, t: Date.now() };
+        NAV.gpsError = '';
+        userPos = { lat: NAV.fix.lat, lon: NAV.fix.lon, acc: NAV.fix.acc, t: NAV.fix.t };
+        renderNav();
+      }, (err) => {
+        NAV.gpsError = {
+          1: 'sin permiso de ubicación: actívelo en los ajustes del navegador',
+          2: 'sin señal GPS: busque un lugar más abierto',
+          3: 'buscando señal GPS…',
+        }[err.code] || 'no se pudo obtener la ubicación';
+        renderNav();
+      }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    } else NAV.gpsError = 'este navegador no da la ubicación';
+    NAV.evName = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    window.addEventListener(NAV.evName, onNavOrientation);
+    NAV.timer = setInterval(renderNav, 250);
+    keepScreenOn();
+    if (permission) {
+      const r = await permission;
+      if (NAV.dest === dest && r !== 'granted') { NAV.denied = true; renderNav(); }
+    }
+    renderNav();
+  }
+  function stopNav(silent) {
+    if (NAV.watch !== null && navigator.geolocation) navigator.geolocation.clearWatch(NAV.watch);
+    if (NAV.evName) window.removeEventListener(NAV.evName, onNavOrientation);
+    clearInterval(NAV.timer);
+    if (NAV.wake) { try { NAV.wake.release(); } catch (e) { /* ya liberado */ } }
+    if (NAV.layers) map.removeLayer(NAV.layers.group);
+    Object.assign(NAV, { dest: null, watch: null, timer: null, wake: null, evName: null, layers: null });
+    const modal = $('#nav-modal');
+    if (modal && !modal.hidden) { modal.hidden = true; document.body.classList.remove('v-lock'); }
+    const chip = $('#nav-chip');
+    if (chip) chip.hidden = true;
+    if (!silent) toast('Navegación detenida.');
+  }
+  function setupNav() {
+    const modal = $('#nav-modal');
+    if (!modal) return;
+    modal.addEventListener('click', (e) => {
+      if (e.target.closest('[data-nav-min]')) minimizeNav();
+      else if (e.target.closest('[data-nav-stop]')) stopNav();
+      else if (e.target.closest('[data-nav-gpx]') && NAV.dest) downloadGpx(NAV.dest);
+    });
+    $('#nav-chip').addEventListener('click', (e) => {
+      if (e.target.closest('[data-nav-stop]')) stopNav();
+      else if (e.target.closest('[data-nav-open]')) openNavPanel();
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepScreenOn(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && NAV.dest && !$('#nav-modal').hidden) minimizeNav();
+    });
   }
 
   // ------------------------------------------------------------ cerca de mí
@@ -2571,12 +2898,17 @@
     pendingShare = parseShareHash();
     placeChips();
     addLocateControl();
+    setupNav();
     setupSheet();
     setBase(prefs.base);
     renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
-    map.on('popupopen', (ev) => { bindVerifyRoot(ev.popup.getElement()); bindShare(ev.popup.getElement()); });
+    map.on('popupopen', (ev) => {
+      bindVerifyRoot(ev.popup.getElement());
+      bindShare(ev.popup.getElement());
+      bindNav(ev.popup.getElement());
+    });
     for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => selectTab(b.dataset.tab));
     for (const b of $$('.bottom-nav [data-tab]')) {
       b.addEventListener('click', () => {
@@ -2677,6 +3009,7 @@
     toYaml, validateAjustes, AJ_DEFAULTS, rerender, map,
     // para pruebas automáticas
     distanceKm, bearingDeg, compass, shareUrl, parseShareHash, indexValue, setHistDay, leaveHist, decodeRows, expandData,
+    navDest, startNav, stopNav, downloadGpx, navState: () => NAV,
     state: () => ({ histDay, userPos, riskIndex: currentIndex() }),
   };
   init();
