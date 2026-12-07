@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v3'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v4'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -1970,6 +1970,21 @@
     if (aj.frp_minimo > 0 && (p.frp === null || p.frp === undefined || p.frp < aj.frp_minimo)) return false;
     return true;
   }
+  // Sin puntos activos dentro de la zona: el más cercano de fuera (con los mismos criterios que el
+  // conteo), su distancia al límite y la dirección desde el límite hacia el punto.
+  function nearestOutside(live, ids, aj) {
+    const C = window.ForestAlertCercano;
+    if (!C || !AREAS_GEO) return null;
+    const polys = [];
+    for (const f of AREAS_GEO.features) {
+      if (f.geometry && ids.has(f.properties.id)) polys.push(...C.polygonsOf(f.geometry));
+    }
+    if (!polys.length) return null;
+    const pts = ((live.incendios && live.incendios.puntos) || []).filter((p) => fireMeetsCriteria(p, aj) && fireOnMain(p));
+    const r = C.nearestPoint(pts, { type: 'MultiPolygon', coordinates: polys }, (p) => ids.has(p.area));
+    if (!r) return null;
+    return { p: r.point, km: r.km, rumbo: compass(bearingDeg(r.from.lat, r.from.lon, r.point.lat, r.point.lon)) };
+  }
   function prioSummary(live) {
     const areas = live.areas || [];
     if (!areas.length) return null;
@@ -1991,6 +2006,7 @@
       titulo: prio.length > 1 ? `Áreas ${nivel}s` : `Área ${nivel}`,
       nombres: prio.map((a) => a.nombre).join(' · '),
       n, focos: focos.size, last,
+      cercano: n ? null : nearestOutside(live, ids, aj),
       dias: (live.incendios && live.incendios.dias) || (aj.dias_mapa || 0),
     };
   }
@@ -2011,6 +2027,12 @@
       lines.push(sum.n
         ? `<div>🔥 <b>${esc(cnt(sum.n, 'punto activo', 'puntos activos'))}</b> · ${esc(cnt(sum.focos, 'foco', 'focos'))}</div>`
         : `<div>🔥 Sin puntos activos <span class="pb-muted">(${esc(period)})</span></div>`);
+      if (sum.cercano) {
+        const c = sum.cercano;
+        lines.push(`<div>📍 Más cercano: <b>${esc(fmtKm(c.km))}</b> al ${esc(c.rumbo)}${compact ? '' : ' del límite'}`
+          + ` <span class="pb-muted">(${esc(fmtWhen(c.p.fecha))})</span>`
+          + `${histDay ? '' : ' <button type="button" class="pb-go" data-pb-near aria-label="Ver el punto activo más cercano">Ver</button>'}</div>`);
+      }
       if (sum.last) {
         lines.push(`<div>🕒 Último: <b>${esc(fmtWhen(sum.last.fecha))}</b>`
           + `${compact ? '' : ` <span class="pb-muted">(${esc(ago(sum.last.fecha))})</span>`}`
@@ -2035,14 +2057,16 @@
     el.title = title ? `${title}. Activos: con la confianza y la potencia mínimas de los ajustes, `
       + `${days === 1 ? 'en el último día' : `en los últimos ${days} días`} del mapa.` : '';
     el.hidden = !lines.length;
-    const go = el.querySelector('[data-pb-go]');
-    if (go && sum && sum.last) {
-      const p = sum.last;
-      go.addEventListener('click', () => {
+    const bindGo = (selector, p) => {
+      const btn = el.querySelector(selector);
+      if (!btn || !p) return;
+      btn.addEventListener('click', () => {
         if (!prefs.capas.incendios) { prefs.capas.incendios = true; savePrefs(); renderOverlayControls(); restack(); }
         flyTo(p.lat, p.lon, firePopup(p), 13);
       });
-    }
+    };
+    bindGo('[data-pb-go]', sum && sum.last);
+    bindGo('[data-pb-near]', sum && sum.cercano && sum.cercano.p);
   }
 
   function bindAlert(layer, contentFn) {

@@ -143,6 +143,9 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - **Recuadro del área prioritaria** (arriba a la derecha del mapa): cuántos puntos de calor
   activos hay en las áreas de mayor prioridad y en cuántos focos, la fecha y hora del más
   reciente (con «Ver» para abrirlo) y la hora de la última actualización correcta de FIRMS.
+  Si no hay ninguno dentro, indica el **punto activo más cercano de fuera**: distancia al límite
+  del área (en línea recta, hasta el punto más próximo del contorno), dirección desde el límite y
+  cuándo se detectó, con «Ver» (`site/cercano.js`, con pruebas en `tests/cercano.test.cjs`).
   «Activo» es lo mismo que en la pestaña *Activas* (confianza y FRP mínimos de los ajustes,
   dentro de los días del mapa y sin los descartados al verificar), sin el filtro de niveles.
   Si la última consulta a FIRMS falló, lo dice y muestra la hora de la última correcta; con
@@ -775,6 +778,7 @@ site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
+site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
