@@ -112,6 +112,8 @@ Cada ejecución del workflow publica una página en GitHub Pages
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
   El **contorno rojo de la zona prioritaria se dibuja siempre por encima de los puntos** (incendios,
   deforestación, riesgo), aunque haya miles; no intercepta toques, así que cada punto bajo la línea se sigue abriendo.
+  Los puntos de **deforestación cambian de tamaño con el zoom** (2 px al ver todo el país, los 6 px de siempre
+  desde el zoom 13) para que miles de píxeles de alerta no tapen el mapa; el área para tocarlos no cambia.
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
   deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
