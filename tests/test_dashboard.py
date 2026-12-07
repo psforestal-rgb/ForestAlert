@@ -3,6 +3,9 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+import forestalert.dashboard as dash_mod
 from forestalert.app import App
 from forestalert.config import Config
 from forestalert.dashboard import compact_payload, decode_rows, encode_rows, expand_payload, simplify_ring
@@ -12,6 +15,13 @@ from forestalert.models import Event
 from .test_app import RecNotifier
 
 ROOT = Path(__file__).resolve().parents[1]
+NOW = datetime(2026, 12, 4, 0, 0, tzinfo=timezone.utc)  # las detecciones de prueba son del 3-12-2026
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    """La ventana de incendios depende de la hora actual: se fija para que las pruebas no caduquen."""
+    monkeypatch.setattr(dash_mod, "_now", lambda: NOW)
 
 
 def test_simplify_ring_keeps_original_vertices_and_shape():
@@ -543,3 +553,59 @@ def test_truncation_keeps_priority_area(tmp_path, monkeypatch):
     assert areas.count("costa-rica") == 1
     kept = [p for p in payload["puntos"] if p["area"] == "costa-rica"]
     assert kept[0]["fecha"] == "2026-11-21"
+
+
+def _fire_at(key, when, lat=9.70, lon=-83.70):
+    return Event(kind="fire", source="FIRMS VIIRS_NOAA20_NRT", key=key, lat=lat, lon=lon, when=when,
+                 confidence="high", attrs={"frp": 5.0, "product": "VIIRS_NOAA20_NRT", "satellite": "N20", "daynight": "D"})
+
+
+def test_fire_window_is_exactly_fire_days(tmp_path):
+    """FIRMS entrega más de lo pedido (~54 h el CSV público): solo se publican las últimas 24 × días h."""
+    from datetime import timedelta
+
+    from forestalert.dashboard import DashboardBuilder
+
+    fires = [
+        _fire_at("justo", NOW - timedelta(hours=48), 9.70, -83.70),        # el límite entra
+        _fire_at("dentro", NOW - timedelta(hours=47, minutes=59), 9.71, -83.71),
+        _fire_at("pasado", NOW - timedelta(hours=48, minutes=1), 9.72, -83.72),
+        _fire_at("viejo", NOW - timedelta(hours=54), 9.73, -83.73),
+        _fire_at("naive", (NOW - timedelta(hours=10)).replace(tzinfo=None), 9.74, -83.74),  # sin zona: UTC
+        _fire_at("sin_hora", None, 9.75, -83.75),
+    ]
+    app = App(make_cfg(tmp_path), sources=[FakeFirms(fires)], notifiers={})
+    builder = DashboardBuilder(app)
+    assert builder.fire_days == 2
+    builder.collect_fires()
+    assert {e.key for e in builder.fires} == {"justo", "dentro", "naive", "sin_hora"}
+
+
+def test_fire_window_follows_dias_mapa(tmp_path):
+    from datetime import timedelta
+
+    from forestalert.dashboard import DashboardBuilder
+
+    app = App(make_cfg(tmp_path), sources=[FakeFirms([
+        _fire_at("a", NOW - timedelta(hours=20)), _fire_at("b", NOW - timedelta(hours=30), 9.71, -83.71),
+        _fire_at("c", NOW - timedelta(hours=60), 9.72, -83.72)])], notifiers={})
+    builder = DashboardBuilder(app)
+    builder.fire_days = 1
+    builder.collect_fires()
+    assert {e.key for e in builder.fires} == {"a"}
+    builder.fire_days = 3
+    builder.collect_fires()
+    assert {e.key for e in builder.fires} == {"a", "b", "c"}
+
+
+def test_fire_window_published_in_site(tmp_path):
+    """Lo que se publica en alertas.json respeta la ventana, y `dias` coincide."""
+    from datetime import timedelta
+
+    fires = [_fire_at("nuevo", NOW - timedelta(hours=5)), _fire_at("viejo", NOW - timedelta(hours=53), 9.71, -83.71)]
+    app = App(make_cfg(tmp_path), sources=[FakeFirms(fires)], notifiers={})
+    rep = app.run_once(site_dir=tmp_path / "_site")
+    assert rep.site_error is None
+    data = json.loads((tmp_path / "_site" / "data" / "alertas.json").read_text(encoding="utf-8"))
+    assert data["incendios"]["dias"] == 2
+    assert [p["fecha"] for p in data["incendios"]["puntos"]] == ["2026-12-03T19:00Z"]

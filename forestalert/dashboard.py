@@ -20,7 +20,7 @@ import logging
 import math
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -142,6 +142,15 @@ def _feature(polys: list, props: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": "Feature", "properties": props, "geometry": {"type": "MultiPolygon", "coordinates": polys}}
 
 
+def _utc(when: datetime) -> datetime:
+    return when if when.tzinfo is not None else when.replace(tzinfo=timezone.utc)
+
+
+def _now() -> datetime:
+    """Hora de referencia de la ventana de incendios (se sustituye en las pruebas)."""
+    return datetime.now(timezone.utc)
+
+
 # --------------------------------------------------------------- constructor
 class DashboardBuilder:
     def __init__(self, app: "App") -> None:
@@ -185,7 +194,15 @@ class DashboardBuilder:
         uniq: dict[str, Event] = {}
         for e in events:
             uniq.setdefault(e.key, e)
-        self.fires = list(uniq.values())
+        # Ventana exacta: FIRMS entrega más de lo pedido (el CSV público «48h» llega a ~54 h y con
+        # MAP_KEY se piden días UTC completos, hasta ~72 h). El mapa dice «últimos N días»: se
+        # publican solo las detecciones de las últimas N × 24 h.
+        cutoff = _now() - timedelta(hours=24 * self.fire_days)
+        fresh = [e for e in uniq.values() if e.when is None or _utc(e.when) >= cutoff]
+        if len(fresh) != len(uniq):
+            log.info("FIRMS: %d detecciones de más de %d h descartadas de la ventana del mapa",
+                     len(uniq) - len(fresh), 24 * self.fire_days)
+        self.fires = fresh
 
     def collect_deforestation(self) -> None:
         """Usa las consultas ya hechas por las alertas (caché por geometría)."""

@@ -296,7 +296,7 @@ un mensaje claro.
 |---|---|
 | `incendios.activar` | `false` = no se avisan incendios (el mapa los sigue mostrando) |
 | `incendios.confianza_minima`, `frp_minimo` | filtros de los avisos de FIRMS |
-| `incendios.dias_mapa` | días de detecciones en el mapa (1-7) |
+| `incendios.dias_mapa` | días de detecciones en el mapa (1-7): ventana exacta de N × 24 h hasta el momento de publicar |
 | `deforestacion.activar`, `confianza_minima`, `dias_revision` | avisos y ventana de GFW |
 | `riesgo.activar`, `dias_pronostico` | avisar del riesgo pronosticado para los próximos N días |
 | `riesgo.umbral_alto`, `umbral_muy_alto` | umbrales del FFWI |
@@ -407,6 +407,8 @@ Pronóstico de condiciones meteorológicas favorables a incendios:
    según `day_range` y `incendios.dias_mapa`; una sola descarga por producto y ejecución). Son
    pesados (el de 7 días, ~25 MB por satélite): se recortan a la región de las áreas al leerlos,
    pero con clave las consultas se limitan a Costa Rica desde el origen (recomendado).
+   FIRMS entrega algo más de lo pedido (el de «48h» llega a unas 54 h; con clave se piden días UTC
+   completos): al publicar se descartan las detecciones de más de `dias_mapa` × 24 h.
 
 ### Global Forest Watch (`GFW_API_KEY`) – para deforestación
 1. Cree una cuenta gratuita en <https://www.globalforestwatch.org> (menú *My GFW*).
