@@ -47,12 +47,18 @@
     VIIRS_NOAA21_NRT: 'VIIRS NOAA-21',
     VIIRS_SNPP_NRT: 'VIIRS Suomi NPP',
     MODIS_NRT: 'MODIS (Terra/Aqua)',
+    GOES19_FDC: 'GOES-19 ABI (cada 10 min, píxel de 2 km)',
   };
+  const isGoes = (prod) => prod === 'GOES19_FDC';
+  // Quién publica la detección: NOAA (GOES-19) o NASA FIRMS (VIIRS, MODIS).
+  const fireOrigin = (prod) => (isGoes(prod) ? 'NOAA GOES-19' : 'NASA FIRMS');
   const STATUS_ES = {
     ok: 'correcto', antiguo: 'pronóstico anterior', error: 'error', desactivada: 'desactivada',
     atrasado: 'sin datos recientes', desconocido: 'sin comprobar',
   };
-  const SOURCE_NAMES = { firms: 'Incendios (FIRMS)', gfw: 'Deforestación (GFW)', riesgo: 'Riesgo (Open-Meteo)' };
+  const SOURCE_NAMES = {
+    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', gfw: 'Deforestación (GFW)', riesgo: 'Riesgo (Open-Meteo)',
+  };
 
   const BASEMAPS = {
     osm: {
@@ -726,7 +732,7 @@
   function firePopup(p) {
     const f = focoById[p.foco];
     const near = fromUser(p.lat, p.lon);
-    return `<h4>🔥 Foco de calor (NASA FIRMS)</h4>
+    return `<h4>🔥 Foco de calor (${esc(fireOrigin(p.producto))})</h4>
       <p><b>${esc(fmtDateTime(p.fecha))}</b> · ${esc(ago(p.fecha))}</p>
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>${esc(product(p.producto))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
@@ -738,6 +744,7 @@
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(p.lat, p.lon, p.fecha)} ${navButtonsFor(firePointDest(p))}</p>
+      ${isGoes(p.producto) ? '<p class="hint">GOES-19: barrido de 10 minutos con píxel de unos 2 km; el punto es el centro del píxel y el fuego puede estar a 1 o 2 km. Producto de NOAA en madurez provisional.</p>' : ''}
       <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>${verifyPopup(p)}`;
   }
   // Destino de navegación de una sola detección (el punto del mapa), no del foco agrupado.
@@ -745,7 +752,7 @@
     const f = focoById[p.foco];
     return {
       kind: 'fire', lat: p.lat, lon: p.lon, when: p.fecha, productos: p.producto ? [p.producto] : [],
-      titulo: 'Foco de calor (NASA FIRMS)',
+      titulo: `Foco de calor (${fireOrigin(p.producto)})`,
       lugar: (f && f.asp) || areaName(p.area),
       detalle: `${fmtDateTime(p.fecha)} · ${product(p.producto)} · FRP ${num(p.frp)} MW · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`,
       crtm: p.crtm05 ? crtm(p.crtm05) : '',
@@ -1243,6 +1250,10 @@
     const a = areaById[areaId];
     return !!a && a.avisa !== false && (a.fuentes || []).includes(source);
   }
+  // Los incendios se avisan por FIRMS o por GOES-19 (cualquiera de las dos fuentes del área).
+  function fireNotifies(areaId) {
+    return areaNotifies(areaId, 'firms') || areaNotifies(areaId, 'goes');
+  }
   const NO_MSG = ' · no envía mensajes (ajustes)';
   function alertFirePass(p) {
     const aj = DATA.ajustes.incendios;
@@ -1311,14 +1322,14 @@
       counts.fire += 1;
       activeItems.push({
         type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima, nav: 'f:' + f.id,
-        noNotify: !areaNotifies(f.area, 'firms'),
+        noNotify: !fireNotifies(f.area),
         popup: () => focoPopup(f, fireShown[f.id]),
         html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${cnt(fireShown[f.id], 'detección', 'detecciones')}
             · FRP máx. ${esc(num(f.frp_max))} MW</h3>
           ${userPos ? `<p class="near">📍 ${esc(fromUser(f.lat, f.lon))}</p>` : ''}
           <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
           <p>${esc(f.asp || areaName(f.area))}</p>
-          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${areaNotifies(f.area, 'firms') ? '' : NO_MSG}</p>${focoVerifyHtml(f, (p) => alertFirePass(p) && fireOnMain(p))}`,
+          <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}${fireNotifies(f.area) ? '' : NO_MSG}</p>${focoVerifyHtml(f, (p) => alertFirePass(p) && fireOnMain(p))}`,
       });
     }
     const defoShown = {};
@@ -1451,7 +1462,8 @@
   }
   function shareText(lat, lon, when) {
     const f = nearestFoco(lat, lon, 0.5);
-    const lines = ['🔥 Foco de calor (NASA FIRMS) · ForestAlert'];
+    const origins = f && f.productos && f.productos.length ? [...new Set(f.productos.map(fireOrigin))] : ['NASA FIRMS'];
+    const lines = [`🔥 Foco de calor (${origins.join(' y ')}) · ForestAlert`];
     if (when) lines.push(`Detección: ${fmtDateTime(when)} (hora de ${tz()})`);
     if (f) lines.push(`${cnt(f.n, 'detección', 'detecciones')} · FRP máx. ${num(f.frp_max)} MW · ${f.asp || areaName(f.area)}`);
     if (f && f.crtm05) lines.push(`CRTM05: ${crtm(f.crtm05)}`);
@@ -2079,7 +2091,7 @@
     box.innerHTML = '';
     const sameAsAsp = AREAS_GEO ? AREAS_GEO.features.filter((f) => !f.geometry).map((f) => f.properties.nivel || f.properties.id) : [];
     const items = [
-      ['incendios', 'Incendios (FIRMS)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
+      ['incendios', 'Incendios (FIRMS y GOES-19)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
       ['deforestacion', 'Deforestación (GFW)', `<span class="swatch dot" style="background:${DEFO_COLOR}"></span>`],
       ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', '<span class="swatch dot" style="background:#c62828"></span>'],
       ['riesgo', 'Riesgo por punto (índice elegido en la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
@@ -2829,14 +2841,14 @@
     const st = DATA.fuentes || {};
     const list = $('#status-list');
     list.innerHTML = '';
-    for (const key of ['firms', 'gfw', 'riesgo']) {
+    for (const key of ['firms', 'goes', 'gfw', 'riesgo']) {
       const s = st[key];
       if (!s) continue;
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip ' + s.estado;
-      const shortName = SOURCE_NAMES[key].split(' ')[0];
-      const chipIcon = { firms: '🔥', gfw: '🌳', riesgo: '⚠️' }[key] || '';
+      const shortName = key === 'goes' ? 'GOES-19' : SOURCE_NAMES[key].split(' ')[0];
+      const chipIcon = { firms: '🔥', goes: '🛰️', gfw: '🌳', riesgo: '⚠️' }[key] || '';
       chip.innerHTML = `<span class="chip-ico" aria-hidden="true">${chipIcon}</span><span class="chip-label">${esc(shortName)}</span>`;
       const statusText = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
       chip.title = statusText;
@@ -2851,7 +2863,12 @@
       const per = key === 'firms' && s.frescura ? Object.entries(s.frescura).map(([p, i]) =>
         `<div class="sub ${esc(i.estado || '')}">${esc(product(p))}: ${esc(STATUS_ES[i.estado] || i.estado || 's/d')}`
         + `${i.detalle ? ' · ' + esc(i.detalle) : ''}`
-        + `${i.ultima_deteccion_region ? ' · última en la región ' + esc(fmtDateTime(i.ultima_deteccion_region)) : ''}</div>`).join('') : '';
+        + `${i.ultima_deteccion_region ? ' · última en la región ' + esc(fmtDateTime(i.ultima_deteccion_region)) : ''}</div>`).join('')
+        : key === 'goes' && s.estado !== 'desactivada'
+          ? `<div class="sub">${s.ultimo_barrido ? 'Último barrido ' + esc(fmtDateTime(s.ultimo_barrido)) : 'Sin barridos leídos'}`
+            + `${s.ultima_deteccion_region ? ' · última detección confirmada en la región ' + esc(fmtDateTime(s.ultima_deteccion_region)) : ''}`
+            + `${s.confirmacion ? ' · se confirma con ' + esc(s.confirmacion) : ''}</div>`
+          : '';
       li.innerHTML = `<b>${esc(SOURCE_NAMES[key])}</b>: ${esc(STATUS_ES[s.estado] || s.estado)}${s.detalle ? ' · ' + esc(s.detalle) : ''}` +
         per + (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
       list.appendChild(li);
@@ -3153,7 +3170,7 @@
     return '# Ajustes sencillos de ForestAlert. Se pueden editar aquí o desde la página web.\n' +
       '# La configuración técnica (áreas, capas, canales) está en config.yaml.\n' +
       '\n' +
-      'incendios:  # NASA FIRMS\n' +
+      'incendios:  # NASA FIRMS y NOAA GOES-19\n' +
       `  activar: ${b(i.activar)}  # false = no avisar incendios (el mapa los sigue mostrando)\n` +
       `  confianza_minima: ${i.confianza_minima}  # low | nominal | high\n` +
       `  frp_minimo: ${nm(i.frp_minimo)}  # potencia radiativa mínima en MW (0 = sin filtro)\n` +
@@ -3404,7 +3421,7 @@
     const gfwOff = DATA.fuentes && DATA.fuentes.gfw && DATA.fuentes.gfw.estado === 'desactivada';
     $('#aj-areas').innerHTML = `<thead><tr><th>Área</th><th>Mensajes</th><th>Incendios</th><th>Deforest.</th><th>Riesgo</th></tr></thead>
       <tbody>${DATA.areas.map((a) => `<tr><td>${a.nivel ? `<span class="badge ${esc(a.nivel)}">${esc(a.nivel)}</span> ` : ''}${esc(a.nombre)}</td>
-        <td>${a.avisa ? 'sí' : 'no'}</td><td>${tick(a.fuentes.includes('firms'))}</td>
+        <td>${a.avisa ? 'sí' : 'no'}</td><td>${tick(a.fuentes.includes('firms') || a.fuentes.includes('goes'))}</td>
         <td>${gfwOff ? 'sin clave' : tick(a.fuentes.includes('gfw'))}</td><td>${tick(a.fuentes.includes('fire_weather'))}</td></tr>`).join('')}</tbody>`;
   }
 

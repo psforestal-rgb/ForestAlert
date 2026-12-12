@@ -29,6 +29,7 @@ from .models import Message
 from .notifiers import build_notifiers
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource, create_api_key
+from .sources.goes import GoesSource
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -120,6 +121,17 @@ def cmd_check(args) -> int:
                 print("FIRMS MAP_KEY:", json.dumps(s.check_key(), ensure_ascii=False))
             except Exception as exc:  # noqa: BLE001
                 print("FIRMS MAP_KEY: no verificable:", exc)
+                ok = False
+        if isinstance(s, GoesSource):
+            try:
+                scans = s._available_scans()
+                last = max(scans) if scans else None
+                print(f"GOES {s.bucket}/{s.product}: {len(scans)} barridos en las últimas {s.lookback_hours:g} h"
+                      + (f", el último {last}" if last else ""))
+                if not scans:
+                    ok = False
+            except Exception as exc:  # noqa: BLE001
+                print(f"GOES {s.bucket}: ERROR {exc}")
                 ok = False
         if isinstance(s, GfwSource):
             for ds in s.datasets:

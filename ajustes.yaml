@@ -1,7 +1,7 @@
 # Ajustes sencillos de ForestAlert. Se pueden editar aquí o desde la página web.
 # La configuración técnica (áreas, capas, canales) está en config.yaml.
 
-incendios:  # NASA FIRMS
+incendios:  # NASA FIRMS y NOAA GOES-19
   activar: true  # false = no avisar incendios (el mapa los sigue mostrando)
   confianza_minima: nominal  # low | nominal | high
   frp_minimo: 0  # potencia radiativa mínima en MW (0 = sin filtro)

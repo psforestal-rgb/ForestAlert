@@ -20,7 +20,7 @@ import yaml
 FIRMS_CONF = ("low", "nominal", "high")
 GFW_CONF = ("nominal", "high", "highest")
 NIVELES = ("PRIORITARIA", "INTERMEDIA", "BAJA")
-SOURCES = ("firms", "gfw", "fire_weather")
+SOURCES = ("firms", "goes", "gfw", "fire_weather")
 
 DEFAULTS: dict[str, Any] = {
     "incendios": {"activar": True, "confianza_minima": "nominal", "frp_minimo": 0.0, "dias_mapa": 2},
@@ -140,8 +140,9 @@ def _section(node: dict[str, Any], key: str) -> dict[str, Any]:
 def apply(raw: dict[str, Any], aj: dict[str, Any]) -> dict[str, Any]:
     """Aplica los ajustes sobre la configuración cruda (devuelve una copia).
 
-    - activar=false en incendios/deforestación: deja de avisar ese tipo (se quita
-      la fuente de las áreas), pero la fuente sigue activa para el mapa.
+    - activar=false en incendios/deforestación: deja de avisar ese tipo (se quitan
+      las fuentes de las áreas: firms y goes, o gfw), pero siguen activas para el mapa.
+    - confianza_minima y frp_minimo de incendios valen para FIRMS y para GOES-19.
     - riesgo: la fuente fire_weather se asigna solo a las áreas cuyo nivel está en
       riesgo.avisar_en (y a ninguna si riesgo.activar=false). El mapa de riesgo se
       calcula igualmente.
@@ -156,6 +157,9 @@ def apply(raw: dict[str, Any], aj: dict[str, Any]) -> dict[str, Any]:
     firms["min_confidence"] = i["confianza_minima"]
     firms["min_frp"] = i["frp_minimo"]
     _section(raw, "dashboard")["fire_days"] = i["dias_mapa"]
+    goes = _section(sources, "goes")
+    goes["min_confidence"] = i["confianza_minima"]
+    goes["min_frp"] = i["frp_minimo"]
 
     gfw = _section(sources, "gfw")
     gfw["lookback_days"] = d["dias_revision"]
@@ -174,8 +178,8 @@ def apply(raw: dict[str, Any], aj: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(area, dict):
             continue
         srcs = [str(s) for s in area["sources"]] if area.get("sources") is not None else list(SOURCES)
-        if not i["activar"] and "firms" in srcs:
-            srcs.remove("firms")
+        if not i["activar"]:
+            srcs = [x for x in srcs if x not in ("firms", "goes")]
         if not d["activar"] and "gfw" in srcs:
             srcs.remove("gfw")
         level = str(area.get("level") or "").strip().upper()
@@ -208,7 +212,7 @@ def to_yaml(aj: dict[str, Any]) -> str:
         "# Ajustes sencillos de ForestAlert. Se pueden editar aquí o desde la página web.\n"
         "# La configuración técnica (áreas, capas, canales) está en config.yaml.\n"
         "\n"
-        "incendios:  # NASA FIRMS\n"
+        "incendios:  # NASA FIRMS y NOAA GOES-19\n"
         f"  activar: {b(i['activar'])}  # false = no avisar incendios (el mapa los sigue mostrando)\n"
         f"  confianza_minima: {i['confianza_minima']}  # low | nominal | high\n"
         f"  frp_minimo: {num(i['frp_minimo'])}  # potencia radiativa mínima en MW (0 = sin filtro)\n"

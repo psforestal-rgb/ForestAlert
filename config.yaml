@@ -63,7 +63,7 @@ satif:
 #   level: "PRIORITARIA"     etiqueta que aparece en el título del mensaje
 #   priority: 1              1 = máxima. Con exclusive_areas, cada detección se avisa
 #                            solo en el área de mayor prioridad que la contiene.
-#   sources: [firms, gfw, fire_weather]   fuentes que se avisan en esta área (ajustes.yaml
+#   sources: [firms, goes, gfw, fire_weather]   fuentes que se avisan en esta área (ajustes.yaml
 #                                         puede quitarlas o añadir fire_weather por nivel)
 #   notify: false                         registrar pero no enviar mensajes
 #   query_geojson: geometría simplificada para consultar APIs (debe contener a la del área);
@@ -83,7 +83,7 @@ areas:
     level: PRIORITARIA
     priority: 1
     geojson: "areas/cr-prioritaria-buffer-2km.geojson"
-    sources: [firms, gfw, fire_weather]
+    sources: [firms, goes, gfw, fire_weather]
 
   # --- Nivel INTERMEDIO --------------------------------------------------------
   # Todas las ASP de Costa Rica (SINAC 2023, incluye partes marinas). Lo que cae en
@@ -94,7 +94,7 @@ areas:
     priority: 2
     geojson: "areas/cr-asp-sinac-2023.geojson"
     query_geojson: "areas/costa-rica-consulta.geojson"   # GFW: solo tierra firme; se filtra con las ASP
-    sources: [firms, gfw, fire_weather]
+    sources: [firms, goes, gfw, fire_weather]
 
   # --- Nivel BAJO --------------------------------------------------------------
   # Resto del territorio terrestre (incluye islas e Isla del Coco). Nada fuera de
@@ -107,7 +107,7 @@ areas:
     geojson: "areas/cr-limite-terrestre-ign.geojson"
     # Geometría de consulta para GFW (1156 vértices): contiene al límite con >= 300 m de margen.
     query_geojson: "areas/costa-rica-consulta.geojson"
-    sources: [firms, gfw, fire_weather]
+    sources: [firms, goes, gfw, fire_weather]
 
 sources:
   firms:                       # NASA FIRMS – focos activos (incendios)
@@ -118,6 +118,24 @@ sources:
     min_confidence: nominal    # low | nominal | high   (ajustes.yaml lo reemplaza)
     min_frp: 0                 # potencia radiativa mínima (MW); 0 = sin filtro (ajustes.yaml)
     exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
+
+  goes:                        # NOAA GOES-19 ABI – focos de calor cada 10 min (AWS, sin clave)
+    enabled: true
+    bucket: noaa-goes19        # repositorio público de NOAA en AWS
+    product: ABI-L2-FDCF       # disco completo, un barrido cada 10 min, píxel de ~2 km
+    # Categorías del producto que se guardan: 10 procesado, 11 saturado, 12 con nubes,
+    # 13 probabilidad alta y sus equivalentes 30-33 (filtrado temporal). 14 y 15 (probabilidad
+    # media y baja) traen muchas falsas alarmas según NOAA: no se usan por defecto.
+    categories: [10, 11, 12, 13, 30, 31, 32, 33]
+    min_scans: 2               # barridos distintos con fuego en el píxel o un vecino para confirmarlo...
+    persistence_minutes: 60    # ...dentro de esta ventana (las detecciones de un solo barrido no se avisan)
+    episode_gap_hours: 6       # sin detección en el píxel durante esto, la siguiente es un episodio nuevo (nuevo aviso)
+    lookback_hours: 12         # barridos que se revisan hacia atrás en cada ejecución (solo se descargan los nuevos)
+    max_files_per_run: 80      # tope de archivos (~2 MB cada uno) por ejecución
+    retention_days: 7          # detecciones guardadas en state/goes19.json (el mapa muestra hasta 7 días)
+    stale_minutes: 60          # sin barridos nuevos en este tiempo, la fuente se marca «sin datos recientes»
+    exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
+    # min_confidence y min_frp los fija ajustes.yaml (incendios), igual que para FIRMS.
 
   gfw:                         # Global Forest Watch – alertas de deforestación/perturbación
     enabled: auto              # se activa si existe GFW_API_KEY

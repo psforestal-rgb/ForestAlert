@@ -180,8 +180,8 @@ class DashboardBuilder:
     def collect_fires(self) -> None:
         """Debe llamarse antes de las alertas: sin MAP_KEY, el archivo descargado
         para el mapa se reutiliza para las alertas (una descarga por producto)."""
-        firms = self.source("firms")
-        if firms is None or not self.areas:
+        point_sources = [s for s in (self.source("firms"), self.source("goes")) if s is not None]
+        if not point_sources or not self.areas:
             return
         bbox = (
             min(a.bbox[0] for a in self.areas),
@@ -189,8 +189,15 @@ class DashboardBuilder:
             max(a.bbox[2] for a in self.areas),
             max(a.bbox[3] for a in self.areas),
         )
-        events, errors = firms.fetch_window(bbox, self.fire_days)
-        self.add_errors("firms", errors)
+        events: list[Event] = []
+        for src in point_sources:
+            try:
+                found, errors = src.fetch_window(bbox, self.fire_days)
+            except Exception as exc:  # noqa: BLE001 - una fuente caída no impide la otra
+                log.exception("Página: %s falló", src.name)
+                found, errors = [], [f"{src.name}: {exc}"]
+            self.add_errors(src.name, errors)
+            events.extend(found)
         uniq: dict[str, Event] = {}
         for e in events:
             uniq.setdefault(e.key, e)
@@ -200,7 +207,7 @@ class DashboardBuilder:
         cutoff = _now() - timedelta(hours=24 * self.fire_days)
         fresh = [e for e in uniq.values() if e.when is None or _utc(e.when) >= cutoff]
         if len(fresh) != len(uniq):
-            log.info("FIRMS: %d detecciones de más de %d h descartadas de la ventana del mapa",
+            log.info("Incendios: %d detecciones de más de %d h descartadas de la ventana del mapa",
                      len(uniq) - len(fresh), 24 * self.fire_days)
         self.fires = fresh
 
@@ -374,6 +381,36 @@ class DashboardBuilder:
                 "detalle": firms.mode + (f" · sin datos recientes: {', '.join(late)}" if late else ""),
                 "productos": firms.products,
                 "frescura": productos,
+                "errores": errs[:10],
+            }
+        goes = self.source("goes")
+        if goes is None:
+            out["goes"] = {"estado": "desactivada", "detalle": "Fuente desactivada en config.yaml"}
+        else:
+            errs = self.errors.get("goes", [])
+            try:
+                fresh = goes.freshness()
+            except Exception as exc:  # noqa: BLE001 - informativo
+                log.warning("Frescura de GOES: %s", exc)
+                fresh = {"estado": "desconocido", "detalle": str(exc)}
+            last_region = max((_iso(e.when) for e in self.fires
+                               if e.attrs.get("product") == "GOES19_FDC" and e.when is not None), default=None)
+            if errs:
+                estado = "error"
+            elif fresh.get("estado") == "atrasado":
+                estado = "atrasado"
+            else:
+                estado = "ok"
+            detalle = goes.mode
+            if fresh.get("detalle"):
+                detalle += " · " + fresh["detalle"]
+            out["goes"] = {
+                "estado": estado,
+                "detalle": detalle,
+                "ultimo_barrido": fresh.get("ultimo"),
+                "ultima_deteccion_region": last_region,
+                "confirmacion": f"{goes.min_scans} barridos en {goes.persistence_minutes:g} min (píxel o vecino)",
+                "lectura": goes.last_run,
                 "errores": errs[:10],
             }
         gfw = self.source("gfw")
