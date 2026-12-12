@@ -180,7 +180,8 @@ class DashboardBuilder:
     def collect_fires(self) -> None:
         """Debe llamarse antes de las alertas: sin MAP_KEY, el archivo descargado
         para el mapa se reutiliza para las alertas (una descarga por producto)."""
-        point_sources = [s for s in (self.source("firms"), self.source("goes")) if s is not None]
+        point_sources = [s for s in (self.source("firms"), self.source("goes"), self.source("sentinel3"))
+                         if s is not None]
         if not point_sources or not self.areas:
             return
         bbox = (
@@ -465,6 +466,46 @@ class DashboardBuilder:
                 "ultima_deteccion_region": last_region,
                 "confirmacion": f"{goes.min_scans} barridos en {goes.persistence_minutes:g} min (píxel o vecino)",
                 "lectura": goes.last_run,
+                "errores": errs[:10],
+            }
+        s3 = self.source("sentinel3")
+        if s3 is None:
+            s3cfg = self.cfg.section("sources", "sentinel3")
+            keys = [str(s3cfg.get(k) or "").strip() for k in ("consumer_key", "consumer_secret")]
+            out["sentinel3"] = {
+                "estado": "desactivada",
+                "detalle": (
+                    "Faltan las claves EUMETSAT_CONSUMER_KEY y EUMETSAT_CONSUMER_SECRET (cuenta gratuita de EUMETSAT)"
+                    if not all(keys)
+                    else "Claves no válidas: ver el registro de la ejecución"
+                    if str(s3cfg.get("enabled", "false")).strip().lower() == "auto"
+                    else "Fuente desactivada en config.yaml"
+                ),
+            }
+        else:
+            errs = self.errors.get("sentinel3", []) + [e for e in s3.errors if e not in self.errors.get("sentinel3", [])]
+            try:
+                fresh = s3.freshness()
+            except Exception as exc:  # noqa: BLE001 - informativo
+                log.warning("Frescura de Sentinel-3: %s", exc)
+                fresh = {"estado": "desconocido", "detalle": str(exc)}
+            last_region = max((_iso(e.when) for e in self.fires
+                               if e.attrs.get("product") == "S3_SLSTR_FRP" and e.when is not None), default=None)
+            if errs:
+                estado = "error"
+            elif fresh.get("estado") == "atrasado":
+                estado = "atrasado"
+            else:
+                estado = "ok"
+            detalle = s3.mode
+            if fresh.get("detalle"):
+                detalle += " · " + fresh["detalle"]
+            out["sentinel3"] = {
+                "estado": estado,
+                "detalle": detalle,
+                "ultimo_paso": fresh.get("ultimo"),
+                "ultima_deteccion_region": last_region,
+                "lectura": s3.last_run,
                 "errores": errs[:10],
             }
         glm = self.source("glm")

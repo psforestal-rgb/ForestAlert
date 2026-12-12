@@ -68,6 +68,7 @@ def test_apply():
     assert RAW["sources"]["firms"]["min_confidence"] == "low"  # el original no se modifica
     assert out["sources"]["firms"] == {"min_confidence": "high", "min_frp": 5.0}
     assert out["sources"]["goes"] == {"min_confidence": "high", "min_frp": 5.0}  # mismos filtros que FIRMS
+    assert out["sources"]["sentinel3"] == {"min_confidence": "high", "min_frp": 5.0}
     assert out["dashboard"] == {"fire_days": 4}
     assert out["sources"]["gfw"]["lookback_days"] == 30
     assert out["sources"]["gfw"]["datasets"] == [
@@ -75,7 +76,7 @@ def test_apply():
     assert out["sources"]["fire_weather"] == {"forecast_days": 5, "levels": {"alto": 50.0, "muy alto": 75.0}}
     areas = {a["id"]: a for a in out["areas"]}
     assert areas["p"]["sources"] == ["firms", "fire_weather"]  # sin gfw; con riesgo
-    assert areas["i"]["sources"] == ["firms", "goes"]  # sources ausente = todas; sin gfw ni riesgo
+    assert areas["i"]["sources"] == ["firms", "goes", "sentinel3"]  # sources ausente = todas; sin gfw ni riesgo
     assert areas["b"]["sources"] == ["firms"] and areas["b"]["notify"] is False
     assert areas["x"]["sources"] == ["firms", "fire_weather"] and "notify" not in areas["x"]
     assert "notify" not in areas["p"]
@@ -110,7 +111,7 @@ def test_load_config_applies_ajustes(tmp_path):
     assert cfg.ajustes["avisar_niveles"]["BAJA"] is False
     p, b = cfg.areas
     assert p.sources == ["firms", "fire_weather"] and p.notify is True
-    assert b.sources == ["firms", "goes", "gfw"] and b.notify is False  # sin sources = todas
+    assert b.sources == ["firms", "goes", "sentinel3", "gfw"] and b.notify is False  # sin sources = todas
     assert cfg.ajustes_file == tmp_path / "ajustes.yaml"
 
 

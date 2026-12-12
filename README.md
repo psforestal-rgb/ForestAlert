@@ -13,6 +13,7 @@ página web con el mapa de todas las alertas activas.
 |---|---|---|---|
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS NOAA-20 y NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
 | 🔥 Incendio activo | **NOAA GOES-19** (ABI, producto FDC de disco completo) | Focos de calor cada 10 min, píxel de ~2 km; se avisan solo si se repiten en 2 barridos | ~1 h (ejecución horaria) |
+| 🔥 Incendio activo (opcional) | **Copernicus Sentinel-3** SLSTR FRP (EUMETSAT) | Focos de calor de Sentinel-3A y 3B, píxel de 1 km, unos 4 pasos al día. Necesita una cuenta gratuita de EUMETSAT | < 3 h tras el paso |
 | ⚡ Contexto (no avisa) | **NOAA GOES-19 GLM** (rayos) | Rayos a ≤ 10 km de cada foco en las 24 h previas, en el aviso y en el mapa; capa «Rayos» | ~1 h (ejecución horaria) |
 | 🌧️ Contexto (no avisa, opcional) | **NASA GPM IMERG** temprano (lluvia) | Lluvia estimada en la celda de cada foco en las 24 h previas, en el aviso y en el mapa; capa «Lluvia». Necesita una cuenta gratuita de NASA Earthdata | ~4 h tras la observación |
 | ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
@@ -587,6 +588,104 @@ compararlo a mano, el [visor de situación actual de GWIS](https://gwis.jrc.ec.e
 muestra el FWI de ECMWF (clases de GWIS: bajo < 11,2; moderado 11,2-21,3; alto 21,3-38;
 muy alto 38-50; extremo 50-70; muy extremo > 70). La licencia de los datos de GWIS es CC BY 4.0.
 
+## Focos de Sentinel-3 SLSTR (opcional, cuenta EUMETSAT)
+
+Los satélites europeos **Sentinel-3A y Sentinel-3B** llevan el radiómetro SLSTR (píxel térmico de
+1 km). EUMETSAT publica su producto de focos con potencia radiativa (FRP) **casi en tiempo real**,
+menos de 3 horas después de cada paso, en gránulos de 3 minutos (colección `EO:EUM:DAT:0417` del
+EUMETSAT Data Store). Cada satélite pasa sobre Costa Rica unas dos veces al día (hacia las 10 h y
+las 22 h locales), así que entre los dos se esperan **unos 4 pasos diarios**. Es otro sensor, otro
+algoritmo y otra hora de paso que VIIRS/MODIS: sirve para contrastar y para ver focos que FIRMS
+no ve en ese momento.
+
+Qué hace ForestAlert con él:
+
+- Cada ejecución busca (búsqueda pública, sin clave) los gránulos de las últimas 24 h que tocan
+  las áreas y **solo descarga los que EUMETSAT marca con fuego detectado**, y de ellos solo el
+  archivo `FRP_MWIR1km_standard.csv` (unos kB), no el producto completo.
+- Cada píxel con fuego es un foco como los de FIRMS: aparece en el mapa (producto «Sentinel-3
+  SLSTR (píxel de 1 km)»), entra en los avisos con el mismo ajuste de confianza mínima y FRP
+  mínima de `ajustes.yaml`, en las descargas CSV/GeoJSON/KML y en el estado de fuentes
+  («Sentinel-3»). Los avisos dicen «Fuente: Copernicus Sentinel-3 (EUMETSAT)».
+- Confianza: EUMETSAT clasifica cada píxel en 0 baja (< 30 %), 1 nominal (30-80 %) y 2 alta
+  (> 80 %) y **recomienda usar solo nominal y alta**; ForestAlert las traduce a baja, nominal y
+  alta (la misma escala de FIRMS), y con el ajuste por defecto (`nominal`) las bajas solo se ven
+  en el mapa, no se avisan.
+- Día o noche: se toma de la columna del archivo; si no viene, se calcula con la altura del Sol en
+  el píxel (umbral de 85° de cenit, el del procesador de SLSTR).
+
+### Activarlo (lo hace usted; la cuenta es suya)
+
+1. Cree una cuenta gratuita del **EUMETSAT Data Store** en <https://data.eumetsat.int> (botón de
+   registro). Lea y, si está de acuerdo, acepte las condiciones que muestre el registro: los datos
+   Sentinel de Copernicus son de uso libre y gratuito, pero la aceptación es suya.
+2. Con la sesión iniciada, abra su perfil (arriba a la derecha) → pestaña **API Keys**, o vaya a
+   <https://api.eumetsat.int/api-key>, y copie las dos claves: **Consumer key** y
+   **Consumer secret**.
+3. En GitHub: *Settings → Secrets and variables → Actions → New repository secret*, cree
+   `EUMETSAT_CONSUMER_KEY` y `EUMETSAT_CONSUMER_SECRET` con esos dos valores (sin espacios).
+4. En la siguiente ejecución, el resumen de *Actions* muestra «Focos Sentinel-3 ✅» y en el mapa
+   aparece la ficha «Sentinel-3» en el estado de fuentes. `python -m forestalert check` comprueba
+   las claves, cuenta los gránulos de las últimas 24 h y, si hay alguno con fuego, descarga uno e
+   imprime las columnas del CSV.
+
+Sin las dos claves la fuente queda apagada (`enabled: auto`) y el mapa lo indica. Para apagarla
+teniendo las claves, ponga `enabled: false` en `config.yaml`.
+
+| Opción (`config.yaml`, `sources.sentinel3`) | Por defecto | Qué hace |
+|---|---|---|
+| `lookback_hours` | 24 | Horas hacia atrás que se buscan en cada ejecución (6-168) |
+| `max_files_per_run` | 40 | Tope de gránulos con fuego descargados por ejecución (los más recientes primero) |
+| `time_budget_seconds` | 120 | Tope de tiempo de descarga por ejecución |
+| `retention_days` | 7 | Días de detecciones guardadas en `state/sentinel3.json` |
+| `stale_minutes` | 1080 | Sin pasos sobre la región en 18 h, la fuente se marca «sin datos recientes» |
+| `exclude_points` | `[]` | Fuentes de calor fijas a ignorar: `[[lat, lon, radio_km], ...]` |
+
+### Limitaciones que da EUMETSAT
+
+Del [aviso de producto EUM2076909 (11-06-2026, colección 3.2)](https://user.eumetsat.int/s3/ope-eup-strapi-media/Sentinel_3_Product_Notice_SLSTR_L2_NRT_FRP_Coll_3_2_d8cc82825c.pdf):
+
+- La rama MWIR estándar (la que se usa aquí) se procesa **de día y de noche**; la rama SWIR diurna
+  todavía no está activa. Páginas más antiguas de EUMETSAT dicen que el producto es «sobre todo
+  nocturno»: eso era antes de la colección 3.2.
+- De día puede haber **falsas alarmas** por superficies muy reflectantes y bordes de nube (EUMETSAT
+  fuerza esos píxeles a confianza baja).
+- La banda S7 deja de ser lineal por encima de 305 K y se satura hacia 313 K: en fuegos intensos
+  la FRP puede quedar subestimada.
+- El Data Store guarda un archivo móvil de **un mes**; ForestAlert solo pide las últimas 24 h.
+
+### Documentación consultada
+
+- EUMETSAT, [Copernicus Sentinel-3 NRT Fire Radiative Power](https://www.eumetsat.int/S3-NRT-FRP):
+  descripción, latencia (< 3 h) y píxel de 1 km.
+- EUMETSAT, aviso de producto de la colección 3.2 (enlace arriba): archivos `FRP_MWIR1km_standard`
+  en CSV y NetCDF, clases de confianza y limitaciones.
+- Búsqueda pública del Data Store (consultada el 12-12-2026 con el rectángulo de Costa Rica):
+  `https://api.eumetsat.int/data/search-products/1.0.0/os?format=json&pi=EO:EUM:DAT:0417&bbox=…`
+  devolvió gránulos `S3A_SL_2_FRP____…_NR_003.SEN3` con `extraInformation.fireDetected` y, entre sus
+  archivos, `FRP_MWIR1km_standard.csv`.
+- Biblioteca oficial `eumdac` 4.0.0 de EUMETSAT (`token.py`, `product.py`, `endpoints.ini`): token en
+  `https://api.eumetsat.int/token` con autenticación básica y `grant_type=client_credentials`, y
+  descarga de un archivo suelto con `…/products/{id}/entry?name=…`.
+- Ejemplo de EUMETSAT (curso NERO 2025, `sentinel3_fire_script.py`): lee
+  `FRP_MWIR1km_standard.csv` de la colección `EO:EUM:DAT:0417` con las columnas `lat(deg)`,
+  `lon(deg)`, `day` y `time`.
+
+### No verificado
+
+- **No se descargó ningún CSV real**: la descarga necesita una cuenta y este entorno no tiene una.
+  Los nombres de las columnas `FRP`, `FRPerr`, `confidence_class`, `confidence`, `MWIR_BT`, `D/N` y
+  `satellite` salen de un lector publicado por terceros (OpenConditions), no de una especificación
+  de EUMETSAT. El lector busca las columnas por nombre y, si faltan las obligatorias (`lat`, `lon`,
+  `day`, `time`, `FRP`), marca la fuente en error con el nombre de la columna que falta, en vez de
+  leer datos equivocados. `python -m forestalert check` imprime la cabecera real para comprobarlo.
+- No se comprobó que la búsqueda pública acepte siempre peticiones sin token ni la duración real
+  del token (se usa `expires_in` de la respuesta y se renueva una vez si caduca durante la descarga).
+- No se midió el tiempo real en *Actions*; por el tamaño (kB por gránulo, unos 4-8 gránulos al día
+  sobre la región) debería ser de pocos segundos.
+- Si el registro del Data Store pide aceptar una licencia específica para la colección antes de
+  descargar, la primera ejecución lo mostrará como «EUMETSAT negó la descarga».
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -717,6 +816,10 @@ No necesita clave ni cuenta: los archivos están en el repositorio público de N
 ### NASA Earthdata (`EARTHDATA_TOKEN`) – opcional, para la lluvia de IMERG
 Cuenta gratuita y token que caduca a los 60 días. Pasos en
 [Lluvia de NASA GPM IMERG](#lluvia-de-nasa-gpm-imerg-opcional-cuenta-earthdata).
+
+### EUMETSAT (`EUMETSAT_CONSUMER_KEY` y `EUMETSAT_CONSUMER_SECRET`) – opcional, para Sentinel-3
+Cuenta gratuita del EUMETSAT Data Store y sus dos claves del API. Pasos en
+[Focos de Sentinel-3 SLSTR](#focos-de-sentinel-3-slstr-opcional-cuenta-eumetsat).
 
 ## Paso 2 – Canales de aviso
 
@@ -939,7 +1042,7 @@ Sin Docker: `pip install -r requirements.txt`, exporte las variables y ejecute
 ## Comandos
 
 ```bash
-python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19, archivos del GLM, la lluvia de IMERG y campos de GFW
+python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19, archivos del GLM, la lluvia de IMERG, las claves y gránulos de Sentinel-3 y campos de GFW
 python -m forestalert test-notify    # mensaje de prueba por todos los canales activos
 python -m forestalert run --dry-run  # muestra los mensajes sin enviar ni guardar estado
 python -m forestalert run            # una ejecución (cron / Actions). Código 2 si falló algún envío
@@ -959,7 +1062,7 @@ python -m pytest -q
 En GitHub corren solas en cada solicitud de cambios (*pull request*) hacia `main`
 (`.github/workflows/pruebas.yml`), antes de fusionar.
 
-Las pruebas simulan las respuestas de FIRMS, GOES-19 y su GLM (archivos NetCDF generados en la prueba), IMERG (archivos HDF5 generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
+Las pruebas simulan las respuestas de FIRMS, GOES-19 y su GLM (archivos NetCDF generados en la prueba), IMERG (archivos HDF5 generados en la prueba), el Data Store de EUMETSAT (Sentinel-3, CSV generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
@@ -1035,6 +1138,9 @@ incluidas las de las fotos.
 - **La lluvia de IMERG es una estimación por satélite** con unas 4 h de retraso, en celdas de
   ~11 km: orienta, pero no sustituye a un pluviómetro ni describe la humedad del combustible.
   Necesita una cuenta de NASA Earthdata y un token que caduca cada 60 días.
+- **Sentinel-3 pasa pocas veces**: unos 4 pasos al día entre los dos satélites; entre pasos no
+  hay datos. Su lector del CSV no se ha probado con un archivo real (ver «No verificado» en su
+  sección). Necesita una cuenta de EUMETSAT.
 - **Suomi NPP ya no publica**: FIRMS dejó de producir sus focos el 2 de noviembre de 2026.
   Quedan VIIRS en NOAA-20 y NOAA-21 (mismo horario) y MODIS. Si `VIIRS_SNPP_NRT` sigue en
   `config.yaml`, se omite con un aviso en el registro.
@@ -1071,6 +1177,7 @@ forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
   sources/goes.py         NOAA GOES-19 ABI FDC (AWS, cada 10 min) con persistencia y caché
   sources/glm.py          NOAA GOES-19 GLM: rayos cerca de los focos y capa del mapa (AWS, cada 20 s)
+  sources/sentinel3.py    Copernicus Sentinel-3 SLSTR FRP casi en tiempo real (EUMETSAT Data Store, cuenta)
   sources/imerg.py        NASA GPM IMERG temprano: lluvia en la celda de cada foco y capa del mapa (Earthdata)
   sources/gfw.py          Global Forest Watch Data API
   sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
@@ -1107,5 +1214,5 @@ areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
-Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 ABI y GLM (NOAA Open Data Dissemination), NASA GPM IMERG (Huffman et al. 2023, doi:10.5067/GPM/IMERG/3B-HH-E/07, GES DISC), Global Forest Watch (WRI, UMD, Wageningen University),
+Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 ABI y GLM (NOAA Open Data Dissemination), NASA GPM IMERG (Huffman et al. 2023, doi:10.5067/GPM/IMERG/3B-HH-E/07, GES DISC), Copernicus Sentinel-3 (datos Copernicus Sentinel modificados [año], procesados por EUMETSAT), Global Forest Watch (WRI, UMD, Wageningen University),
 Open-Meteo (CC BY 4.0), SINAC (áreas silvestres protegidas), IGN/SNIT (límite terrestre). Cite las fuentes si difunde las alertas.
