@@ -707,6 +707,34 @@ Cómo leerlo:
 - Las confianzas de MODIS (0-100) se traducen a baja/nominal/alta como en el resto de
   ForestAlert.
 
+### Área quemada de Copernicus (no integrada)
+
+Se evaluó añadir el área quemada diaria de 300 m del Servicio de Vigilancia Terrestre de
+Copernicus (CLMS *Burnt Area* v4, NRT), que habría confirmado el cruce con una cicatriz de
+quema. **No se integró** por estas razones, revisadas el 12-12-2026:
+
+- **No hay datos recientes**: el catálogo STAC de Copernicus Data Space
+  (`stac.dataspace.copernicus.eu`, colecciones `clms_ba_global_300m_daily_v4_cog` y
+  `clms_ba_global_300m_daily_v4_nc`) no tiene ningún día publicado después del 19-09-2026. El
+  último aviso de producción de CLMS sobre este producto (21-09-2026) anunciaba que la versión
+  diaria pasaría a usar los focos NRT de NOAA-20 desde el 1-10-2026 por el fin de Suomi NPP,
+  pero a la fecha de la revisión no aparece ningún día nuevo ni un aviso que lo explique.
+- **Precisión baja en tiempo casi real**: la documentación del producto da para la versión NRT
+  un índice Dice de 56,5 %, no cumple el umbral de comisión de GCOS y omite muchos fuegos
+  pequeños. Solo busca área quemada a menos de 20 km de un foco activo de VIIRS, así que añade
+  poco a lo que ForestAlert ya cruza con esos mismos focos.
+- **Necesita cuenta**: los archivos (COG de ~48 MB por banda, globales) se descargan con una
+  cuenta de Copernicus Data Space y un cliente OAuth, que tendría que crear usted.
+
+Si CLMS reanuda la publicación, se puede retomar: la consulta diaria por Sentinel Hub de
+Copernicus Data Space para el recuadro de Costa Rica costaría unas 5 unidades de proceso (la
+cuota gratuita es de 10 000 al mes). El área quemada mensual de NASA (VNP64A1, 500 m) tampoco
+sirve para avisos: es mensual y se basa en Suomi NPP, que dejó de operar el 2-11-2026.
+
+Fuentes: [ficha del producto diario v4](https://land.copernicus.eu/en/products/vegetation/burnt-area-v4-daily-300m),
+[avisos de producción de CLMS](https://land.copernicus.eu/en/production-updates) (en especial
+*Global Burnt Area production switch to NOAA-20 VIIRS source*) y el catálogo STAC citado.
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -1175,6 +1203,7 @@ incluidas las de las fotos.
 | Servicio | Ámbito | Utilidad |
 |---|---|---|
 | EFFIS / GWIS (Copernicus) | Europa / global | Peligro de incendio (FWI) y áreas quemadas. GWIS se evaluó: ver [por qué no se integró](#peligro-de-incendio-de-gwis-no-integrado) |
+| Área quemada de Copernicus (CLMS, 300 m) | Global | Cicatrices de quema diarias. Se evaluó: ver [por qué no se integró](#área-quemada-de-copernicus-no-integrada) |
 | INPE Queimadas / DETER | Brasil | Focos de calor y deforestación oficiales de Brasil |
 | MapBiomas Alerta | Latinoamérica | Alertas de deforestación validadas |
 | Copernicus EMS | Global | Cartografía de emergencias activadas |
