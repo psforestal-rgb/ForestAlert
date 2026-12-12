@@ -142,7 +142,7 @@ Cada ejecución del workflow publica una página en GitHub Pages
   VIIRS NOAA-21 o MODIS) en un momento: detecciones del mismo producto con 20 min o menos de
   diferencia son la misma pasada. Las tarjetas de *Incendios* la muestran cuando hay más de una.
   No mide horas de actividad: VIIRS y MODIS ven Costa Rica pocas veces al día (en general de
-  noche y la madrugada, a media mañana y cerca del mediodía), así que entre pasadas no hay datos, y una
+  noche o de madrugada, a media mañana y cerca del mediodía), así que entre pasadas no hay datos, y una
   pasada sin foco no se cuenta porque puede deberse a nubes o humo. El radio de las dos se cambia en *Ajustes* → «🔁 Reincidencia de focos de calor»
   (también desde el menú, «Radio de reincidencia»), entre 50 y 5000 m; se guarda en el
   navegador y se recalcula al momento, sin otra ejecución. No cambia `ajustes.yaml`, los
