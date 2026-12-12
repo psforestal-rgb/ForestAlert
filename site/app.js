@@ -48,16 +48,18 @@
     VIIRS_SNPP_NRT: 'VIIRS Suomi NPP',
     MODIS_NRT: 'MODIS (Terra/Aqua)',
     GOES19_FDC: 'GOES-19 ABI (cada 10 min, píxel de 2 km)',
+    S3_SLSTR_FRP: 'Sentinel-3 SLSTR (píxel de 1 km)',
   };
   const isGoes = (prod) => prod === 'GOES19_FDC';
-  // Quién publica la detección: NOAA (GOES-19) o NASA FIRMS (VIIRS, MODIS).
-  const fireOrigin = (prod) => (isGoes(prod) ? 'NOAA GOES-19' : 'NASA FIRMS');
+  const isS3 = (prod) => prod === 'S3_SLSTR_FRP';
+  // Quién publica la detección: NOAA (GOES-19), EUMETSAT (Sentinel-3) o NASA FIRMS (VIIRS, MODIS).
+  const fireOrigin = (prod) => (isGoes(prod) ? 'NOAA GOES-19' : isS3(prod) ? 'Copernicus Sentinel-3' : 'NASA FIRMS');
   const STATUS_ES = {
     ok: 'correcto', antiguo: 'pronóstico anterior', error: 'error', desactivada: 'desactivada',
     atrasado: 'sin datos recientes', desconocido: 'sin comprobar',
   };
   const SOURCE_NAMES = {
-    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', glm: 'Rayos (GOES-19 GLM)', imerg: 'Lluvia (NASA IMERG)', gfw: 'Deforestación (GFW)',
+    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', sentinel3: 'Incendios (Sentinel-3)', glm: 'Rayos (GOES-19 GLM)', imerg: 'Lluvia (NASA IMERG)', gfw: 'Deforestación (GFW)',
     riesgo: 'Riesgo (Open-Meteo)',
   };
   const RAYO_COLOR = '#ffd600';
@@ -523,6 +525,7 @@
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(p.lat, p.lon, p.fecha)} ${navButtonsFor(firePointDest(p))}</p>
       ${isGoes(p.producto) ? '<p class="hint">GOES-19: barrido de 10 minutos con píxel de unos 2 km; el punto es el centro del píxel y el fuego puede estar a 1 o 2 km. Producto de NOAA en madurez provisional.</p>' : ''}
+      ${isS3(p.producto) ? '<p class="hint">Sentinel-3: píxel de 1 km del SLSTR (producto casi en tiempo real de EUMETSAT). De día puede dar falsas alarmas por superficies brillantes o bordes de nube.</p>' : ''}
       <p class="hint">Un foco de calor puede ser una quema agrícola, industria o un falso positivo: verificar.</p>${verifyPopup(p)}`;
   }
   // Destino de navegación de una sola detección (el punto del mapa), no del foco agrupado.
@@ -1098,9 +1101,9 @@
     const a = areaById[areaId];
     return !!a && a.avisa !== false && (a.fuentes || []).includes(source);
   }
-  // Los incendios se avisan por FIRMS o por GOES-19 (cualquiera de las dos fuentes del área).
+  // Los incendios se avisan por FIRMS, GOES-19 o Sentinel-3 (cualquiera de las fuentes del área).
   function fireNotifies(areaId) {
-    return areaNotifies(areaId, 'firms') || areaNotifies(areaId, 'goes');
+    return areaNotifies(areaId, 'firms') || areaNotifies(areaId, 'goes') || areaNotifies(areaId, 'sentinel3');
   }
   const NO_MSG = ' · no envía mensajes (ajustes)';
   function alertFirePass(p) {
@@ -2717,14 +2720,14 @@
     const st = DATA.fuentes || {};
     const list = $('#status-list');
     list.innerHTML = '';
-    for (const key of ['firms', 'goes', 'glm', 'imerg', 'gfw', 'riesgo']) {
+    for (const key of ['firms', 'goes', 'sentinel3', 'glm', 'imerg', 'gfw', 'riesgo']) {
       const s = st[key];
       if (!s) continue;
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip ' + s.estado;
-      const shortName = key === 'goes' ? 'GOES-19' : SOURCE_NAMES[key].split(' ')[0];
-      const chipIcon = { firms: '🔥', goes: '🛰️', glm: '⚡', imerg: '🌧️', gfw: '🌳', riesgo: '⚠️' }[key] || '';
+      const shortName = key === 'goes' ? 'GOES-19' : key === 'sentinel3' ? 'Sentinel-3' : SOURCE_NAMES[key].split(' ')[0];
+      const chipIcon = { firms: '🔥', goes: '🛰️', sentinel3: '🛰️', glm: '⚡', imerg: '🌧️', gfw: '🌳', riesgo: '⚠️' }[key] || '';
       chip.innerHTML = `<span class="chip-ico" aria-hidden="true">${chipIcon}</span><span class="chip-label">${esc(shortName)}</span>`;
       const statusText = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
       chip.title = statusText;
@@ -2744,6 +2747,10 @@
           ? `<div class="sub">${s.ultimo_barrido ? 'Último barrido ' + esc(fmtDateTime(s.ultimo_barrido)) : 'Sin barridos leídos'}`
             + `${s.ultima_deteccion_region ? ' · última detección confirmada en la región ' + esc(fmtDateTime(s.ultima_deteccion_region)) : ''}`
             + `${s.confirmacion ? ' · se confirma con ' + esc(s.confirmacion) : ''}</div>`
+          : key === 'sentinel3' && s.estado !== 'desactivada'
+            ? `<div class="sub">${s.ultimo_paso ? 'Último paso sobre la región ' + esc(fmtDateTime(s.ultimo_paso)) : 'Sin pasos leídos'}`
+              + `${s.ultima_deteccion_region ? ' · última detección en la región ' + esc(fmtDateTime(s.ultima_deteccion_region)) : ''}`
+              + ' · unos 4 pasos al día entre Sentinel-3A y 3B</div>'
           : key === 'glm' && s.estado !== 'desactivada'
             ? `<div class="sub">${s.ultimo_archivo ? 'Último archivo ' + esc(fmtDateTime(s.ultimo_archivo)) : 'Sin archivos leídos'}`
               + ` · solo da contexto: cuenta los rayos a ≤ ${esc(num(s.radio_km, 0))} km de cada foco en las`
@@ -3054,7 +3061,7 @@
     return '# Ajustes sencillos de ForestAlert. Se pueden editar aquí o desde la página web.\n' +
       '# La configuración técnica (áreas, capas, canales) está en config.yaml.\n' +
       '\n' +
-      'incendios:  # NASA FIRMS y NOAA GOES-19\n' +
+      'incendios:  # NASA FIRMS, NOAA GOES-19 y Sentinel-3 (si está activado)\n' +
       `  activar: ${b(i.activar)}  # false = no avisar incendios (el mapa los sigue mostrando)\n` +
       `  confianza_minima: ${i.confianza_minima}  # low | nominal | high\n` +
       `  frp_minimo: ${nm(i.frp_minimo)}  # potencia radiativa mínima en MW (0 = sin filtro)\n` +
@@ -3305,7 +3312,7 @@
     const gfwOff = DATA.fuentes && DATA.fuentes.gfw && DATA.fuentes.gfw.estado === 'desactivada';
     $('#aj-areas').innerHTML = `<thead><tr><th>Área</th><th>Mensajes</th><th>Incendios</th><th>Deforest.</th><th>Riesgo</th></tr></thead>
       <tbody>${DATA.areas.map((a) => `<tr><td>${a.nivel ? `<span class="badge ${esc(a.nivel)}">${esc(a.nivel)}</span> ` : ''}${esc(a.nombre)}</td>
-        <td>${a.avisa ? 'sí' : 'no'}</td><td>${tick(a.fuentes.includes('firms') || a.fuentes.includes('goes'))}</td>
+        <td>${a.avisa ? 'sí' : 'no'}</td><td>${tick(a.fuentes.includes('firms') || a.fuentes.includes('goes') || a.fuentes.includes('sentinel3'))}</td>
         <td>${gfwOff ? 'sin clave' : tick(a.fuentes.includes('gfw'))}</td><td>${tick(a.fuentes.includes('fire_weather'))}</td></tr>`).join('')}</tbody>`;
   }
 

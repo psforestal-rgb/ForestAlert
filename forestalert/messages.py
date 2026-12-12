@@ -151,8 +151,11 @@ class Formatter:
             lines.append(f"… y {len(clusters) - self.max_items} foco(s) más.")
         top = clusters[0]
         has_goes = any(e.attrs.get("product") == "GOES19_FDC" for e in events)
-        has_firms = any(e.attrs.get("product") != "GOES19_FDC" for e in events)
-        fuentes = " y ".join(x for x, on in (("NASA FIRMS", has_firms), ("NOAA GOES-19", has_goes)) if on)
+        has_s3 = any(e.attrs.get("product") == "S3_SLSTR_FRP" for e in events)
+        has_firms = any(e.attrs.get("product") not in ("GOES19_FDC", "S3_SLSTR_FRP") for e in events)
+        names = [x for x, on in (("NASA FIRMS", has_firms), ("NOAA GOES-19", has_goes),
+                                 ("Copernicus Sentinel-3 (EUMETSAT)", has_s3)) if on]
+        fuentes = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
         lines += [
             "",
             f"Mapa FIRMS: {firms_map_link(top.lat, top.lon)}",
@@ -162,6 +165,11 @@ class Formatter:
             lines.append(
                 "GOES-19: píxel de unos 2 km (la ubicación es el centro del píxel); producto de NOAA en "
                 "madurez provisional."
+            )
+        if has_s3:
+            lines.append(
+                "Sentinel-3: píxel de 1 km del SLSTR, producto casi en tiempo real de EUMETSAT; de día "
+                "puede dar falsas alarmas por superficies brillantes o bordes de nube."
             )
         lines.append(NO_OFICIAL)
         sev = "critical" if n_high or (top.max_attr("frp") or 0) >= 50 or area.priority == 1 else "warning"

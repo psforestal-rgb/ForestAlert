@@ -25,6 +25,7 @@ from .sources.gfw import GfwSource
 from .sources.glm import GlmSource
 from .sources.goes import GoesSource
 from .sources.imerg import ImergSource
+from .sources.sentinel3 import Sentinel3Source
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -32,13 +33,14 @@ log = logging.getLogger(__name__)
 SOURCE_CLASSES = {
     "firms": FirmsSource,
     "goes": GoesSource,
+    "sentinel3": Sentinel3Source,  # focos de Sentinel-3 SLSTR (cuenta EUMETSAT; apagada sin claves)
     "gfw": GfwSource,
     "fire_weather": FireWeatherSource,
     "glm": GlmSource,  # rayos: solo contexto de los avisos y del mapa, no avisa por sí misma
     "imerg": ImergSource,  # lluvia estimada: solo contexto, no avisa por sí misma
 }
-BOOTSTRAP_SOURCES = {"firms", "goes", "gfw"}  # el riesgo meteorológico se avisa siempre
-POINT_SOURCES = {"firms", "goes", "gfw"}  # fuentes con detecciones puntuales
+BOOTSTRAP_SOURCES = {"firms", "goes", "sentinel3", "gfw"}  # el riesgo meteorológico se avisa siempre
+POINT_SOURCES = {"firms", "goes", "sentinel3", "gfw"}  # fuentes con detecciones puntuales
 
 
 @dataclass

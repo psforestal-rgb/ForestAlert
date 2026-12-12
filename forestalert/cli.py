@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 from . import __version__
@@ -32,6 +33,7 @@ from .sources.gfw import GfwSource, create_api_key
 from .sources.glm import GlmSource
 from .sources.imerg import ImergSource, read_rain
 from .sources.goes import GoesSource
+from .sources.sentinel3 import Sentinel3Source, read_frp_csv
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -165,6 +167,31 @@ def cmd_check(args) -> int:
                           f" y {len(missing)} sin dato en las áreas")
             except Exception as exc:  # noqa: BLE001
                 print(f"IMERG: ERROR {exc}")
+                ok = False
+        if isinstance(s, Sentinel3Source):
+            try:
+                bbox = (-180.0, -90.0, 180.0, 90.0)
+                if cfg.areas:
+                    bbox = (min(a.bbox[0] for a in cfg.areas), min(a.bbox[1] for a in cfg.areas),
+                            max(a.bbox[2] for a in cfg.areas), max(a.bbox[3] for a in cfg.areas))
+                s.set_region(bbox)
+                s._access_token()  # comprueba las claves; el token no se imprime
+                print("Sentinel-3: claves del API de EUMETSAT aceptadas")
+                now = s.now()
+                granules = s._search(now - timedelta(hours=s.lookback_hours), now)
+                with_fire = [g for g in granules if g["fuego"] is not False]
+                last = max((g["inicio"] for g in granules), default=None)
+                print(f"Sentinel-3: {len(granules)} gránulos sobre las áreas en las últimas {s.lookback_hours:g} h"
+                      f" ({len(with_fire)} con fuego)" + (f", el último {last}" if last else ""))
+                if with_fire:
+                    g = max(with_fire, key=lambda x: x["inicio"])
+                    text = s._download(g["url"])
+                    header = next((ln for ln in text.splitlines() if "lat" in ln.lower() and "lon" in ln.lower()), "")
+                    dets = read_frp_csv(text, satellite=g["satellite"])
+                    print(f"Sentinel-3: {g['id'][:47]}: {len(text.encode()) / 1024:.1f} kB, {len(dets)} píxeles con fuego")
+                    print(f"Sentinel-3: columnas del CSV: {header.strip()[:300]}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"Sentinel-3: ERROR {exc}")
                 ok = False
         if isinstance(s, GfwSource):
             for ds in s.datasets:

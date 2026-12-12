@@ -62,7 +62,7 @@ satif:
 #   level: "PRIORITARIA"     etiqueta que aparece en el título del mensaje
 #   priority: 1              1 = máxima. Con exclusive_areas, cada detección se avisa
 #                            solo en el área de mayor prioridad que la contiene.
-#   sources: [firms, goes, gfw, fire_weather]   fuentes que se avisan en esta área (ajustes.yaml
+#   sources: [firms, goes, sentinel3, gfw, fire_weather]   fuentes que se avisan en esta área (ajustes.yaml
 #                                         puede quitarlas o añadir fire_weather por nivel)
 #   notify: false                         registrar pero no enviar mensajes
 #   query_geojson: geometría simplificada para consultar APIs (debe contener a la del área);
@@ -82,7 +82,7 @@ areas:
     level: PRIORITARIA
     priority: 1
     geojson: "areas/cr-prioritaria-buffer-2km.geojson"
-    sources: [firms, goes, gfw, fire_weather]
+    sources: [firms, goes, sentinel3, gfw, fire_weather]
 
   # --- Nivel INTERMEDIO --------------------------------------------------------
   # Todas las ASP de Costa Rica (SINAC 2023, incluye partes marinas). Lo que cae en
@@ -93,7 +93,7 @@ areas:
     priority: 2
     geojson: "areas/cr-asp-sinac-2023.geojson"
     query_geojson: "areas/costa-rica-consulta.geojson"   # GFW: solo tierra firme; se filtra con las ASP
-    sources: [firms, goes, gfw, fire_weather]
+    sources: [firms, goes, sentinel3, gfw, fire_weather]
 
   # --- Nivel BAJO --------------------------------------------------------------
   # Resto del territorio terrestre (incluye islas e Isla del Coco). Nada fuera de
@@ -106,7 +106,7 @@ areas:
     geojson: "areas/cr-limite-terrestre-ign.geojson"
     # Geometría de consulta para GFW (1156 vértices): contiene al límite con >= 300 m de margen.
     query_geojson: "areas/costa-rica-consulta.geojson"
-    sources: [firms, goes, gfw, fire_weather]
+    sources: [firms, goes, sentinel3, gfw, fire_weather]
 
 sources:
   firms:                       # NASA FIRMS – focos activos (incendios)
@@ -135,6 +135,18 @@ sources:
     stale_minutes: 60          # sin barridos nuevos en este tiempo, la fuente se marca «sin datos recientes»
     exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
     # min_confidence y min_frp los fija ajustes.yaml (incendios), igual que para FIRMS.
+
+  sentinel3:                   # Copernicus Sentinel-3 SLSTR – focos con FRP casi en tiempo real (EUMETSAT Data Store)
+    enabled: auto              # se activa si existen los secretos EUMETSAT_CONSUMER_KEY y EUMETSAT_CONSUMER_SECRET
+    consumer_key: "${EUMETSAT_CONSUMER_KEY}"       # claves del API de la cuenta gratuita de EUMETSAT
+    consumer_secret: "${EUMETSAT_CONSUMER_SECRET}" # (https://api.eumetsat.int/api-key)
+    lookback_hours: 24         # gránulos revisados hacia atrás (EUMETSAT los publica en menos de 3 h)
+    max_files_per_run: 40      # tope de gránulos con fuego descargados por ejecución (solo el CSV, unos kB cada uno)
+    time_budget_seconds: 120   # tope de tiempo de descarga por ejecución
+    retention_days: 7          # detecciones guardadas en state/sentinel3.json (el mapa muestra hasta 7 días)
+    stale_minutes: 1080        # sin pasos sobre la región en 18 h, la fuente se marca «sin datos recientes»
+    exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
+    # min_confidence y min_frp los fija ajustes.yaml (incendios), igual que para FIRMS y GOES-19.
 
   glm:                         # NOAA GOES-19 GLM – rayos cerca de los focos (AWS, sin clave). No avisa por sí sola:
     enabled: true              # añade a cada aviso de incendio y a cada foco del mapa los rayos cercanos previos,
