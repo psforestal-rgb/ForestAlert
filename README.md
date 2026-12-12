@@ -103,12 +103,14 @@ Cada ejecución del workflow publica una página en GitHub Pages
     periodo revisado y los días de los próximos `dias_pronostico` en que alguna área llega al
     umbral ALTO o MUY ALTO.
   - Los avisos de riesgo salen con el mismo cálculo que los mensajes. En el mapa aparecen como
-    un marcador ⚠ redondo por punto, del color del peor día. Su ventana muestra cada día con
+    un rombo ⚠ por punto, del color del peor día. Su ventana muestra cada día con
     FFWI, temperatura, humedad, viento, coordenadas CRTM05 y ASP.
   - Si un nivel no envía mensajes de riesgo (`riesgo.avisar_en` o `avisar_niveles`), sus
     avisos se muestran igual, pero con el borde de la tarjeta discontinuo y el marcador
     atenuado.
-  - Se pueden mostrar u ocultar los tipos y ordenar por nivel de prioridad o por fecha.
+  - Se pueden mostrar u ocultar los tipos y ordenar: **incendios primero** (por defecto: luego
+    avisos de riesgo y deforestación, cada tipo por nivel y fecha), por nivel de prioridad o por
+    fecha. La hoja inferior del teléfono resume «🔥 focos · ⚠️ avisos · 🌳 zonas».
     "Ver todas en el mapa" enciende las capas necesarias y encuadra todas las alertas.
   - Se aplica el filtro de niveles de la pestaña *Mapa*.
 - **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
@@ -117,8 +119,21 @@ Cada ejecución del workflow publica una página en GitHub Pages
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
   El **contorno rojo de la zona prioritaria se dibuja siempre por encima de los puntos** (incendios,
   deforestación, riesgo), aunque haya miles; no intercepta toques, así que cada punto bajo la línea se sigue abriendo.
-  Los puntos de **deforestación cambian de tamaño con el zoom** (2 px al ver todo el país, los 6 px de siempre
-  desde el zoom 13) para que miles de píxeles de alerta no tapen el mapa; el área para tocarlos no cambia.
+  Las **formas** distinguen el tipo, no solo el color: **círculo con borde blanco** para los focos de calor,
+  **cuadro** para la deforestación, **rombo ⚠** para los avisos de riesgo y **línea** para los contornos de áreas
+  (todas en la leyenda). La **deforestación se dibuja por zona al alejar**: por debajo del zoom 11, un cuadro por
+  zona en su punto central (más grande cuantos más píxeles); desde el zoom 11, un cuadro por píxel (de 2 a 6 px,
+  6 px desde el zoom 13). Así cientos de zonas no tapan el mapa del país ni los focos; el área para tocar no cambia.
+  Desde el zoom 11, cada foco muestra además un **cuadro punteado con el tamaño nominal del píxel** del sensor
+  (VIIRS 375 m, MODIS y Sentinel-3 1 km, GOES-19 2 km, en el nadir): el fuego puede estar en cualquier parte del cuadro.
+  El contorno de las ASP es verde oscuro en los mapas claros y verde claro sobre las imágenes de satélite.
+- **En el teléfono**: el punto cuya ficha está abierta lleva un **anillo azul y blanco**, y mientras la ficha está
+  abierta se oculta el recuadro del área prioritaria. Ese recuadro queda **plegado en una línea** (área, puntos activos
+  y «⚠️ atrasado» si FIRMS lleva más de 3 h sin datos) y se despliega al tocarlo. El botón de **capas** bajo «Mi
+  ubicación» abre la pestaña *Mapa* (fondo y capas). La **deforestación arranca con los últimos 7 días** mientras no
+  se elija otro periodo en *Mapa* (también «todo»); el periodo elegido se guarda en el teléfono y sale en la leyenda.
+  Quien ya usaba la app en el teléfono ve también los 7 días la primera vez, porque antes no se guardaba si el
+  periodo «todo» era una elección.
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
   deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
@@ -1142,8 +1157,10 @@ análisis de datos, filtros por área/confianza, agrupación, deduplicación, ar
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
 se prueban las reglas de la verificación en el navegador y la navegación con brújula
-(declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX) y el cálculo
-de la reincidencia y de las pasadas en 24 h (frente a un recuento por fuerza bruta); si hay un Postgres local
+(declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX), el cálculo
+de la reincidencia y de las pasadas en 24 h (frente a un recuento por fuerza bruta), las reglas del
+dibujo del mapa y del orden de la lista Activas, y el contraste (WCAG AA) de los colores de texto
+en los temas claro y oscuro; si hay un Postgres local
 accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
 incluidas las de las fotos.
 
@@ -1281,6 +1298,7 @@ site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
+site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píxel del sensor, zonas, orden)
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
 site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
