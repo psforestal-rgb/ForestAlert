@@ -7,7 +7,7 @@
   --accent: #1b6e45;
   --accent-text: #ffffff;
   --chip-ok: #2e7d32;
-  --chip-warn: #b26a00;
+  --chip-warn: #9a5b00; /* texto de aviso: 5,4:1 sobre blanco (el anterior #b26a00 daba 4,2:1) */
   --chip-err: #c62828;
   --chip-off: #78857e;
   --fire: #e8590c;
@@ -34,6 +34,7 @@
     --accent: #4caf7d;
     --accent-text: #0c1410;
     --error-bg: #3b1f1f;
+    --chip-warn: #ffb74d; /* 9,5:1 sobre el panel oscuro */
     --banner-bg: #3a2c12;
     --shadow: 0 1px 3px rgba(0, 0, 0, .5);
     --map-agua: #1c272c;
@@ -144,6 +145,14 @@ legend { font-weight: 600; padding: 0 4px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid rgba(0,0,0,.25); flex: 0 0 auto; }
 .swatch.dot { border-radius: 50%; }
 .swatch.ring { box-shadow: 0 0 0 2px #000; }
+/* Formas de la leyenda iguales a las del mapa: círculo con borde blanco (incendios), cuadro
+   (deforestación), rombo (avisos de riesgo), línea (contornos de áreas) y cuadro punteado (píxel). */
+.swatch.halo { border: 1px solid #3e1f00; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, .3); margin-left: 3px; margin-right: 9px; }
+.swatch.halo.ring { border: 2px solid #000; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, .3); }
+.swatch.sq { border-radius: 0; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
+.swatch.diamond { border-radius: 2px; border: 1px solid #fff; transform: rotate(45deg) scale(.85); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); }
+.swatch.line { background: transparent; border: 2px solid; border-radius: 2px; }
+.swatch.foot { background: transparent; border: 2px dashed; border-radius: 0; }
 .check-list .sub { color: var(--muted); font-size: 12px; margin-left: 4px; }
 label.compact { display: flex; align-items: center; gap: 6px; }
 label.compact select { width: auto; margin: 0; }
@@ -200,10 +209,17 @@ label.compact select { width: auto; margin: 0; }
 .card .type { font-size: 16px; }
 .card.no-notify { border-style: dashed; }
 .risk-pin-wrap { background: transparent !important; border: 0 !important; }
+/* Aviso de riesgo: rombo (cuadro girado) con ⚠, para no confundirlo por la forma con los focos de
+   calor (círculos) ni con la deforestación (cuadros). La zona para tocar es el icono de 44 px. */
 .risk-pin {
-  display: flex; align-items: center; justify-content: center; border-radius: 50%;
-  font-size: 22px; line-height: 1; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .55);
+  display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; margin: 7px;
+  border-radius: 4px; transform: rotate(45deg);
+  color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .55);
   box-sizing: border-box;
+}
+.risk-pin > span {
+  display: block; transform: rotate(-45deg); font-size: 18px; line-height: 1;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .8);
 }
 .empty { color: var(--muted); font-style: italic; padding: 12px 0; }
 .status-list { list-style: none; padding: 0; margin: 0; }
@@ -297,6 +313,16 @@ pre { white-space: pre-wrap; }
   border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline;
   padding: 2px 4px; cursor: pointer;
 }
+/* Teléfono: recuadro plegado en una línea; se despliega al tocarla (app.js, renderPrioBox). */
+.prio-box .pb-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; margin: -6px 0; padding: 0;
+  border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.prio-box .pb-head { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prio-box .pb-chev { flex: 0 0 auto; color: var(--muted); }
+.prio-box .pb-body { padding-top: 8px; }
+.prio-box .pb-body[hidden] { display: none; }
+.layers-btn { border-top: 1px solid #ccc !important; }
 /* Navegando con el mapa a la vista, el aviso de navegación ocupa la parte de arriba. */
 body:has(#nav-chip:not([hidden])) .prio-box { display: none !important; } /* «display: flex» le ganaba a [hidden] */
 .toast {
@@ -433,6 +459,10 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .locate-btn {
     width: 44px !important; height: 44px !important; line-height: 44px !important; font-size: 22px;
   }
+  /* Con la ficha de un punto abierta, el recuadro del área prioritaria tapaba el punto elegido. */
+  body.detail-open .prio-box { display: none !important; }
+  .prio-box { max-width: min(72vw, 300px); }
+  .prio-box .pb-go { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 8px; }
   .leaflet-control-attribution {
     max-width: min(68vw, calc(100vw - 24px));
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v6'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v7'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -46,7 +46,7 @@
     VIIRS_NOAA20_NRT: 'VIIRS NOAA-20',
     VIIRS_NOAA21_NRT: 'VIIRS NOAA-21',
     VIIRS_SNPP_NRT: 'VIIRS Suomi NPP',
-    MODIS_NRT: 'MODIS (Terra/Aqua)',
+    MODIS_NRT: 'MODIS (Aqua)',
     GOES19_FDC: 'GOES-19 ABI (cada 10 min, píxel de 2 km)',
     S3_SLSTR_FRP: 'Sentinel-3 SLSTR (píxel de 1 km)',
   };
@@ -161,13 +161,17 @@
   const defaultPrefs = {
     tab: 'activas',
     actTypes: { fire: true, defo: true, risk: true },
-    actSort: 'nivel',
+    actSort: 'tipo', // 'tipo' (incendios primero), 'nivel' o 'reciente'
+    actSortElegido: false, // true en cuanto la persona elige el orden
     base: 'osm',
     capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true, rayos: false, lluvia: false },
     firePeriod: null, // horas; null = todo el periodo del mapa
     fireConf: null, // null = el de los ajustes
     fireFrp: 0,
     defoPeriod: null, // días; null = todo
+    // true en cuanto la persona elige un periodo de deforestación. Mientras no lo haga, el teléfono
+    // arranca con los últimos PHONE_DEFO_DAYS días (ver abajo).
+    defoPeriodElegido: false,
     defoFire: '', // '' todas; 'si' solo con foco de calor previo cerca; 'no' solo sin él
     levels: { PRIORITARIA: true, INTERMEDIA: true, BAJA: true },
     riskDay: 0,
@@ -178,8 +182,11 @@
     defoSort: 'reciente',
     panelHidden: false,
     reincM: 200, // radio de la reincidencia de focos de calor, en metros (Ajustes)
+    prioBoxOpen: false, // teléfono: recuadro del área prioritaria desplegado
   };
-  const prefs = Object.assign({}, defaultPrefs, storage.get(PREFS_KEY) || {});
+  const M = window.ForestAlertMapa; // site/mapa.js
+  const storedPrefs = storage.get(PREFS_KEY);
+  const prefs = Object.assign({}, defaultPrefs, storedPrefs || {});
   prefs.capas = Object.assign({}, defaultPrefs.capas, prefs.capas || {});
   prefs.levels = Object.assign({}, defaultPrefs.levels, prefs.levels || {});
   prefs.actTypes = Object.assign({}, defaultPrefs.actTypes, prefs.actTypes || {});
@@ -187,6 +194,14 @@
   const PHONE_QUERY = '(max-width: 860px)';
   const phoneMql = window.matchMedia(PHONE_QUERY);
   const isPhone = () => phoneMql.matches;
+  // En el teléfono, con todo el periodo de deforestación (cientos de zonas) el mapa del país queda
+  // cubierto de morado y tapa los focos de calor. Si la persona nunca eligió un periodo, se arranca
+  // con la última semana; lo puede cambiar en Mapa > Deforestación: periodo, y desde ese momento
+  // se respeta su elección (también «todo»). Quien ya usaba la app en el teléfono antes de este
+  // cambio ve también la última semana la primera vez, porque no se guardaba si había elegido.
+  // El orden de la lista Activas pasa a «incendios primero» de la misma forma (mapa.js).
+  const PHONE_DEFO_DAYS = 7;
+  M.applyStartPrefs(prefs, storedPrefs, isPhone(), PHONE_DEFO_DAYS);
   let sheetSnap = 'collapsed';
   const HIT_RADIUS = 22;
 
@@ -245,7 +260,13 @@
   };
   const areaName = (areaId) => (areaById[areaId] ? areaById[areaId].nombre : areaId || '');
   const confList = (cs) => (cs && cs.length ? cs.map((c) => CONF_ES[c] || c).join('/') : 's/d');
-  const product = (p) => PRODUCTS[p] || p || 's/d';
+  // Terra dejó de dar datos MODIS el 1 de diciembre de 2026 y desde entonces el producto MODIS de
+  // FIRMS es solo de Aqua. FIRMS no dice cuál de los dos vio una detección anterior a esa fecha:
+  // con la fecha de la detección (texto ISO), antes de ese día se escribe «Terra o Aqua».
+  const product = (p, fecha) => {
+    if (p === 'MODIS_NRT') return M.modisLabel(typeof fecha === 'string' && fecha ? localDate(fecha) : '');
+    return PRODUCTS[p] || p || 's/d';
+  };
 
   // Distancia en línea recta (km) y rumbo (grados) entre dos puntos.
   function distanceKm(lat1, lon1, lat2, lon2) {
@@ -280,6 +301,30 @@
   // indican (ubicación, «Cerca de mí», navegación): Leaflet crearía otro lienzo encima que,
   // aunque quede vacío, se queda con los toques y los puntos del mapa dejan de abrirse.
   const renderer = L.canvas({ padding: 0.3, tolerance: 5 });
+  // Marcador cuadrado: igual que L.circleMarker (radio en px = media arista), pero dibujado como
+  // cuadro. Se usa para la deforestación, para que no se confunda por la forma con los focos de
+  // calor (círculos) ni con los avisos de riesgo (rombos con ⚠).
+  L.Canvas.include({
+    _updateSquare(layer) {
+      if (!this._drawing || layer._empty()) return;
+      const p = layer._point;
+      const r = Math.max(Math.round(layer._radius), 1);
+      const ctx = this._ctx;
+      ctx.beginPath();
+      ctx.rect(p.x - r, p.y - r, r * 2, r * 2);
+      this._fillStroke(ctx, layer);
+    },
+  });
+  L.SVG.include({
+    _updateSquare(layer) {
+      const p = layer._point;
+      const r = Math.max(Math.round(layer._radius), 1);
+      this._setPath(layer, layer._empty() ? 'M0 0' : `M${p.x - r},${p.y - r}h${2 * r}v${2 * r}h${-2 * r}z`);
+    },
+  });
+  const SquareMarker = L.CircleMarker.extend({
+    _updatePath() { this._renderer._updateSquare(this); },
+  });
   const map = L.map('map', { preferCanvas: true, renderer, zoomSnap: 0.5, worldCopyJump: true });
   // Nombres del mapa satelital: encima del fondo y debajo de los datos, sin capturar clics.
   map.createPane('labels');
@@ -416,9 +461,18 @@
     p.then((v) => { if (!v) delete gibsChoices[key]; }); // si no hubo nada, se reintenta la próxima vez
     return p;
   }
+  // Contorno de las áreas silvestres protegidas: verde oscuro sobre los mapas claros; sobre las
+  // imágenes de satélite ese verde casi no se veía sobre el bosque, así que allí va verde claro.
+  const SAT_BASES = new Set(['sat', 'satlabels', 'nasa']);
+  function aspStyle() {
+    return SAT_BASES.has(prefs.base)
+      ? { color: '#b9f6ca', weight: 1.5, fillColor: '#43a047', fillOpacity: 0.12 }
+      : { color: '#2e7d32', weight: 1.5, fillColor: '#43a047', fillOpacity: 0.1 };
+  }
   function setBase(key) {
     if (!BASEMAPS[key]) key = 'osm';
     prefs.base = key;
+    groups.asp.eachLayer((l) => { if (typeof l.setStyle === 'function') l.setStyle(aspStyle()); });
     const token = ++baseToken;
     if (baseLayer) map.removeLayer(baseLayer);
     if (labelsLayer) map.removeLayer(labelsLayer);
@@ -756,7 +810,7 @@
     return `<h4>🔥 Foco de calor (${esc(fireOrigin(p.producto))})</h4>
       <p><b>${esc(fmtDateTime(p.fecha))}</b> · ${esc(ago(p.fecha))}</p>
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
-      <p>${esc(product(p.producto))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
+      <p>${esc(product(p.producto, p.fecha))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
       <p>Confianza: ${esc(CONF_ES[p.conf] || p.conf || 's/d')} · FRP: ${esc(num(p.frp))} MW</p>
       <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
       <p>CRTM05: ${esc(crtm(p.crtm05))}<br>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
@@ -776,7 +830,7 @@
       kind: 'fire', lat: p.lat, lon: p.lon, when: p.fecha, productos: p.producto ? [p.producto] : [],
       titulo: `Foco de calor (${fireOrigin(p.producto)})`,
       lugar: (f && f.asp) || areaName(p.area),
-      detalle: `${fmtDateTime(p.fecha)} · ${product(p.producto)} · FRP ${num(p.frp)} MW · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`,
+      detalle: `${fmtDateTime(p.fecha)} · ${product(p.producto, p.fecha)} · FRP ${num(p.frp)} MW · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`,
       crtm: p.crtm05 ? crtm(p.crtm05) : '',
     };
   }
@@ -855,7 +909,7 @@
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>Última: <b>${esc(fmtDateTime(f.ultima))}</b> (${esc(ago(f.ultima))})</p>
       <p>FRP máx.: ${esc(num(f.frp_max))} MW · conf. ${esc(confList(f.conf))}</p>
-      <p>${esc((f.productos || []).map(product).join(', '))}</p>
+      <p>${esc((f.productos || []).map((x) => product(x, f.primera || f.ultima)).join(', '))}</p>
       ${f.rayos ? `<p>⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
       ${f.lluvia ? `<p>🌧️ ${esc(lluviaText(f.lluvia))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
@@ -865,7 +919,42 @@
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</p>`;
   }
+  // Radio del punto de un foco de calor: crece con la potencia (FRP) y nunca baja de 8 px, para
+  // que se vea en el teléfono aunque sea pequeño o de baja potencia.
+  const FIRE_MIN_RADIUS = 8;
+  const fireRadius = (p) => Math.max(FIRE_MIN_RADIUS, 5 + Math.min(8, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5));
+  // Halo blanco alrededor de cada foco: separa el punto del fondo (el amarillo «más de 48 h» casi
+  // no contrasta con la tierra del mapa claro, y el rojo con el bosque de la imagen satelital).
+  const FIRE_HALO = 3;
+  // Tamaño nominal del píxel de cada sensor (en el nadir; al borde de la pasada es mayor). Desde
+  // FOOTPRINT_ZOOM se dibuja como un cuadro punteado alrededor del foco: el fuego puede estar en
+  // cualquier parte del píxel, no justo en el punto. Sin producto conocido no se dibuja.
+  const FOOTPRINT_ZOOM = 11;
+  let fireFootprints = [];
+  function applyFootprintZoom() {
+    const on = map.getZoom() >= FOOTPRINT_ZOOM;
+    for (const f of fireFootprints) {
+      if ((f.options.opacity > 0) !== on) f.setStyle({ opacity: on ? 0.9 : 0, fillOpacity: on ? 0.1 : 0 });
+    }
+  }
+  map.on('zoomend', applyFootprintZoom);
+  function drawFootprint(group, p, opt) {
+    const size = M.footprintMeters(p.producto);
+    if (!size) return;
+    fireFootprints.push(L.rectangle(L.latLng(p.lat, p.lon).toBounds(size), {
+      renderer, interactive: false, bubblingMouseEvents: false, color: opt.fillColor, weight: 2,
+      dashArray: '4 4', fillColor: opt.fillColor, opacity: 0, fillOpacity: 0,
+    }).addTo(group));
+  }
+  function drawFire(group, p, opt) {
+    L.circleMarker([p.lat, p.lon], {
+      renderer, interactive: false, bubblingMouseEvents: false, radius: opt.radius + (opt.weight || 1) / 2 + FIRE_HALO,
+      stroke: false, fillColor: '#ffffff', fillOpacity: 0.95,
+    }).addTo(group);
+    addPointAlert(group, [p.lat, p.lon], opt, () => firePopup(p));
+  }
   function renderFires() {
+    fireFootprints = [];
     groups.incendios.clearLayers();
     groups.falsas_alarmas.clearLayers();
     groups.otros_fuegos.clearLayers();
@@ -875,6 +964,7 @@
     if (inc) {
       // Primero los más antiguos para que los recientes queden encima.
       const pts = inc.puntos.filter(firePass).sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
+      const toDraw = [];
       const v = verifyApi();
       if (v) { try { v.notePoints(pts); } catch (err) { /* el mapa sigue */ } }
       for (const p of pts) {
@@ -891,10 +981,10 @@
           n += 1;
           shown[p.foco] = (shown[p.foco] || 0) + 1;
         }
-        const r = Math.max(6, 4 + Math.min(8, Math.sqrt(Math.max(0, p.frp || 0)) / 1.5));
+        const r = fireRadius(p);
         const recent = isRecent(p);
         const opt = {
-          radius: r, color: recent ? '#000000' : '#3e1f00', weight: recent ? 3 : 1,
+          radius: r, color: recent ? '#000000' : '#3e1f00', weight: recent ? 3 : 1.5,
           fillColor: fireColor(p), fillOpacity: 0.92,
         };
         if (v && id) {
@@ -905,8 +995,13 @@
         }
         const group = bucket === 'falsa' ? groups.falsas_alarmas
           : bucket === 'otro' ? groups.otros_fuegos : groups.incendios;
-        addPointAlert(group, [p.lat, p.lon], opt, () => firePopup(p));
+        toDraw.push([group, p, opt]);
       }
+      // Primero todos los cuadros del píxel y luego los puntos, para que ningún cuadro quede
+      // encima del punto de otro foco cercano.
+      for (const [group, p, opt] of toDraw) drawFootprint(group, p, opt);
+      for (const [group, p, opt] of toDraw) drawFire(group, p, opt);
+      applyFootprintZoom();
     }
     $('#n-incendios').textContent = inc ? String(Object.keys(shown).length) : '';
     renderFireList(shown, n);
@@ -996,58 +1091,96 @@
       <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>
       ${z.fuego ? '<p class="hint">Un foco de calor cercano no prueba que el fuego causara la alerta (puede ser una quema vecina), y su ausencia no la descarta (nubes, humo o un fuego que el satélite no vio).</p>' : ''}`;
   }
-  // Tamaño de los puntos de deforestación según el zoom. Con miles de píxeles de alerta, un
-  // círculo fijo de 6 px tapa el mapa entero al alejar (y a los incendios y al contorno que
-  // hay debajo). Pequeño al alejar, el tamaño de siempre desde el zoom 13. El área para tocar
+  // Tamaño de los cuadros de cada píxel de deforestación según el zoom (solo se dibujan píxel a
+  // píxel desde DEFO_ZONE_ZOOM): el tamaño de siempre desde el zoom 13. El área para tocar
   // (HIT_RADIUS) no cambia, así que cada punto se sigue abriendo igual.
   function defoDotStyle(zoom) {
     const z = Number.isFinite(zoom) ? zoom : 8;
     return { radius: Math.max(2, Math.min(6, Math.round((z - 7) * 2) / 2)), weight: z < 11 ? 0.5 : 1 };
   }
+  // Al alejar, cientos de zonas con miles de píxeles tapaban el mapa del país (y los focos de
+  // calor). Por debajo de este zoom se dibuja un solo cuadro por zona, en su punto central y con
+  // un tamaño según los píxeles que pasan los filtros; al tocarlo se abre la ficha de la zona.
+  // Desde este zoom (el mismo al que acerca el mapa al tocar un punto) se ve cada píxel.
+  // El zoom (M.DEFO_ZONE_ZOOM) y el tamaño de cada cuadro de zona están en mapa.js.
+  const { defoModeFor, defoZoneRadius } = M;
+  // Borde de los cuadros de deforestación: naranja si hubo un foco de calor previo cerca; si no,
+  // blanco, para que el morado se distinga sobre el bosque oscuro de la imagen satelital.
+  const DEFO_EDGE = '#ffffff';
   let defoDots = [];
+  let defoMode = null;
+  let defoShownPts = []; // píxeles que pasan los filtros
+  let defoShownZones = {}; // id de zona -> píxeles que pasan los filtros
   function applyDefoZoom() {
-    if (!defoDots.length) return;
+    if (defoModeFor(map.getZoom()) !== defoMode) { drawDefo(); return; }
+    if (defoMode !== 'pixel' || !defoDots.length) return;
     const st = defoDotStyle(map.getZoom());
     if (defoDots[0].options.radius === st.radius && defoDots[0].options.weight === st.weight) return;
     for (const d of defoDots) d.setStyle(st);
   }
   map.on('zoomend', applyDefoZoom);
   function renderDefo() {
-    groups.deforestacion.clearLayers();
-    defoDots = [];
-    const dotStyle = defoDotStyle(map.getZoom());
     const de = DATA ? DATA.deforestacion : null;
     const shown = {};
-    let n = 0;
+    const pts = [];
     if (de) {
       for (const p of de.puntos) {
         if (!defoPass(p)) continue;
-        n += 1;
+        pts.push(p);
         shown[p.zona] = (shown[p.zona] || 0) + 1;
-        const recent = daysAgo(p.fecha) <= 7;
-        defoDots.push(addPointAlert(groups.deforestacion, [p.lat, p.lon], {
-          radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : '#2a0636', weight: dotStyle.weight,
-          fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
-        }, () => {
-          const z = zonaById[p.zona];
-          return `<h4>🌳 Alerta de deforestación</h4>
-            <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
-            <p>${esc(p.fuente)}</p>
-            ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
-            <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
-            <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
-            ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
-            <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
-            ${navButtonsFor({
-              kind: 'defo', lat: p.lat, lon: p.lon, when: p.fecha, productos: [],
-              titulo: 'Alerta de deforestación (píxel)', lugar: (z && z.asp) || areaName(p.area),
-              detalle: `Detección: ${fmtDay(p.fecha)} · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`, crtm: '',
-            })}</p>`;
-        }));
       }
     }
+    defoShownPts = pts;
+    defoShownZones = shown;
+    drawDefo();
     $('#n-deforestacion').textContent = de ? String(Object.keys(shown).length) : '';
-    renderDefoList(shown, n);
+    renderDefoList(shown, pts.length);
+  }
+  function drawDefo() {
+    groups.deforestacion.clearLayers();
+    defoDots = [];
+    defoMode = defoModeFor(map.getZoom());
+    if (defoMode === 'zona') {
+      // Primero las zonas grandes, para que las pequeñas queden encima y se puedan tocar.
+      const zonas = Object.keys(defoShownZones).map((id) => zonaById[id]).filter(Boolean)
+        .sort((a, b) => defoShownZones[b.id] - defoShownZones[a.id]);
+      for (const z of zonas) {
+        const nPix = defoShownZones[z.id];
+        const recent = z.ultima && daysAgo(z.ultima) <= 7;
+        defoDots.push(addPointAlert(groups.deforestacion, [z.lat, z.lon], {
+          radius: defoZoneRadius(nPix), color: z.fuego ? PRIOR_FIRE_COLOR : DEFO_EDGE, weight: z.fuego ? 2.5 : 1.5,
+          fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
+        }, () => zonaPopup(z, nPix), 'square'));
+      }
+      // Píxeles sin zona conocida (no debería pasar): se dibujan solos para no perderlos.
+      for (const p of defoShownPts) if (!zonaById[p.zona]) defoDots.push(drawDefoPixel(p, defoDotStyle(map.getZoom())));
+      return;
+    }
+    const dotStyle = defoDotStyle(map.getZoom());
+    for (const p of defoShownPts) defoDots.push(drawDefoPixel(p, dotStyle));
+  }
+  function drawDefoPixel(p, dotStyle) {
+    const recent = daysAgo(p.fecha) <= 7;
+    return addPointAlert(groups.deforestacion, [p.lat, p.lon], {
+      radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : DEFO_EDGE,
+      weight: hasPriorFire(p) ? dotStyle.weight + 1 : dotStyle.weight,
+      fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
+    }, () => {
+      const z = zonaById[p.zona];
+      return `<h4>🌳 Alerta de deforestación</h4>
+        <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
+        <p>${esc(p.fuente)}</p>
+        ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
+        <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
+        <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
+        ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
+        <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
+        ${navButtonsFor({
+          kind: 'defo', lat: p.lat, lon: p.lon, when: p.fecha, productos: [],
+          titulo: 'Alerta de deforestación (píxel)', lugar: (z && z.asp) || areaName(p.area),
+          detalle: `Detección: ${fmtDay(p.fecha)} · conf. ${CONF_ES[p.conf] || p.conf || 's/d'}`, crtm: '',
+        })}</p>`;
+    }, 'square');
   }
   function renderDefoList(shown, nPoints) {
     const list = $('#defo-list');
@@ -1395,7 +1528,8 @@
       const worst = Math.max(...list.map((a) => riskClass(a.ffwi)));
       const icon = L.divIcon({
         className: 'risk-pin-wrap', iconSize: [44, 44], iconAnchor: [22, 22],
-        html: `<div class="risk-pin" style="width:44px;height:44px;background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}">⚠</div>`,
+        // Rombo (no círculo como los focos ni cuadro como la deforestación) con ⚠.
+        html: `<div class="risk-pin" style="background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}"><span>⚠</span></div>`,
       });
       const pin = L.marker([list[0].lat, list[0].lon], { icon, keyboard: true, title: 'Aviso de riesgo', zIndexOffset: 500 });
       bindAlert(pin, () => riskAlertPopup(list));
@@ -1473,7 +1607,7 @@
     $('#act-summary').textContent = histDay
       ? `Día pasado (${fmtDay(histDay, true)}): ${cnt(counts.fire, 'foco', 'focos')} que ${counts.fire === 1 ? 'cumple' : 'cumplen'} los criterios de aviso.`
       : total
-        ? `${cnt(total, 'alerta activa', 'alertas activas')}: ${cnt(counts.fire, 'incendio', 'incendios')}, ${cnt(counts.defo, 'zona', 'zonas')} de deforestación, ${cnt(counts.risk, 'aviso', 'avisos')} de riesgo.`
+        ? `${cnt(counts.fire, 'foco de incendio', 'focos de incendio')}, ${cnt(counts.risk, 'aviso', 'avisos')} de riesgo y ${cnt(counts.defo, 'zona', 'zonas')} de deforestación (${cnt(total, 'alerta activa', 'alertas activas')}).`
         : 'No hay alertas activas.';
     const aj = DATA.ajustes;
     if (histDay) {
@@ -1492,14 +1626,9 @@
         ? ' Los focos verificados como falsa alarma u otro fuego no salen en esta lista: están en sus propias capas, apagadas hasta que se enciendan en Mapa.'
         : '');
 
-    const typeOrder = { fire: 0, risk: 1, defo: 2 };
+    // Por defecto, los incendios primero (mapa.js: compareActive).
     const shown = activeItems.filter((it) => prefs.actTypes[it.type] !== false);
-    if (prefs.actSort === 'reciente') shown.sort((a, b) => (b.t || 0) - (a.t || 0));
-    else {
-      // Por nivel y tipo; los avisos de riesgo, del día más próximo al más lejano.
-      shown.sort((a, b) => a.prio - b.prio || typeOrder[a.type] - typeOrder[b.type] ||
-        (a.type === 'risk' ? (a.t || 0) - (b.t || 0) : (b.t || 0) - (a.t || 0)));
-    }
+    shown.sort(M.compareActive(prefs.actSort));
     if (!shown.length) {
       list.innerHTML = `<li class="empty">${total ? 'Ningún tipo seleccionado tiene alertas.' : 'No hay alertas activas con los ajustes actuales.'}</li>`;
       return;
@@ -1511,7 +1640,7 @@
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
         <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a>
         ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''} ${it.nav ? navButtons(it.nav) : ''}</div>`;
-      li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13));
+      li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13, it.type === 'risk' ? 27 : undefined));
       bindVerifyButton(li);
       bindShare(li);
       bindNav(li);
@@ -2159,7 +2288,7 @@
     if (ASP_GEO) {
       L.geoJSON(ASP_GEO, {
         renderer,
-        style: { color: '#2e7d32', weight: 1, fillColor: '#43a047', fillOpacity: 0.1 },
+        style: aspStyle,
         onEachFeature: (f, layer) => layer.bindTooltip(esc(f.properties.nombre), { sticky: true }),
       }).addTo(groups.asp);
     }
@@ -2194,8 +2323,8 @@
     const sameAsAsp = AREAS_GEO ? AREAS_GEO.features.filter((f) => !f.geometry).map((f) => f.properties.nivel || f.properties.id) : [];
     const items = [
       ['incendios', 'Incendios (FIRMS y GOES-19)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
-      ['deforestacion', 'Deforestación (GFW)', `<span class="swatch dot" style="background:${DEFO_COLOR}"></span>`],
-      ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', '<span class="swatch dot" style="background:#c62828"></span>'],
+      ['deforestacion', 'Deforestación (GFW)', `<span class="swatch sq" style="background:${DEFO_COLOR}"></span>`],
+      ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', `<span class="swatch diamond" style="background:${RISK_COLORS[2]}"></span>`],
       ['riesgo', 'Riesgo por punto (índice elegido en la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
     ];
     if (DATA && DATA.rayos) {
@@ -2243,9 +2372,11 @@
         parts.push(`<b>Incendios · ${esc(fmtDay(histDay, true))}</b><div><span class="swatch dot" style="background:${HIST_FIRE_COLOR}"></span>detección del día</div>`);
       } else {
         parts.push('<b>Incendios · antigüedad</b>' + FIRE_AGE.map((a, i) =>
-          `<div><span class="swatch dot${i === 0 ? ' ring' : ''}" style="background:${a.color}"></span>${esc(a.label)}${i === 0 ? ' (borde grueso)' : ''}</div>`).join(''));
+          `<div><span class="swatch dot halo${i === 0 ? ' ring' : ''}" style="background:${a.color}"></span>${esc(a.label)}${i === 0 ? ' (borde grueso)' : ''}</div>`).join(''));
       }
-      parts.push('<div class="hint">Tamaño según FRP (potencia)</div>');
+      parts.push('<div class="hint">Círculo con borde blanco · tamaño según FRP (potencia)</div>');
+      parts.push(`<div><span class="swatch foot" style="border-color:${FIRE_AGE[1].color}"></span>al acercar: píxel del sensor</div>`
+        + '<div class="hint">Tamaño nominal: VIIRS 375 m, MODIS y Sentinel-3 1 km, GOES-19 2 km. El fuego puede estar en cualquier parte del cuadro.</div>');
     }
     if (verifyApi() && prefs.capas.incendios) parts.push(window.ForestAlertVerify.legendHtml());
     if (verifyApi() && prefs.capas.falsas_alarmas) {
@@ -2255,13 +2386,31 @@
       parts.push('<b>Otros fuegos</b><div><span class="swatch dot" style="background:#8d6e63"></span>quemas que no son incendio forestal</div>');
     }
     if (prefs.capas.deforestacion) {
-      parts.push(`<b>Deforestación</b><div><span class="swatch dot" style="background:${DEFO_RECENT_COLOR}"></span>últimos 7 días</div>
-        <div><span class="swatch dot" style="background:${DEFO_COLOR}"></span>anteriores</div>`);
+      const de = DATA && DATA.deforestacion;
+      const cruce = de && de.cruce_fuego && de.cruce_fuego.activo;
+      parts.push(`<b>Deforestación${prefs.defoPeriod ? ` · últimos ${prefs.defoPeriod} días` : ''}</b>`
+        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>últimos 7 días</div>`
+        + `<div><span class="swatch sq" style="background:${DEFO_COLOR}"></span>anteriores</div>`
+        + (cruce ? `<div><span class="swatch sq" style="background:${DEFO_COLOR};border:2px solid ${PRIOR_FIRE_COLOR}"></span>con foco de calor previo cerca</div>` : '')
+        + `<div class="hint">Cuadro: al alejar, uno por zona (más grande, más píxeles); desde el zoom ${M.DEFO_ZONE_ZOOM}, uno por píxel. El periodo se cambia en Mapa.</div>`);
     }
     if (prefs.capas.alertas_riesgo && riskLevels.length) {
       parts.push('<b>Avisos de riesgo</b>' + riskLevels.slice().reverse().map(([name], i) =>
-        `<div><span class="swatch dot" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
+        `<div><span class="swatch diamond" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
     }
+    // Contornos de las áreas encendidas (antes no salían en la leyenda y se confundían con focos).
+    const areaRows = [];
+    for (const key of areaKeys.slice().reverse()) {
+      if (!prefs.capas[key] || !AREAS_GEO) continue;
+      const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
+      if (!f) continue;
+      const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
+      areaRows.push(`<div><span class="swatch line" style="border-color:${st.color}"></span>${esc(f.properties.nivel ? `nivel ${f.properties.nivel.toLowerCase()}` : f.properties.nombre)}</div>`);
+    }
+    if (prefs.capas.asp && ASP_GEO) {
+      areaRows.push(`<div><span class="swatch line" style="border-color:${aspStyle().color};background:rgba(67,160,71,.25)"></span>áreas silvestres protegidas</div>`);
+    }
+    if (areaRows.length) parts.push('<b>Áreas (contorno)</b>' + areaRows.join(''));
     if (prefs.capas.rayos) {
       const ray = DATA && DATA.rayos;
       parts.push(`<b>Rayos (GOES-19 GLM)</b><div><span class="swatch dot" style="background:${RAYO_COLOR}"></span>`
@@ -2424,7 +2573,28 @@
         lines.push(`<div class="pb-stale">⚠️ FIRMS falló en la consulta de ${esc(fmtWhen(live.generado))}</div>`);
       }
     }
-    el.innerHTML = lines.join('');
+    if (compact && lines.length) {
+      // En el teléfono el recuadro ocupaba un tercio de lo alto del mapa: queda plegado en una
+      // línea (área, puntos activos y aviso si los datos están atrasados) y se despliega al tocar.
+      const firmsAt = firms.ultimo_ok !== undefined ? firms.ultimo_ok : (firms.estado === 'error' ? null : live.generado);
+      const late = firms.estado !== 'desactivada'
+        && (firms.estado === 'error' || !firmsAt || hoursAgo(firmsAt) > STALE_HOURS);
+      const head = [sum ? esc(sum.titulo) : 'Estado de los datos'];
+      if (sum) head.push(`🔥 ${esc(String(sum.n))}`);
+      if (late) head.push('<span class="pb-stale">⚠️ atrasado</span>');
+      const open = !!prefs.prioBoxOpen;
+      // El texto del botón (área, puntos activos, aviso) es su nombre; aria-expanded dice si está abierto.
+      el.innerHTML = `<button type="button" class="pb-toggle" aria-expanded="${open}" aria-controls="pb-body">`
+        + `<span class="pb-head">${head.join(' · ')}</span><span class="pb-chev" aria-hidden="true">${open ? '▴' : '▾'}</span></button>`
+        + `<div id="pb-body" class="pb-body"${open ? '' : ' hidden'}>${lines.join('')}</div>`;
+      el.querySelector('.pb-toggle').addEventListener('click', () => {
+        prefs.prioBoxOpen = !prefs.prioBoxOpen;
+        savePrefs();
+        renderPrioBox();
+      });
+    } else {
+      el.innerHTML = lines.join('');
+    }
     const days = (sum && sum.dias) || 0;
     el.title = title ? `${title}. Activos: con la confianza y la potencia mínimas de los ajustes, `
       + `${days === 1 ? 'en el último día' : `en los últimos ${days} días`} del mapa.` : '';
@@ -2441,6 +2611,29 @@
     bindGo('[data-pb-near]', sum && sum.cercano && sum.cercano.p);
   }
 
+  // Anillo del punto elegido: marca en el mapa cuál es el punto cuya ficha está abierta (en el
+  // teléfono la ficha tapa media pantalla y hay puntos muy juntos). Blanco ancho debajo y azul
+  // oscuro encima, para que se vea sobre el mapa claro y sobre la imagen satelital. No se toca:
+  // los toques siguen llegando a los puntos de debajo.
+  const SEL_RING_RADIUS = 20; // por fuera del foco más grande (radio 13 + halo)
+  let selRing = null;
+  function markSelected(ll, radius) {
+    clearSelected();
+    if (!ll) return;
+    const base = { renderer, radius: radius || SEL_RING_RADIUS, fill: false, interactive: false, bubblingMouseEvents: false };
+    selRing = L.layerGroup([
+      L.circleMarker(ll, Object.assign({}, base, { color: '#ffffff', weight: 7, opacity: 0.95 })),
+      L.circleMarker(ll, Object.assign({}, base, { color: '#0d47a1', weight: 3.5, opacity: 1 })),
+    ]).addTo(map);
+  }
+  function clearSelected() {
+    if (selRing) { map.removeLayer(selRing); selRing = null; }
+  }
+  map.on('popupclose', clearSelected);
+  // Solo los puntos (focos, deforestación, avisos) llevan anillo; las celdas de lluvia no.
+  const layerCenter = (layer) => (typeof layer.getLatLng === 'function' ? layer.getLatLng() : null);
+  // El rombo de un aviso de riesgo mide unos 42 px: el anillo va por fuera.
+  const ringRadiusOf = (layer) => (layer instanceof L.Marker ? 27 : SEL_RING_RADIUS);
   function bindAlert(layer, contentFn) {
     if (isPhone()) {
       layer.on('click', (ev) => {
@@ -2451,17 +2644,23 @@
           L.DomEvent.stop(ev.originalEvent);
         }
         openDetail(contentFn());
-        const ll = ev.latlng || (typeof layer.getLatLng === 'function' ? layer.getLatLng() : null);
+        // El centro del punto (no el sitio exacto del toque, que puede estar a 22 px).
+        const center = layerCenter(layer);
+        const ll = center || ev.latlng;
         if (!ll) return;
+        if (center) markSelected(center, ringRadiusOf(layer));
         if (map.getZoom() < 11) map.flyTo(ll, 11, { duration: 0.6 });
         scheduleNudge(ll);
       });
     } else {
       layer.bindPopup(() => contentFn(), { maxWidth: 320, autoPanPadding: [20, 20] });
+      layer.on('popupopen', () => markSelected(layerCenter(layer), ringRadiusOf(layer)));
     }
   }
-  function addPointAlert(group, latlng, style, contentFn) {
-    const dot = L.circleMarker(latlng, Object.assign({
+  // shape: 'square' para la deforestación; si no, círculo.
+  function addPointAlert(group, latlng, style, contentFn, shape) {
+    const Marker = shape === 'square' ? SquareMarker : L.CircleMarker;
+    const dot = new Marker(latlng, Object.assign({
       renderer, interactive: false, bubblingMouseEvents: false,
     }, style)).addTo(group);
     const hit = L.circleMarker(latlng, {
@@ -2560,11 +2759,12 @@
       const n = DATA ? DATA.incendios.focos.length : 0;
       text = `📅 ${fmtDay(histDay)} · ${n} ${n === 1 ? 'foco' : 'focos'}`;
     } else if (total === 0) text = 'Sin alertas';
+    else if (counts) text = M.sheetSummary(counts); // incendios primero: «🔥 3 focos · 🌳 865 zonas»
     else if (typeof total === 'number') text = total === 1 ? '1 alerta' : `${total} alertas`;
     el.textContent = text;
     if (!btn) return;
-    const detail = counts
-      ? `${text}: ${counts.fire} incendios, ${counts.defo} deforestación, ${counts.risk} riesgo. `
+    const detail = counts && !histDay && total
+      ? `${counts.fire} focos de incendio, ${counts.risk} avisos de riesgo y ${counts.defo} zonas de deforestación. `
       : `${text}. `;
     btn.setAttribute('aria-label', detail + (sheetSnap === 'collapsed' ? 'Mostrar la lista' : 'Ocultar la lista'));
   }
@@ -2608,6 +2808,8 @@
     if (!detail || detail.hidden) return;
     detail.hidden = true;
     $('#detail-body').innerHTML = '';
+    document.body.classList.remove('detail-open');
+    clearSelected();
   }
   function bindVerifyRoot(root) {
     if (!root) return;
@@ -2629,6 +2831,9 @@
     const detail = $('#detail');
     detail.hidden = false;
     detail.scrollTop = 0;
+    // Con la ficha abierta se oculta el recuadro del área prioritaria (style.css), que si no tapa
+    // la parte de arriba del mapa justo donde queda el punto elegido.
+    document.body.classList.add('detail-open');
     if (sheetSnap !== 'half') setSheet('half');
   }
   function closeMenu() {
@@ -2709,17 +2914,20 @@
     });
   }
 
-  function flyTo(lat, lon, html, zoom) {
+  // ringRadius: radio del anillo del punto elegido (más grande para el rombo de un aviso de riesgo).
+  function flyTo(lat, lon, html, zoom, ringRadius) {
     const ll = L.latLng(lat, lon);
     const z = Math.max(map.getZoom(), zoom || 13);
     if (isPhone()) {
       openDetail(html);
+      markSelected(ll, ringRadius);
       map.flyTo(ll, z, { duration: 0.7 });
       scheduleNudge(ll);
       return;
     }
     map.flyTo(ll, z, { duration: 0.8 });
     L.popup({ maxWidth: 320, autoPanPadding: [20, 20] }).setLatLng(ll).setContent(html).openOn(map);
+    markSelected(ll, ringRadius);
   }
 
   // ------------------------------------------------------ instalar la app
@@ -3069,11 +3277,19 @@
       e.target.value = prefs.fireFrp;
       savePrefs(); renderFires();
     });
-    $('#f-defo-period').addEventListener('change', (e) => { prefs.defoPeriod = Number(e.target.value) || null; savePrefs(); renderDefo(); });
+    $('#f-defo-period').addEventListener('change', (e) => {
+      prefs.defoPeriod = Number(e.target.value) || null;
+      prefs.defoPeriodElegido = true;
+      savePrefs(); renderDefo(); renderLegend();
+    });
     $('#f-defo-fire').addEventListener('change', (e) => { prefs.defoFire = e.target.value; savePrefs(); renderDefo(); });
     $('#fires-sort').addEventListener('change', (e) => { prefs.firesSort = e.target.value; savePrefs(); renderFires(); });
     $('#act-sort').value = prefs.actSort;
-    $('#act-sort').addEventListener('change', (e) => { prefs.actSort = e.target.value; savePrefs(); renderActive(); });
+    $('#act-sort').addEventListener('change', (e) => {
+      prefs.actSort = e.target.value;
+      prefs.actSortElegido = true;
+      savePrefs(); renderActive();
+    });
     for (const box of $$('#act-types input')) {
       box.checked = prefs.actTypes[box.value] !== false;
       box.addEventListener('change', () => { prefs.actTypes[box.value] = box.checked; savePrefs(); renderActive(); });
@@ -3122,7 +3338,7 @@
     for (const [key, b] of Object.entries(BASEMAPS)) {
       const l = document.createElement('label');
       l.innerHTML = `<input type="radio" name="basemap" value="${key}" ${prefs.base === key ? 'checked' : ''}> ${esc(b.name)}`;
-      l.querySelector('input').addEventListener('change', () => setBase(key));
+      l.querySelector('input').addEventListener('change', () => { setBase(key); renderLegend(); });
       box.appendChild(l);
     }
   }
@@ -3807,6 +4023,18 @@
       L.DomEvent.disableClickPropagation(wrap);
       L.DomEvent.disableScrollPropagation(wrap);
       L.DomEvent.on(btn, 'click', (ev) => { L.DomEvent.stop(ev); locateUser(btn); });
+      // Capas y fondo del mapa: antes solo se llegaba por Menú > Mapa. Abre esa pestaña.
+      const layersBtn = L.DomUtil.create('button', 'locate-btn layers-btn', wrap);
+      layersBtn.type = 'button';
+      layersBtn.title = 'Capas y fondo del mapa';
+      layersBtn.setAttribute('aria-label', 'Capas y fondo del mapa');
+      layersBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M12 3 2.5 8 12 13l9.5-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16l9.5 5 9.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+      L.DomEvent.on(layersBtn, 'click', (ev) => {
+        L.DomEvent.stop(ev);
+        closeDetail();
+        if (!isPhone() && prefs.panelHidden) $('#panel-toggle').click();
+        selectTab('mapa', { expand: true });
+      });
       return wrap;
     };
     ctrl.addTo(map);

@@ -1,0 +1,102 @@
+/* ForestAlert · reglas del dibujo del mapa y de la lista Activas: funciones sin DOM ni Leaflet
+ * (se prueban en Node). Se carga antes que app.js como window.ForestAlertMapa.
+ *
+ * - Tamaño nominal del píxel de cada sensor de incendios (el cuadro punteado alrededor del foco).
+ * - Deforestación: un cuadro por zona al alejar y uno por píxel al acercar, y el tamaño del de zona.
+ * - Nombre del producto MODIS según la fecha (Terra dejó de dar datos el 1-12-2026).
+ * - Orden de la lista Activas y su resumen.
+ * - Valores de inicio de las preferencias guardadas en el teléfono. */
+(function (root) {
+  'use strict';
+
+  // Tamaño nominal del píxel en metros, en el nadir (al borde de la pasada es mayor: VIIRS llega a
+  // ~0,8 km y MODIS a ~2 × 4,8 km). null si no se conoce el producto: entonces no se dibuja.
+  function footprintMeters(prod) {
+    if (!prod) return null;
+    const p = String(prod);
+    if (p.startsWith('VIIRS')) return 375;
+    if (p === 'MODIS_NRT') return 1000;
+    if (p === 'S3_SLSTR_FRP') return 1000;
+    if (p === 'GOES19_FDC') return 2000;
+    return null;
+  }
+
+  // Zoom desde el que la deforestación se dibuja píxel a píxel; por debajo, un cuadro por zona.
+  const DEFO_ZONE_ZOOM = 11;
+  function defoModeFor(zoom) {
+    return Number.isFinite(zoom) && zoom >= DEFO_ZONE_ZOOM ? 'pixel' : 'zona';
+  }
+  // Media arista (px) del cuadro de una zona según los píxeles que pasan los filtros:
+  // 5 px con 1 píxel, crece con la raíz y se queda en 11 px desde unos 80 píxeles.
+  function defoZoneRadius(nPix) {
+    const n = Number.isFinite(nPix) && nPix > 0 ? nPix : 1;
+    return Math.max(5, Math.min(11, Math.round(4 + Math.sqrt(n) * 0.8)));
+  }
+
+  // Terra dejó de dar datos MODIS el 1-12-2026; desde entonces el producto MODIS de FIRMS es solo de
+  // Aqua. FIRMS no dice cuál de los dos vio una detección anterior. day: 'AAAA-MM-DD' (hora local)
+  // de la detección, o vacío si no se sabe (p. ej. el estado actual de la fuente).
+  const TERRA_FIN = '2026-12-01';
+  function modisLabel(day) {
+    return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && day < TERRA_FIN
+      ? 'MODIS (Terra o Aqua)' : 'MODIS (Aqua)';
+  }
+
+  // Orden de la lista Activas. Cada elemento: { type: 'fire'|'risk'|'defo', prio: número (menor =
+  // más prioritaria), t: milisegundos de la última detección o del día del aviso }.
+  // - 'tipo' (por defecto): incendios, luego avisos de riesgo, luego deforestación; dentro de cada
+  //   tipo por nivel de prioridad y, a igual nivel, lo más reciente primero (los avisos de riesgo,
+  //   del día más próximo al más lejano).
+  // - 'nivel': por nivel de prioridad y, a igual nivel, el mismo orden de tipos.
+  // - 'reciente': lo más reciente primero.
+  const TYPE_ORDER = { fire: 0, risk: 1, defo: 2 };
+  const SORTS = ['tipo', 'nivel', 'reciente'];
+  function byTime(a, b) {
+    return a.type === 'risk' ? (a.t || 0) - (b.t || 0) : (b.t || 0) - (a.t || 0);
+  }
+  function compareActive(mode) {
+    const typeOf = (x) => (TYPE_ORDER[x.type] === undefined ? 9 : TYPE_ORDER[x.type]);
+    const prioOf = (x) => (Number.isFinite(x.prio) ? x.prio : 99);
+    if (mode === 'reciente') return (a, b) => (b.t || 0) - (a.t || 0);
+    if (mode === 'nivel') return (a, b) => prioOf(a) - prioOf(b) || typeOf(a) - typeOf(b) || byTime(a, b);
+    return (a, b) => typeOf(a) - typeOf(b) || prioOf(a) - prioOf(b) || byTime(a, b);
+  }
+
+  // Resumen corto de la hoja inferior del teléfono: primero los incendios, sin los tipos en cero.
+  // counts: { fire: focos, defo: zonas, risk: avisos }.
+  function sheetSummary(counts) {
+    if (!counts) return 'Sin datos';
+    const parts = [];
+    if (counts.fire) parts.push(`🔥 ${counts.fire} ${counts.fire === 1 ? 'foco' : 'focos'}`);
+    if (counts.risk) parts.push(`⚠️ ${counts.risk} ${counts.risk === 1 ? 'aviso' : 'avisos'}`);
+    if (counts.defo) parts.push(`🌳 ${counts.defo} ${counts.defo === 1 ? 'zona' : 'zonas'}`);
+    return parts.length ? parts.join(' · ') : 'Sin alertas';
+  }
+
+  // Valores de inicio para preferencias guardadas antes de estos cambios. stored: lo que había
+  // guardado en el equipo (o null); prefs: preferencias ya mezcladas con los valores por defecto
+  // (se cambian aquí); phone: si la pantalla es de teléfono; phoneDefoDays: días de deforestación
+  // con que arranca el teléfono. Devuelve prefs.
+  function applyStartPrefs(prefs, stored, phone, phoneDefoDays) {
+    const s = stored || {};
+    // La lista Activas ordenaba por nivel y ponía cientos de zonas de deforestación antes que los
+    // incendios. Hasta ahora no se guardaba si la persona había elegido el orden: quien tenía el
+    // valor por defecto de antes («nivel») pasa una vez al nuevo («tipo»); quien eligió «más
+    // recientes» lo mantiene. Desde aquí, actSortElegido recuerda la elección.
+    if (!s.actSortElegido && (s.actSort === undefined || s.actSort === 'nivel')) prefs.actSort = 'tipo';
+    if (!SORTS.includes(prefs.actSort)) prefs.actSort = 'tipo';
+    // En el teléfono, si nunca se eligió el periodo de deforestación, la última semana: todo el
+    // periodo (cientos de zonas) cubría el mapa del país y tapaba los focos de calor.
+    if (phone && !s.defoPeriodElegido && (s.defoPeriod === undefined || s.defoPeriod === null)) {
+      prefs.defoPeriod = phoneDefoDays;
+    }
+    return prefs;
+  }
+
+  const api = {
+    footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
+    compareActive, SORTS, sheetSummary, applyStartPrefs,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ForestAlertMapa = api;
+}(typeof self !== 'undefined' ? self : this));
