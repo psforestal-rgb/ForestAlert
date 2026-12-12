@@ -35,7 +35,7 @@ def test_levels(cfg):
         ("cr-intermedia", 2, "INTERMEDIA"),
         ("costa-rica", 3, "BAJA"),
     ]
-    assert _areas(cfg)["cr-prioritaria"].sources == ["firms", "gfw", "fire_weather"]
+    assert _areas(cfg)["cr-prioritaria"].sources == ["firms", "goes", "gfw", "fire_weather"]
 
 
 def test_official_asp_layer(pa):

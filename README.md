@@ -12,6 +12,7 @@ página web con el mapa de todas las alertas activas.
 | Tipo de alerta | Fuente | Qué detecta | Latencia típica |
 |---|---|---|---|
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS NOAA-20 y NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
+| 🔥 Incendio activo | **NOAA GOES-19** (ABI, producto FDC de disco completo) | Focos de calor cada 10 min, píxel de ~2 km; se avisan solo si se repiten en 2 barridos | ~1 h (ejecución horaria) |
 | ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
@@ -46,9 +47,10 @@ Cada detección se avisa una sola vez, en la zona de mayor prioridad que la cont
 ```
               ┌──────────── cada 30-60 min ────────────┐
               ▼                                        │
-  NASA FIRMS ─┐                                        │
-  GFW API ────┼─► filtra por su área ─► descarta lo ya ─► agrupa en focos ─► Telegram / email /
-  Open-Meteo ─┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   dispositivo (ntfy)
+  NASA FIRMS ──┐                                       │
+  NOAA GOES-19 ┤                                       │
+  GFW API ─────┼─► filtra por su área ─► descarta lo ya ─► agrupa en focos ─► Telegram / email /
+  Open-Meteo ──┘   (bbox o polígono)    enviado (estado)   y redacta mensaje   dispositivo (ntfy)
 ```
 
 - **Sin duplicados**: guarda en `state/state.json` qué detecciones ya avisó.
@@ -304,13 +306,88 @@ un mensaje claro.
 | Ajuste | Efecto |
 |---|---|
 | `incendios.activar` | `false` = no se avisan incendios (el mapa los sigue mostrando) |
-| `incendios.confianza_minima`, `frp_minimo` | filtros de los avisos de FIRMS |
+| `incendios.confianza_minima`, `frp_minimo` | filtros de los avisos de FIRMS y de GOES-19 (en GOES-19: categorías 10-11 = high, 12-13 = nominal, 14-15 = low) |
 | `incendios.dias_mapa` | días de detecciones en el mapa (1-7): ventana exacta de N × 24 h hasta el momento de publicar |
 | `deforestacion.activar`, `confianza_minima`, `dias_revision` | avisos y ventana de GFW |
 | `riesgo.activar`, `dias_pronostico` | avisar del riesgo pronosticado para los próximos N días |
 | `riesgo.umbral_alto`, `umbral_muy_alto` | umbrales del FFWI |
 | `riesgo.avisar_en` | niveles que reciben avisos de riesgo (por defecto PRIORITARIA e INTERMEDIA) |
 | `avisar_niveles.<NIVEL>` | `false` = ese nivel no envía mensajes (lo detectado se registra para no enviarlo en bloque al reactivarlo) |
+
+## Focos de GOES-19 (NOAA)
+
+GOES-19 es el satélite geoestacionario GOES-Este (75,2° O). Su producto de nivel 2 *Fire/Hot
+Spot Characterization* de disco completo (`ABI-L2-FDCF`) se publica cada 10 minutos: mientras
+VIIRS y MODIS ven Costa Rica pocas veces al día, GOES-19 la mira 144 veces al día. A cambio,
+su píxel es mucho mayor (unos 2,1 km en Costa Rica frente a 375 m de VIIRS) y detecta peor los
+fuegos pequeños.
+
+**Qué se lee.** Cada ejecución descarga solo los barridos nuevos de las últimas
+`lookback_hours` horas (12 por defecto; con la ejecución horaria son unos 6 archivos de ~2 MB)
+y guarda en `state/goes19.json` las detecciones de la región durante `retention_days` días
+(7). En una prueba real con la temporada seca (20-3-2026, 16-22 UTC) se leyeron 38 barridos
+(71,6 MB) en 7,3 s, con 51 detecciones en la región, la mayoría en Guanacaste.
+
+**Categorías.** La variable `Mask` del archivo clasifica cada píxel con fuego:
+
+| Código | Categoría | Confianza en ForestAlert |
+|---|---|---|
+| 10 / 30 | procesado (con FRP, temperatura y área del fuego) | high |
+| 11 / 31 | saturado | high |
+| 12 / 32 | con nubes | nominal |
+| 13 / 33 | probabilidad alta | nominal |
+| 14 / 34 | probabilidad media | low (no se lee por defecto) |
+| 15 / 35 | probabilidad baja | low (no se lee por defecto) |
+
+Los códigos 30-35 son los mismos con «filtrado temporal». El ReadMe de NOAA para GOES-19 en
+madurez provisional dice que ese filtrado no funciona como se diseñó y que deben tratarse
+igual que 10-15, y que la categoría de probabilidad baja tiene muchas falsas alarmas.
+
+**Control de falsas alarmas (persistencia).** El mismo ReadMe documenta falsas alarmas por
+nubes de agua aisladas, por superficies heterogéneas (suelo desnudo, lagos de enfriamiento,
+zonas urbanas, costas; se repiten en los mismos lugares) y, de día, por errores de corregistro
+entre las bandas 7 y 14. Por eso una detección aislada no se avisa ni se publica: un píxel se
+confirma cuando él o un vecino (±1 fila o columna) tiene detecciones en al menos `min_scans`
+barridos distintos (2) dentro de `persistence_minutes` (60). Las fuentes fijas de calor que se
+repitan se excluyen con `exclude_points: [[lat, lon, radio_km], ...]`.
+
+**Avisos y mapa.** Un aviso por píxel y episodio (detecciones del mismo píxel separadas por
+menos de `episode_gap_hours`, 6 h): un incendio que arde varias horas se avisa una vez, con la
+primera detección, el número de barridos y la FRP máxima. El mapa muestra cada detección
+confirmada (un punto por barrido). Se aplican los mismos filtros que a FIRMS
+(`incendios.confianza_minima` y `frp_minimo` de los ajustes); con `frp_minimo` mayor que 0 se
+descartan las categorías sin FRP (11, 12, 13).
+
+**Ubicación.** El punto es el centro del píxel, calculado con las fórmulas de la rejilla fija
+del ABI (PUG vol. 3, sección 4.2.8) sobre el elipsoide, sin relieve. Visto desde 75° O, Costa
+Rica está a unos 15° del cenit del satélite: un fuego a 3000 m de altitud aparece desplazado
+unos 0,8 km hacia el noroeste. Con el tamaño del píxel, el fuego puede estar a 1-2 km del
+punto.
+
+Opciones en `config.yaml` (sección `sources.goes`): `enabled`, `bucket`, `product`,
+`categories`, `min_scans`, `persistence_minutes`, `episode_gap_hours`, `lookback_hours`,
+`max_files_per_run`, `retention_days`, `stale_minutes` (minutos sin barrido nuevo para marcar
+la fuente como atrasada) y `exclude_points`. `python -m forestalert check` lista los barridos
+disponibles.
+
+Documentación usada:
+- NOAA, [GOES-19 ABI L2 FireHotSpot Provisional ReadMe](https://noaasis.noaa.gov/pdf/ps-pvr/goes19/ABI/Fires%20and%20Hot%20Spots%20Characterization/Provisional/GOES-19_ABI_L2_FireHotSpot_Provisional_ReadMe.pdf)
+  (madurez provisional, revisión del 5 de marzo de 2025): categorías, falsas alarmas conocidas
+  y el problema del filtrado temporal.
+- Google Earth Engine, [ficha de NOAA/GOES/19/FDCF](https://developers.google.com/earth-engine/datasets/catalog/NOAA_GOES_19_FDCF):
+  tablas de categorías de `Mask` y de valores de `DQF`.
+- AWS, [registro de NOAA GOES en Open Data](https://registry.opendata.aws/noaa-goes/): bucket y acceso sin cuenta.
+- NOAA, [GOES-R PUG vol. 3 (L1b), rev. 2.3](https://origin-west-www-ospo.woc.noaa.gov/resources/documents/PUG/GS%20Series%20416-R-PUG-L1B-0347%20Vol%203%20Rev%202.3.pdf),
+  sección 4.2.8: navegación de la rejilla fija. Las pruebas comprueban el ejemplo numérico de
+  esa sección y el código se contrastó con la proyección `geos` de PROJ (coincide).
+- Los tipos, escalas y valores de relleno de las variables (`Mask`, `Power`, `Temp`, `Area`,
+  `DQF`, `x`, `y`) se tomaron de archivos reales del bucket.
+
+**No verificado:** no se encontró un ReadMe de madurez completa (*Full*) para el producto de
+GOES-19, así que se trata como provisional; NOAA lo puede haber actualizado sin que aparezca en
+la búsqueda. Tampoco se ha comparado GOES-19 con FIRMS en los mismos días sobre Costa Rica (los
+archivos de FIRMS de días pasados necesitan la clave), así que no hay una cifra propia de
+cuántas detecciones de GOES-19 coinciden con VIIRS.
 
 ## Pronóstico de riesgo de incendio
 
@@ -431,6 +508,12 @@ Pronóstico de condiciones meteorológicas favorables a incendios:
 
 ### Open-Meteo
 No necesita clave (uso no comercial gratuito).
+
+### NOAA GOES-19
+No necesita clave ni cuenta: los archivos están en el repositorio público de NOAA en AWS
+(bucket `noaa-goes19`, región us-east-1, acceso sin cuenta según el
+[registro de Open Data de AWS](https://registry.opendata.aws/noaa-goes/)). Detalles en
+[Focos de GOES-19](#focos-de-goes-19-noaa).
 
 ## Paso 2 – Canales de aviso
 
@@ -653,7 +736,7 @@ Sin Docker: `pip install -r requirements.txt`, exporte las variables y ejecute
 ## Comandos
 
 ```bash
-python -m forestalert check          # valida configuración, clave FIRMS y campos de GFW
+python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19 y campos de GFW
 python -m forestalert test-notify    # mensaje de prueba por todos los canales activos
 python -m forestalert run --dry-run  # muestra los mensajes sin enviar ni guardar estado
 python -m forestalert run            # una ejecución (cron / Actions). Código 2 si falló algún envío
@@ -673,7 +756,7 @@ python -m pytest -q
 En GitHub corren solas en cada solicitud de cambios (*pull request*) hacia `main`
 (`.github/workflows/pruebas.yml`), antes de fusionar.
 
-Las pruebas simulan las respuestas de FIRMS, GFW, Open-Meteo y Telegram: verifican el
+Las pruebas simulan las respuestas de FIRMS, GOES-19 (archivos NetCDF generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
@@ -728,6 +811,11 @@ incluidas las de las fotos.
   la deforestación de 45 días lo supera. Se conservan primero los del área de mayor prioridad
   y, en cada área, los más recientes; la pestaña lo indica con «lista recortada». Los avisos
   por mensaje no tienen este tope.
+- **GOES-19 ve menos fuegos pequeños y ubica peor**: con un píxel de ~2 km, un fuego pequeño
+  o bajo el dosel puede no detectarse, y el punto puede estar a 1-2 km del fuego real. Las
+  detecciones de un solo barrido no se avisan (persistencia), así que un fuego corto que solo
+  aparece una vez se pierde a cambio de menos falsas alarmas. El producto está en madurez
+  provisional según NOAA.
 - **Suomi NPP ya no publica**: FIRMS dejó de producir sus focos el 2 de noviembre de 2026.
   Quedan VIIRS en NOAA-20 y NOAA-21 (mismo horario) y MODIS. Si `VIIRS_SNPP_NRT` sigue en
   `config.yaml`, se omite con un aviso en el registro.
@@ -762,6 +850,7 @@ Se pueden añadir como nuevas fuentes en `forestalert/sources/` siguiendo la int
 ```
 forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
+  sources/goes.py         NOAA GOES-19 ABI FDC (AWS, cada 10 min) con persistencia y caché
   sources/gfw.py          Global Forest Watch Data API
   sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
   indices.py              Fosberg, Chandler y FWI canadiense, con sus clases
@@ -795,5 +884,5 @@ areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
-Datos: NASA FIRMS (LANCE/EOSDIS), Global Forest Watch (WRI, UMD, Wageningen University),
+Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 (NOAA Open Data Dissemination), Global Forest Watch (WRI, UMD, Wageningen University),
 Open-Meteo (CC BY 4.0), SINAC (áreas silvestres protegidas), IGN/SNIT (límite terrestre). Cite las fuentes si difunde las alertas.

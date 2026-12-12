@@ -100,16 +100,32 @@ class Formatter:
                 else f"{i}) {c.size} detección(es) · conf. {self._conf(c)}"
             )
             lines.append(f"   Última: {self.fmt_dt(c.last)} · {sats}")
+            goes = [e for e in c.events if e.attrs.get("product") == "GOES19_FDC"]
+            if goes:
+                firsts = [e.attrs.get("primera") or e.when for e in goes if (e.attrs.get("primera") or e.when)]
+                scans = max(int(e.attrs.get("barridos") or 1) for e in goes)
+                lines.append(
+                    f"   GOES-19: {len(goes)} píxel(es) · primera detección {self.fmt_dt(min(firsts) if firsts else None)}"
+                    f" · hasta {scans} barrido(s) de 10 min por píxel"
+                )
             lines += self.location_lines(c.lat, c.lon)
         if len(clusters) > self.max_items:
             lines.append(f"… y {len(clusters) - self.max_items} foco(s) más.")
         top = clusters[0]
+        has_goes = any(e.attrs.get("product") == "GOES19_FDC" for e in events)
+        has_firms = any(e.attrs.get("product") != "GOES19_FDC" for e in events)
+        fuentes = " y ".join(x for x, on in (("NASA FIRMS", has_firms), ("NOAA GOES-19", has_goes)) if on)
         lines += [
             "",
             f"Mapa FIRMS: {firms_map_link(top.lat, top.lon)}",
-            "Fuente: NASA FIRMS. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.",
-            NO_OFICIAL,
+            f"Fuente: {fuentes}. Un foco de calor puede ser fuego agrícola, industrial o un falso positivo: verificar.",
         ]
+        if has_goes:
+            lines.append(
+                "GOES-19: píxel de unos 2 km (la ubicación es el centro del píxel); producto de NOAA en "
+                "madurez provisional."
+            )
+        lines.append(NO_OFICIAL)
         sev = "critical" if n_high or (top.max_attr("frp") or 0) >= 50 or area.priority == 1 else "warning"
         return Message(
             title=self.title("🔥 ALERTA: posibles incendios activos", area),

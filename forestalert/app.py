@@ -22,13 +22,14 @@ from .satif import SatifRecorder
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
+from .sources.goes import GoesSource
 from .state import State
 
 log = logging.getLogger(__name__)
 
-SOURCE_CLASSES = {"firms": FirmsSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
-BOOTSTRAP_SOURCES = {"firms", "gfw"}  # el riesgo meteorológico se avisa siempre
-POINT_SOURCES = {"firms", "gfw"}  # fuentes con detecciones puntuales
+SOURCE_CLASSES = {"firms": FirmsSource, "goes": GoesSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
+BOOTSTRAP_SOURCES = {"firms", "goes", "gfw"}  # el riesgo meteorológico se avisa siempre
+POINT_SOURCES = {"firms", "goes", "gfw"}  # fuentes con detecciones puntuales
 
 
 @dataclass
@@ -94,6 +95,8 @@ class App:
         for src in self.sources:
             if hasattr(src, "set_region"):
                 src.set_region(region)
+            if hasattr(src, "set_cache_dir"):
+                src.set_cache_dir(cfg.state_file.parent)
             if hasattr(src, "prepare"):
                 cache = cfg.section("sources", src.name).get("cache_file")
                 cache_path = Path(cache) if cache else cfg.state_file.parent / "forecast.json"

@@ -79,7 +79,7 @@ def test_config_rejects_unknown_area_source(tmp_path):
 def test_repo_config_loads():
     cfg = load_config(ROOT / "config.yaml")
     cr = [a for a in cfg.areas if a.id == "costa-rica"][0]
-    assert cr.level == "BAJA" and cr.priority == 3 and cr.sources == ["firms", "gfw"]
+    assert cr.level == "BAJA" and cr.priority == 3 and cr.sources == ["firms", "goes", "gfw"]
     assert cr.query_polygons is not None
 
 
