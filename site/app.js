@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v4'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v5'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -2756,6 +2756,110 @@
     if (changed) $('#sheet-scroll').scrollTop = 0;
   }
 
+  // ------------------------------------------------------- botón de actualizar
+  // 🔄 en la barra superior. Primero vuelve a leer data/alertas.json (por si GitHub ya publicó
+  // algo más nuevo). Si no hay nada nuevo y el navegador tiene guardado el token de GitHub
+  // (Ajustes → Guardar en GitHub), pide una ejecución del workflow, igual que «Actualizar
+  // ahora», y vuelve a leer los datos cada REFRESH_POLL_MS hasta que llega la publicación
+  // nueva o pasan REFRESH_MAX_MS. Sin token lleva a Ajustes para escribirlo: la página es
+  // pública y sin token cualquiera podría lanzar ejecuciones.
+  const REFRESH_POLL_MS = 30 * 1000;
+  const REFRESH_MAX_MS = 15 * 60 * 1000;
+  let refreshWatch = null;
+  const publishedAt = () => ((LIVE || DATA) && (LIVE || DATA).generado) || '';
+  function setRefreshBusy(on) {
+    const btn = $('#refresh-btn');
+    if (!btn) return;
+    btn.disabled = on;
+    btn.classList.toggle('is-busy', on);
+    btn.setAttribute('aria-busy', String(on));
+    const label = on ? 'Actualizando: esperando los datos nuevos de GitHub' : 'Actualizar el mapa';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  function stopRefreshWatch() {
+    if (refreshWatch) clearInterval(refreshWatch.timer);
+    refreshWatch = null;
+    setRefreshBusy(false);
+  }
+  function watchNewData(before) {
+    stopRefreshWatch();
+    setRefreshBusy(true);
+    const started = Date.now();
+    const tick = async () => {
+      if (!refreshWatch || refreshWatch.busy) return;
+      refreshWatch.busy = true;
+      try {
+        await loadData(false);
+      } finally {
+        if (refreshWatch) refreshWatch.busy = false;
+      }
+      if (!refreshWatch) return;
+      const now = publishedAt();
+      if (now && now > before) {
+        stopRefreshWatch();
+        toast(`Mapa actualizado: datos publicados ${fmtDateTime(now)}.`);
+      } else if (Date.now() - started > REFRESH_MAX_MS) {
+        stopRefreshWatch();
+        toast('GitHub no publicó datos nuevos en 15 minutos. Revise la ejecución en GitHub Actions.');
+      }
+    };
+    refreshWatch = { timer: setInterval(tick, REFRESH_POLL_MS), busy: false };
+  }
+  function askForToken(msg) {
+    selectTab('ajustes', { expand: true });
+    const box = $('#gh-box');
+    if (box && !box.hidden) {
+      box.open = true;
+      const input = $('#gh-token');
+      if (input) input.focus({ preventScroll: false });
+    }
+    toast(msg);
+  }
+  async function refreshNow() {
+    const btn = $('#refresh-btn');
+    if (!btn || btn.disabled) return;
+    if (navigator.onLine === false) {
+      toast('Sin conexión: el mapa se actualizará solo al volver la señal.');
+      return;
+    }
+    const before = publishedAt();
+    setRefreshBusy(true);
+    try {
+      await loadData(false);
+    } catch (e) { /* loadData ya muestra sus avisos */ }
+    const after = publishedAt();
+    if (after && after > before) {
+      setRefreshBusy(false);
+      toast(`Mapa al día: se cargaron los datos publicados ${fmtDateTime(after)}.`);
+      return;
+    }
+    const rp = repo();
+    if (!rp || !rp.rama || !rp.workflow) {
+      setRefreshBusy(false);
+      toast('Datos recargados. Esta publicación no indica su repositorio de GitHub, así que no se puede pedir una ejecución desde aquí.');
+      return;
+    }
+    if (!getToken()) {
+      setRefreshBusy(false);
+      askForToken('Para pedir datos nuevos a GitHub, escriba su token (Actions: Read and write) en «Guardar en GitHub» y marque «Recordar en este navegador».');
+      return;
+    }
+    try {
+      await gh(`/repos/${rp.nombre}/actions/workflows/${encodeURIComponent(rp.workflow)}/dispatches`, {
+        method: 'POST',
+        body: JSON.stringify({ ref: rp.rama }),
+      });
+    } catch (e) {
+      setRefreshBusy(false);
+      if (/GitHub (401|403|404)/.test(e.message)) askForToken(`No se pudo pedir la ejecución: ${e.message}.`);
+      else toast(`No se pudo pedir la ejecución: ${e.message}.`);
+      return;
+    }
+    toast('Ejecución pedida a GitHub. El mapa se actualizará solo en unos minutos.');
+    watchNewData(before);
+  }
+
   // ---------------------------------------------------------------- ajustes
   const AJ_DEFAULTS = {
     incendios: { activar: true, confianza_minima: 'nominal', frp_minimo: 0, dias_mapa: 2 },
@@ -3033,6 +3137,7 @@
       const link = `https://github.com/${rp.nombre}/actions/workflows/${encodeURIComponent(rp.workflow)}`;
       ajMsg(`${afterSave ? 'Ajustes guardados. ' : ''}Ejecución solicitada: el mapa se actualizará en unos minutos ` +
         `(<a href="${esc(link)}" target="_blank" rel="noopener">ver en GitHub Actions</a>).`, 'ok');
+      watchNewData(publishedAt());
     } catch (e) {
       ajMsg(`${afterSave ? 'Ajustes guardados, pero no se pudo lanzar la ejecución: ' : ''}${esc(e.message)}`, 'err');
     } finally {
@@ -3358,6 +3463,7 @@
         if (isPhone() && sheetSnap !== 'collapsed') setSheet('collapsed');
       }
     });
+    $('#refresh-btn').addEventListener('click', refreshNow);
     $('#more-btn').addEventListener('click', (ev) => {
       ev.stopPropagation();
       const menu = $('#more-menu');
