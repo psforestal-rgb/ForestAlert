@@ -503,7 +503,8 @@
   }
 
   // ---------------------------------------------------------- reincidencia
-  // Cuántos días anteriores tuvieron focos de calor a <= prefs.reincM metros de cada detección,
+  // Cuántos días anteriores tuvieron focos de calor a <= prefs.reincM metros de cada detección, y
+  // cuántas pasadas de satélite los detectaron en las 24 h hasta la detección (actividad reciente),
   // según el registro data/historial/registro.json (ver site/reincidencia.js y registro.py).
   const RE = window.ForestAlertReincidencia || null;
   let REG = null; // registro decodificado
@@ -540,6 +541,37 @@
     }
     return v;
   }
+  // Actividad en 24 h de un grupo de detecciones (una sola, o las de un foco): resultado de
+  // RE.activity o null si no hay registro o ninguna tiene fecha.
+  function actOf(puntos) {
+    const idx = regIndex();
+    if (!idx) return null;
+    const qs = [];
+    for (const p of puntos) {
+      const min = p && p.fecha ? RE.isoMinutes(p.fecha) : null;
+      if (min !== null) qs.push({ lat: p.lat, lon: p.lon, min, producto: p.producto === undefined ? null : p.producto });
+    }
+    if (!qs.length) return null;
+    const key = `a|${qs.map((q) => `${q.lat}|${q.lon}|${q.min}|${q.producto}`).join(';')}`;
+    let v = reincMemo.get(key);
+    if (!v) {
+      v = RE.activity(idx, qs);
+      reincMemo.set(key, v);
+    }
+    return v;
+  }
+  const minIso = (m) => new Date(m * 60000).toISOString();
+  function actHtml(a, foco) {
+    const head = `🛰️ <b>Actividad en 24 h</b> (≤ ${reincRadius()} m, hasta ${foco ? 'su última detección' : 'esta detección'})`;
+    if (!a) return `<p>${head}: s/d (detección sin fecha).</p>`;
+    if (a.pasadas <= 1) {
+      return `<p>${head}: <b>1 pasada</b> de satélite con foco de calor`
+        + ` (${cnt(a.detecciones, 'detección', 'detecciones')}, ${esc(fmtWhen(minIso(a.ultima)))}); ninguna otra en las 24 h previas.</p>`;
+    }
+    return `<p>${head}: <b>${cnt(a.pasadas, 'pasada', 'pasadas')}</b> de satélite con foco de calor`
+      + ` (${cnt(a.detecciones, 'detección', 'detecciones')}), de ${esc(fmtWhen(minIso(a.primera)))}`
+      + ` a ${esc(fmtWhen(minIso(a.ultima)))}.</p>`;
+  }
   // El registro no cubre días anteriores a la detección (empezó ese mismo día o después).
   const reincUncovered = (day) => !!(REG && REG.inicio && day <= REG.inicio);
   function reincHtml(p) {
@@ -547,6 +579,9 @@
     const head = `🔁 <b>Reincidencia</b> (≤ ${reincRadius()} m)`;
     if (regState === 'pendiente') return `<p>${head}: cargando el registro…</p>`;
     if (!REG) return `<p>${head}: sin registro disponible.</p>`;
+    return reincDaysHtml(p, head) + actHtml(actOf([p]), false);
+  }
+  function reincDaysHtml(p, head) {
     const c = reincOf(p);
     if (!c) return `<p>${head}: s/d (detección sin fecha).</p>`;
     if (reincUncovered(c.dia)) {
@@ -570,11 +605,15 @@
     }
     return best;
   }
+  const focoPuntos = (f) => (DATA ? DATA.incendios.puntos.filter((p) => p.foco === f.id) : []);
   function focoReincHtml(f) {
     if (!RE) return '';
     const head = `🔁 <b>Reincidencia</b> (≤ ${reincRadius()} m)`;
     if (regState === 'pendiente') return `<p>${head}: cargando el registro…</p>`;
     if (!REG) return `<p>${head}: sin registro disponible.</p>`;
+    return focoDaysHtml(f, head) + actHtml(actOf(focoPuntos(f)), true);
+  }
+  function focoDaysHtml(f, head) {
     const b = focoReinc(f);
     if (!b) return `<p>${head}: s/d.</p>`;
     if (!b.c.dias) {
@@ -586,11 +625,20 @@
     return `<p>${head}: hasta <b>${cnt(b.c.dias, 'día anterior', 'días anteriores')}</b> con focos de calor`
       + ` (en la detección con más; el último, ${esc(fmtDayY(b.c.ultimo))}). Toque cada punto para ver el suyo.</p>`;
   }
+  // En las tarjetas de la lista, solo lo que destaca: reincidencia y más de una pasada en 24 h.
   function reincCardHtml(f) {
     if (!RE || !REG) return '';
+    let out = '';
     const b = focoReinc(f);
-    if (!b || !b.c.dias) return '';
-    return `<p>🔁 Reincidencia: ${cnt(b.c.dias, 'día anterior', 'días anteriores')} con focos a ≤ ${reincRadius()} m</p>`;
+    if (b && b.c.dias) {
+      out += `<p>🔁 Reincidencia: ${cnt(b.c.dias, 'día anterior', 'días anteriores')} con focos a ≤ ${reincRadius()} m</p>`;
+    }
+    const a = actOf(focoPuntos(f));
+    if (a && a.pasadas > 1) {
+      out += `<p>🛰️ ${cnt(a.pasadas, 'pasada', 'pasadas')} con foco en 24 h, de ${esc(fmtWhen(minIso(a.primera)))}`
+        + ` a ${esc(fmtWhen(minIso(a.ultima)))}</p>`;
+    }
+    return out;
   }
   async function loadRegistro() {
     if (!RE) return;
@@ -629,7 +677,9 @@
       reg = 'El registro de detecciones aún no está publicado: se crea en la próxima actualización del mapa.';
     }
     info.textContent = 'Cada foco de calor indica en cuántos días anteriores hubo focos de calor a esta distancia o menos '
-      + '(el mismo día no cuenta). El radio se guarda en este navegador y se recalcula al momento: no cambia '
+      + '(el mismo día no cuenta) y cuántas pasadas de satélite los detectaron en las 24 h hasta la detección. '
+      + 'VIIRS y MODIS ven Costa Rica pocas veces al día, así que entre pasadas no hay datos, y una pasada sin '
+      + 'foco puede deberse a nubes o humo. El radio se guarda en este navegador y se recalcula al momento: no cambia '
       + `ajustes.yaml, los mensajes ni las descargas. ${reg}`;
   }
   let reincTimer = null;

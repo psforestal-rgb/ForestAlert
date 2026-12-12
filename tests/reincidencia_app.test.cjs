@@ -25,12 +25,13 @@ function register(rows, extra) {
     generado: '2026-12-10T18:00Z',
     campos: ['lat', 'lon', 'min', 'dia', 'producto'],
     dias,
-    productos: ['VIIRS_NOAA20_NRT'],
+    productos: ['VIIRS_NOAA20_NRT', 'VIIRS_NOAA21_NRT', 'MODIS_NRT'],
     inicio: '2026-09-01',
     retencion_dias: 365,
     recortado: false,
     zona_horaria: 'America/Costa_Rica',
-    filas: rows.map(([lat, lon, dia], i) => [lat, lon, 29000000 + i, dias.indexOf(dia), 0]),
+    // [lat, lon, día, minuto UTC?, índice de producto?]
+    filas: rows.map(([lat, lon, dia, min, pi], i) => [lat, lon, min === undefined ? 29000000 + i : min, dias.indexOf(dia), pi || 0]),
   }, extra || {});
 }
 
@@ -53,6 +54,7 @@ function make(opts) {
     esc: (s) => String(s),
     cnt: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`,
     fmtDayY: (d) => (d ? d.split('-').reverse().join('/') : 's/d'),
+    fmtWhen: (iso) => String(iso).slice(11, 16), // «HH:MM» UTC en las pruebas
     localDate: (iso) => String(iso).slice(0, 10), // las pruebas usan fechas UTC del mismo día local
     LIVE: opts.live === undefined ? { historial: { registro: { archivo: 'data/historial/registro.json' } } } : opts.live,
     DATA: opts.data || null,
@@ -201,4 +203,43 @@ test('sin el módulo de reincidencia no se muestra nada y se oculta el ajuste', 
   t.api.renderReincInfo();
   assert.equal(t.els['#reinc-box'].hidden, true);
   assert.equal(t.els['#menu-reinc'].hidden, true);
+});
+
+// ------------------------------------------------------------------ actividad en 24 h
+const R_MIN = (iso) => R.isoMinutes(iso);
+const Q = { lat: LAT, lon: LON, fecha: '2026-12-10T19:30Z', foco: 0, producto: 'VIIRS_NOAA20_NRT' };
+const ACT_ROWS = [
+  [LAT, LON, '2026-12-10', R_MIN('2026-12-10T19:30Z'), 0], // la propia
+  [north(100), LON, '2026-12-10', R_MIN('2026-12-10T18:40Z'), 1], // NOAA-21, 50 min antes
+  [north(100), LON, '2026-12-10', R_MIN('2026-12-10T07:30Z'), 0], // madrugada
+  [north(400), LON, '2026-12-10', R_MIN('2026-12-10T12:00Z'), 2], // fuera de 200 m
+  [LAT, LON, '2026-12-09', R_MIN('2026-12-09T19:00Z'), 0], // más de 24 h antes
+];
+
+test('ventana del punto: pasadas en las 24 h hasta la detección, con primera y última hora', async () => {
+  const t = make({ reg: register(ACT_ROWS), data: { incendios: { puntos: [Q] } } });
+  await t.api.loadRegistro();
+  const html = t.api.reincHtml(Q);
+  assert.match(html, /🛰️ <b>Actividad en 24 h<\/b> \(≤ 200 m, hasta esta detección\): <b>3 pasadas<\/b> de satélite con foco de calor \(3 detecciones\), de 07:30 a 19:30/);
+  // Con 500 m entra la detección MODIS de las 12:00.
+  t.ctx.prefs.reincM = 500;
+  assert.match(t.api.reincHtml(Q), /<b>4 pasadas<\/b>.*\(4 detecciones\), de 07:30 a 19:30/);
+});
+
+test('una sola pasada lo dice, y sin fecha no hay actividad', async () => {
+  const t = make({ reg: register([[LAT, LON, '2026-12-01', R_MIN('2026-12-01T19:30Z')]]) });
+  await t.api.loadRegistro();
+  assert.match(t.api.reincHtml(Q), /<b>1 pasada<\/b> de satélite con foco de calor \(1 detección, 19:30\); ninguna otra en las 24 h previas/);
+  assert.match(t.api.reincHtml({ lat: LAT, lon: LON, fecha: null }), /Actividad en 24 h.*s\/d \(detección sin fecha\)/);
+});
+
+test('foco: actividad hasta su última detección; la tarjeta la muestra solo con más de una pasada', async () => {
+  const early = { lat: north(100), lon: LON, fecha: '2026-12-10T07:30Z', foco: 0, producto: 'VIIRS_NOAA20_NRT' };
+  const t = make({ reg: register(ACT_ROWS), data: { incendios: { puntos: [early, Q] } } });
+  await t.api.loadRegistro();
+  assert.match(t.api.focoReincHtml({ id: 0 }), /hasta su última detección\): <b>3 pasadas<\/b>.*de 07:30 a 19:30/);
+  assert.match(t.api.reincCardHtml({ id: 0 }), /🛰️ 3 pasadas con foco en 24 h, de 07:30 a 19:30/);
+  const t2 = make({ reg: register([[LAT, LON, '2026-12-10', R_MIN('2026-12-10T19:30Z')]]), data: { incendios: { puntos: [Q] } } });
+  await t2.api.loadRegistro();
+  assert.equal(t2.api.reincCardHtml({ id: 0 }), '');
 });

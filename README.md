@@ -134,7 +134,16 @@ Cada ejecución del workflow publica una página en GitHub Pages
   fueron y el día de la última. Cuenta solo días locales (hora de Costa Rica) anteriores al de
   la detección: el propio punto y las demás detecciones de ese mismo día no cuentan, ni las
   posteriores. En un foco se muestra el máximo entre sus puntos; la tarjeta solo aparece si
-  hay reincidencia. El radio se cambia en *Ajustes* → «🔁 Reincidencia de focos de calor»
+  hay reincidencia.
+- **Actividad en 24 h** (🛰️, debajo de la reincidencia): cuántas **pasadas de satélite**
+  detectaron puntos de calor a la misma distancia del punto (o de cualquier punto del foco) en
+  las 24 h que terminan en esa detección (en un foco, en la última), incluida esa pasada, con
+  la hora de la primera y de la última. Una pasada es un producto de FIRMS (VIIRS NOAA-20,
+  VIIRS NOAA-21 o MODIS) en un momento: detecciones del mismo producto con 20 min o menos de
+  diferencia son la misma pasada. Las tarjetas de *Incendios* la muestran cuando hay más de una.
+  No mide horas de actividad: VIIRS y MODIS ven Costa Rica pocas veces al día (en general de
+  noche y la madrugada, a media mañana y cerca del mediodía), así que entre pasadas no hay datos, y una
+  pasada sin foco no se cuenta porque puede deberse a nubes o humo. El radio de las dos se cambia en *Ajustes* → «🔁 Reincidencia de focos de calor»
   (también desde el menú, «Radio de reincidencia»), entre 50 y 5000 m; se guarda en el
   navegador y se recalcula al momento, sin otra ejecución. No cambia `ajustes.yaml`, los
   mensajes ni las descargas. Los datos salen del **registro de detecciones**
@@ -696,7 +705,7 @@ reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI 
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
 se prueban las reglas de la verificación en el navegador y la navegación con brújula
 (declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX) y el cálculo
-de la reincidencia (frente a un recuento por fuerza bruta); si hay un Postgres local
+de la reincidencia y de las pasadas en 24 h (frente a un recuento por fuerza bruta); si hay un Postgres local
 accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
 incluidas las de las fotos.
 
@@ -723,7 +732,9 @@ incluidas las de las fotos.
   vigiladas no hay datos. Cuenta todas las confianzas, aunque el mapa las filtre. Un píxel VIIRS
   mide unos 375 m y uno MODIS 1 km, y el centro del píxel cambia de una pasada a otra: con
   200 m pueden quedar fuera detecciones repetidas del mismo sitio. Para comparar sitios, un radio
-  de 375-500 m (VIIRS) o de 1000 m (MODIS) es más realista.
+  de 375-500 m (VIIRS) o de 1000 m (MODIS) es más realista. La actividad en 24 h solo cuenta
+  pasadas **con** detección; no sabe cuántas pasadas vieron el sitio sin foco (no se guardan las
+  órbitas), así que «1 pasada» no prueba que el fuego se apagó.
 - **Imagen satelital del día**: es la que NASA publica en GIBS, con resolución de 375 m
   (VIIRS) o 250 m (MODIS); muestra humo y nubes, no la cicatriz de un incendio pequeño.
 - **Cuota de Open-Meteo por IP**: el límite gratuito es por dirección IP, y los servidores de
@@ -812,7 +823,7 @@ site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin 
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
-site/reincidencia.js      reincidencia de focos de calor: días anteriores con focos dentro del radio
+site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
