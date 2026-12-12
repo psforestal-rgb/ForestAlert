@@ -572,9 +572,9 @@
       <p>Última: <b>${esc(fmtDateTime(f.ultima))}</b> (${esc(ago(f.ultima))})</p>
       <p>FRP máx.: ${esc(num(f.frp_max))} MW · conf. ${esc(confList(f.conf))}</p>
       <p>${esc((f.productos || []).map(product).join(', '))}</p>
+      ${f.rayos ? `<p>⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
-      ${f.rayos ? `<p>⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</p>`;
@@ -669,8 +669,8 @@
           · FRP máx. ${esc(num(f.frp_max))} MW</h3>
         ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
-        <p>${esc(f.asp || areaName(f.area))}</p>
         ${f.rayos ? `<p class="muted">⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
+        <p>${esc(f.asp || areaName(f.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
