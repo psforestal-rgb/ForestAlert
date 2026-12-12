@@ -30,6 +30,7 @@ from .notifiers import build_notifiers
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource, create_api_key
 from .sources.glm import GlmSource
+from .sources.imerg import ImergSource, read_rain
 from .sources.goes import GoesSource
 
 
@@ -144,6 +145,26 @@ def cmd_check(args) -> int:
                     ok = False
             except Exception as exc:  # noqa: BLE001
                 print(f"GLM {s.bucket}: ERROR {exc}")
+                ok = False
+        if isinstance(s, ImergSource):
+            try:
+                avail = s._available()
+                last = max(avail) if avail else None
+                print(f"IMERG: {len(avail)} medias horas en las últimas {s.lookback_hours:g} h"
+                      + (f", la última empieza {last}" if last else ""))
+                if last is None:
+                    ok = False
+                else:
+                    data = s._fetch_one(avail[last])
+                    bbox = (-180.0, -90.0, 180.0, 90.0)
+                    if cfg.areas:
+                        bbox = (min(a.bbox[0] for a in cfg.areas), min(a.bbox[1] for a in cfg.areas),
+                                max(a.bbox[2] for a in cfg.areas), max(a.bbox[3] for a in cfg.areas))
+                    rain, missing = read_rain(data, bbox)
+                    print(f"IMERG: último archivo leído: {len(data) / 1e6:.1f} MB, {len(rain)} celdas con lluvia"
+                          f" y {len(missing)} sin dato en las áreas")
+            except Exception as exc:  # noqa: BLE001
+                print(f"IMERG: ERROR {exc}")
                 ok = False
         if isinstance(s, GfwSource):
             for ds in s.datasets:

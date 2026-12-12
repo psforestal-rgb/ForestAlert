@@ -57,10 +57,12 @@
     atrasado: 'sin datos recientes', desconocido: 'sin comprobar',
   };
   const SOURCE_NAMES = {
-    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', glm: 'Rayos (GOES-19 GLM)', gfw: 'Deforestación (GFW)',
+    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', glm: 'Rayos (GOES-19 GLM)', imerg: 'Lluvia (NASA IMERG)', gfw: 'Deforestación (GFW)',
     riesgo: 'Riesgo (Open-Meteo)',
   };
   const RAYO_COLOR = '#ffd600';
+  // Lluvia acumulada (NASA IMERG): clases en mm y sus colores, de menos a más.
+  const LLUVIA_CLASES = [[1, '#bbdefb'], [5, '#64b5f6'], [20, '#1e88e5'], [50, '#0d47a1']];
 
   const BASEMAPS = {
     osm: {
@@ -159,7 +161,7 @@
     actTypes: { fire: true, defo: true, risk: true },
     actSort: 'nivel',
     base: 'osm',
-    capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true, rayos: false },
+    capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true, rayos: false, lluvia: false },
     firePeriod: null, // horas; null = todo el periodo del mapa
     fireConf: null, // null = el de los ajustes
     fireFrp: 0,
@@ -299,10 +301,11 @@
     falsas_alarmas: L.layerGroup(),
     otros_fuegos: L.layerGroup(),
     rayos: L.layerGroup(),
+    lluvia: L.layerGroup(),
   };
   let areaKeys = []; // capas de áreas propias ('area:<id>')
   // Orden de dibujo (abajo -> arriba). Con un solo lienzo, el orden también decide qué se pulsa.
-  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'rayos', 'deforestacion', 'incendios', 'falsas_alarmas', 'otros_fuegos', 'alertas_riesgo']);
+  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'lluvia', 'rayos', 'deforestacion', 'incendios', 'falsas_alarmas', 'otros_fuegos', 'alertas_riesgo']);
 
   function restack() {
     for (const key of stackOrder()) if (groups[key] && map.hasLayer(groups[key])) map.removeLayer(groups[key]);
@@ -792,6 +795,43 @@
       }, () => rayoPopup(c, ray));
     }
   }
+  // Lluvia estimada por NASA IMERG en la celda del foco antes de su primera detección (el mismo texto que el aviso).
+  function lluviaText(r) {
+    const mm = Number(r.mm) || 0;
+    const head = mm > 0
+      ? `Lluvia estimada (NASA IMERG) en la celda del foco en las ${num(r.horas, 0)} h previas: ${mm.toFixed(1)} mm`
+      : `Sin lluvia estimada (NASA IMERG) en la celda del foco en las ${num(r.horas, 0)} h previas`;
+    const cov = Number(r.cobertura) || 0;
+    return cov < 0.95 ? `${head} (datos de solo el ${Math.round(cov * 100)} % de ese periodo)` : head;
+  }
+  function lluviaColor(mm) {
+    let color = LLUVIA_CLASES[0][1];
+    for (const [min, c] of LLUVIA_CLASES) if (mm >= min) color = c;
+    return color;
+  }
+  function lluviaPopup(c, rain) {
+    const [lat, lon, mm] = c;
+    return `<h4>🌧️ ${esc(Number(mm).toFixed(1))} mm (NASA IMERG)</h4>
+      <p>Lluvia estimada en esta celda de unos 11 km, en las últimas ${esc(num(rain.horas, 0))} h</p>
+      ${rain.ultimo_dato ? `<p>Datos hasta ${esc(fmtDateTime(rain.ultimo_dato))}: IMERG temprano se publica unas 4 h después</p>` : ''}
+      <p class="hint">Estimación por satélite (ejecución temprana de IMERG), no medición de pluviómetro: puede no ver
+      lluvias pequeñas o cortas y exagerar o quedarse corta en tormentas.</p>
+      <p class="links"><a href="${gmaps(lat, lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+  }
+  function renderLluvia() {
+    groups.lluvia.clearLayers();
+    const rain = DATA ? DATA.lluvia : null;
+    if (!rain || !Array.isArray(rain.celdas)) return;
+    const half = (rain.celda_grados || 0.1) / 2;
+    for (const c of rain.celdas) {
+      const cell = L.rectangle([[c[0] - half, c[1] - half], [c[0] + half, c[1] + half]], {
+        renderer, stroke: false, fillColor: lluviaColor(c[2]), fillOpacity: 0.55, bubblingMouseEvents: false,
+      });
+      if (!isPhone()) cell.bindTooltip(`${esc(Number(c[2]).toFixed(1))} mm (IMERG)`, { sticky: true });
+      bindAlert(cell, () => lluviaPopup(c, rain));
+      cell.addTo(groups.lluvia);
+    }
+  }
   function focoPopup(f, nShown) {
     const near = fromUser(f.lat, f.lon);
     return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
@@ -801,6 +841,7 @@
       <p>FRP máx.: ${esc(num(f.frp_max))} MW · conf. ${esc(confList(f.conf))}</p>
       <p>${esc((f.productos || []).map(product).join(', '))}</p>
       ${f.rayos ? `<p>⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
+      ${f.lluvia ? `<p>🌧️ ${esc(lluviaText(f.lluvia))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
       ${focoReincHtml(f)}
@@ -899,6 +940,7 @@
         ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
         ${f.rayos ? `<p class="muted">⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
+        ${f.lluvia ? `<p class="muted">🌧️ ${esc(lluviaText(f.lluvia))}</p>` : ''}
         <p>${esc(f.asp || areaName(f.area))}</p>
         ${reincCardHtml(f)}
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
@@ -2136,6 +2178,10 @@
       items.push(['rayos', `Rayos últimas ${num(DATA.rayos.horas, 0)} h (GOES-19 GLM)`,
         `<span class="swatch dot" style="background:${RAYO_COLOR}"></span>`]);
     }
+    if (DATA && DATA.lluvia) {
+      items.push(['lluvia', `Lluvia últimas ${num(DATA.lluvia.horas, 0)} h (NASA IMERG)`,
+        `<span class="swatch" style="background:${LLUVIA_CLASES[2][1]}"></span>`]);
+    }
     for (const key of areaKeys.slice().reverse()) {
       const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
       const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
@@ -2198,6 +2244,19 @@
         + (ray ? `${cnt(ray.total, 'rayo', 'rayos')} en ${num(ray.horas, 0)} h · tamaño según cantidad</div>`
           + (ray.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(ray.cobertura * 100)} % del periodo</div>` : '')
           : `sin datos${histDay ? ' en días pasados' : ''}</div>`));
+    }
+    if (prefs.capas.lluvia) {
+      const rain = DATA && DATA.lluvia;
+      if (rain) {
+        parts.push(`<b>Lluvia ${num(rain.horas, 0)} h (NASA IMERG)</b>`
+          + LLUVIA_CLASES.map(([min, c], i) => {
+            const next = LLUVIA_CLASES[i + 1];
+            return `<div><span class="swatch" style="background:${c}"></span>${next ? `${min}–${next[0]}` : `≥ ${min}`} mm</div>`;
+          }).join('')
+          + (rain.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(rain.cobertura * 100)} % del periodo (IMERG temprano llega ~4 h tarde)</div>` : ''));
+      } else {
+        parts.push(`<b>Lluvia (NASA IMERG)</b><div>sin datos${histDay ? ' en días pasados' : ''}</div>`);
+      }
     }
     if (prefs.capas.riesgo && DATA && DATA.riesgo) {
       const key = currentIndex();
@@ -2888,14 +2947,14 @@
     const st = DATA.fuentes || {};
     const list = $('#status-list');
     list.innerHTML = '';
-    for (const key of ['firms', 'goes', 'glm', 'gfw', 'riesgo']) {
+    for (const key of ['firms', 'goes', 'glm', 'imerg', 'gfw', 'riesgo']) {
       const s = st[key];
       if (!s) continue;
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip ' + s.estado;
       const shortName = key === 'goes' ? 'GOES-19' : SOURCE_NAMES[key].split(' ')[0];
-      const chipIcon = { firms: '🔥', goes: '🛰️', glm: '⚡', gfw: '🌳', riesgo: '⚠️' }[key] || '';
+      const chipIcon = { firms: '🔥', goes: '🛰️', glm: '⚡', imerg: '🌧️', gfw: '🌳', riesgo: '⚠️' }[key] || '';
       chip.innerHTML = `<span class="chip-ico" aria-hidden="true">${chipIcon}</span><span class="chip-label">${esc(shortName)}</span>`;
       const statusText = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
       chip.title = statusText;
@@ -2919,7 +2978,11 @@
             ? `<div class="sub">${s.ultimo_archivo ? 'Último archivo ' + esc(fmtDateTime(s.ultimo_archivo)) : 'Sin archivos leídos'}`
               + ` · solo da contexto: cuenta los rayos a ≤ ${esc(num(s.radio_km, 0))} km de cada foco en las`
               + ` ${esc(num(s.horas, 0))} h previas; no envía avisos</div>`
-            : '';
+            : key === 'imerg' && s.estado !== 'desactivada'
+              ? `<div class="sub">${s.ultimo_archivo ? 'Última media hora publicada: empieza ' + esc(fmtDateTime(s.ultimo_archivo)) : 'Sin archivos leídos'}`
+                + ` · solo da contexto: lluvia estimada en la celda de cada foco en las ${esc(num(s.horas, 0))} h previas;`
+                + ' no envía avisos</div>'
+              : '';
       li.innerHTML = `<b>${esc(SOURCE_NAMES[key])}</b>: ${esc(STATUS_ES[s.estado] || s.estado)}${s.detalle ? ' · ' + esc(s.detalle) : ''}` +
         per + (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
       list.appendChild(li);
@@ -3513,7 +3576,8 @@
     renderFires();
     renderDefo();
     renderRayos();
-    // La casilla «Rayos» solo aparece si los datos traen la capa (fuente glm activada).
+    renderLluvia();
+    // Las casillas «Rayos» y «Lluvia» solo aparecen si los datos traen la capa (fuente activada).
     try { renderOverlayControls(); } catch (err) { /* el mapa sigue */ }
     renderRisk();
     renderRiskAlerts();
