@@ -29,6 +29,7 @@ from .models import Message
 from .notifiers import build_notifiers
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource, create_api_key
+from .sources.glm import GlmSource
 from .sources.goes import GoesSource
 
 
@@ -132,6 +133,17 @@ def cmd_check(args) -> int:
                     ok = False
             except Exception as exc:  # noqa: BLE001
                 print(f"GOES {s.bucket}: ERROR {exc}")
+                ok = False
+        if isinstance(s, GlmSource):
+            try:
+                avail = s._available()
+                last = max(avail) if avail else None
+                print(f"GLM {s.bucket}/{s.product}: {len(avail)} archivos en las últimas {s.lookback_hours:g} h"
+                      + (f", el último {last}" if last else ""))
+                if not avail:
+                    ok = False
+            except Exception as exc:  # noqa: BLE001
+                print(f"GLM {s.bucket}: ERROR {exc}")
                 ok = False
         if isinstance(s, GfwSource):
             for ds in s.datasets:

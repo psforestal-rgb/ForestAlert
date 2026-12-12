@@ -126,6 +126,33 @@ def _parse_iso(s: str) -> datetime:
     return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+def list_keys(http: Http, base_url: str, prefix: str) -> list[str]:
+    """Claves .nc de un prefijo de un bucket público de S3 (ListObjectsV2, con paginación)."""
+    keys: list[str] = []
+    token: str | None = None
+    while True:
+        params = {"list-type": "2", "prefix": prefix}
+        if token:
+            params["continuation-token"] = token
+        r = http.get(base_url + "/", params=params)
+        if r.status_code != 200:
+            raise RuntimeError(f"listado {prefix}: HTTP {r.status_code}")
+        try:
+            root = ET.fromstring(r.content)
+        except ET.ParseError as exc:
+            raise RuntimeError(f"listado {prefix}: respuesta no es XML ({exc})") from exc
+        for c in root.findall("s:Contents", S3_NS):
+            k = c.findtext("s:Key", default="", namespaces=S3_NS)
+            if k.endswith(".nc"):
+                keys.append(k)
+        if root.findtext("s:IsTruncated", default="false", namespaces=S3_NS) != "true":
+            break
+        token = root.findtext("s:NextContinuationToken", default="", namespaces=S3_NS) or None
+        if not token:
+            break
+    return keys
+
+
 # ------------------------------------------------------------- rejilla fija
 class FixedGrid:
     """Rejilla fija del ABI: conversión entre (x, y) en radianes y latitud/longitud.
@@ -446,29 +473,7 @@ class GoesSource:
     # -- descarga ----------------------------------------------------------
     def _list_hour(self, hour: datetime) -> list[str]:
         prefix = f"{self.product}/{hour:%Y}/{hour.timetuple().tm_yday:03d}/{hour:%H}/"
-        keys: list[str] = []
-        token: str | None = None
-        while True:
-            params = {"list-type": "2", "prefix": prefix}
-            if token:
-                params["continuation-token"] = token
-            r = self.http.get(self.base_url + "/", params=params)
-            if r.status_code != 200:
-                raise RuntimeError(f"listado {prefix}: HTTP {r.status_code}")
-            try:
-                root = ET.fromstring(r.content)
-            except ET.ParseError as exc:
-                raise RuntimeError(f"listado {prefix}: respuesta no es XML ({exc})") from exc
-            for c in root.findall("s:Contents", S3_NS):
-                k = c.findtext("s:Key", default="", namespaces=S3_NS)
-                if k.endswith(".nc"):
-                    keys.append(k)
-            if root.findtext("s:IsTruncated", default="false", namespaces=S3_NS) != "true":
-                break
-            token = root.findtext("s:NextContinuationToken", default="", namespaces=S3_NS) or None
-            if not token:
-                break
-        return keys
+        return list_keys(self.http, self.base_url, prefix)
 
     def _available_scans(self) -> dict[str, str]:
         """{inicio del barrido (ISO): clave del archivo} de las últimas lookback_hours horas."""

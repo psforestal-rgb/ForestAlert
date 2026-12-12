@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -29,6 +30,20 @@ def gfw_map_link() -> str:
     return "https://www.globalforestwatch.org/map/"
 
 
+def lightning_text(info: dict) -> str:
+    """Frase sobre los rayos cerca de un foco a partir de GlmSource.near()."""
+    radio = f"{info['radio_km']:g}"
+    horas = f"{info['horas']:g}"
+    cov = float(info.get("cobertura") or 0)
+    if info["n"]:
+        txt = f"Rayos (GOES-19 GLM) a ≤ {radio} km en las {horas} h previas: {info['n']}"
+    else:
+        txt = f"Sin rayos (GOES-19 GLM) a ≤ {radio} km en las {horas} h previas"
+    if cov < 0.95:
+        txt += f" (datos de solo el {cov * 100:.0f} % de ese periodo)"
+    return txt
+
+
 class Formatter:
     def __init__(
         self,
@@ -45,6 +60,8 @@ class Formatter:
         self.max_items = max_items
         self.protected = protected
         self.show_crtm05 = show_crtm05
+        # Rayos cerca de un foco (GOES-19 GLM): función (lat, lon, hora) -> dict | None. La fija App.
+        self.lightning = None
 
     def fmt_dt(self, dt: datetime | None, with_time: bool = True) -> str:
         if dt is None:
@@ -108,6 +125,9 @@ class Formatter:
                     f"   GOES-19: {len(goes)} píxel(es) · primera detección {self.fmt_dt(min(firsts) if firsts else None)}"
                     f" · hasta {scans} barrido(s) de 10 min por píxel"
                 )
+            ray = self.lightning_line(c)
+            if ray:
+                lines.append(ray)
             lines += self.location_lines(c.lat, c.lon)
         if len(clusters) > self.max_items:
             lines.append(f"… y {len(clusters) - self.max_items} foco(s) más.")
@@ -134,6 +154,20 @@ class Formatter:
             severity=sev,
             kind="fire",
         )
+
+    def lightning_line(self, c: Cluster, indent: str = "   ") -> str | None:
+        """Rayos (GOES-19 GLM) cerca del foco antes de su primera detección; None si no hay datos."""
+        if self.lightning is None:
+            return None
+        firsts = [e.attrs.get("primera") or e.when for e in c.events if (e.attrs.get("primera") or e.when)]
+        try:
+            info = self.lightning(c.lat, c.lon, min(firsts) if firsts else None)
+        except Exception:  # noqa: BLE001 - el contexto de rayos nunca impide el aviso
+            logging.getLogger(__name__).exception("Rayos GLM")
+            return None
+        if not info:
+            return None
+        return indent + lightning_text(info)
 
     def deforestation_message(self, area: Area, events: list[Event], cluster_km: float) -> Message:
         lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)", ""]

@@ -13,6 +13,7 @@ página web con el mapa de todas las alertas activas.
 |---|---|---|---|
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS NOAA-20 y NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
 | 🔥 Incendio activo | **NOAA GOES-19** (ABI, producto FDC de disco completo) | Focos de calor cada 10 min, píxel de ~2 km; se avisan solo si se repiten en 2 barridos | ~1 h (ejecución horaria) |
+| ⚡ Contexto (no avisa) | **NOAA GOES-19 GLM** (rayos) | Rayos a ≤ 10 km de cada foco en las 24 h previas, en el aviso y en el mapa; capa «Rayos» | ~1 h (ejecución horaria) |
 | ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
@@ -415,6 +416,80 @@ la búsqueda. Tampoco se ha comparado GOES-19 con FIRMS en los mismos días sobr
 archivos de FIRMS de días pasados necesitan la clave), así que no hay una cifra propia de
 cuántas detecciones de GOES-19 coinciden con VIIRS.
 
+## Rayos de GOES-19 (GLM, NOAA)
+
+El *Geostationary Lightning Mapper* (GLM) de GOES-19 detecta rayos de día y de noche. Su
+producto de nivel 2 `GLM-L2-LCFA` se publica cada 20 segundos en el mismo bucket público de NOAA
+en AWS que los focos de GOES-19 (`noaa-goes19`, sin clave ni cuenta).
+
+**Qué hace ForestAlert con él (fuente `glm`):** no envía avisos propios, porque un rayo no es un
+incendio. Añade contexto:
+
+- en cada foco de un aviso de incendio, una línea como
+  `Rayos (GOES-19 GLM) a ≤ 10 km en las 24 h previas: 7` (o `Sin rayos …`), contada antes de la
+  primera detección del foco. Si en ese periodo faltan archivos (por ejemplo el primer día, que
+  aún no hay 24 h leídas), lo dice: `(datos de solo el 40 % de ese periodo)`;
+- lo mismo en la ventana de cada foco del mapa, en su tarjeta de la lista y en las descargas
+  (columnas `rayos_glm_foco` y `rayos_glm_cobertura` de `focos.csv`, GeoJSON y KML);
+- una capa **Rayos** en el mapa (apagada al inicio): los destellos de las últimas 24 h agrupados
+  en celdas de ~5,5 km; el tamaño del punto crece con la cantidad.
+
+Sirve para valorar si un foco pudo empezar por un rayo y a cuál ir primero. No prueba la causa:
+en Costa Rica la mayoría de los incendios forestales los provoca la gente, y un foco sin rayos
+cerca no descarta un rayo que el sensor no vio.
+
+**Cómo se calcula.** En cada ejecución se descargan solo los archivos de 20 s nuevos de las
+últimas `lookback_hours` horas (3 por defecto), en paralelo, y se guardan en `state/glm.json`,
+durante 48 h, el número de destellos por hora y por celda dentro de la región (áreas y vista del
+mapa con 0,5° de margen) y qué archivos se leyeron. Las cuentas van por horas completas: desde la
+hora de (primera detección − 24 h) hasta la hora de la primera detección, ambas incluidas, y por
+el centro de cada celda. Con celdas de 0,05° el borde del radio de 10 km tiene un margen de unos
+±4 km.
+
+**Medido (12-12-2026, desde este entorno, no desde GitHub Actions):** una hora son unos 180
+archivos y 69 MB (tarde seca de diciembre, 0 destellos sobre Costa Rica) a 94 MB (15-10-2026,
+hora con tormentas: 374 destellos en la región); 3 h (539 archivos, 189 MB) se leyeron en 5,2 s
+con 8 descargas en paralelo. En la ejecución horaria normal se leen unos 180 archivos.
+
+| Clave en `config.yaml` (`sources.glm`) | Por defecto | Qué hace |
+|---|---|---|
+| `enabled` | `true` | `false` quita la línea de rayos, la capa y el estado |
+| `lookback_hours` | 3 | horas revisadas en cada ejecución (cubre ejecuciones que se saltan) |
+| `max_files_per_run` / `time_budget_seconds` | 600 / 240 | topes por ejecución; los archivos que no entran se leen en la siguiente |
+| `workers` | 8 | descargas en paralelo |
+| `retention_hours` | 48 | horas guardadas en `state/glm.json` |
+| `cell_deg` | 0,05 | tamaño de celda (°) |
+| `radius_km` / `window_hours` | 10 / 24 | radio y horas previas de la línea de cada foco (y horas de la capa) |
+| `stale_minutes` | 30 | sin archivos nuevos en este tiempo, la fuente sale como «sin datos recientes» |
+
+**Límites, según NOAA:**
+
+- Es rayo **total**: dentro de la nube, entre nubes y nube-tierra, sin distinguirlos. Los que
+  encienden fuegos son los nube-tierra, así que la cifra los incluye pero no los separa.
+- Detecta del 70 al 90 % de los destellos (página del GLM de NESDIS); en la validación
+  provisional de GOES-19 la eficiencia media fue del 75,3 %, con un 1,8 % de falsos eventos
+  (reflejo del sol en agua y granjas solares, amaneceres y atardeceres sobre el mar), y el error
+  de ubicación más probable fue de 3,7 km. El píxel mide ~8 km en el nadir y ~14 km en el borde.
+- El producto de GOES-19 está en madurez **provisional**: NOAA advierte que el usuario debe
+  revisar los datos antes de usarlos.
+- La hora de cada destello se toma del inicio de su archivo (error menor de 20 s).
+
+**Documentación consultada:**
+
+- NOAA NESDIS, [Geostationary Lightning Mapper (GLM)](https://www.nesdis.noaa.gov/our-satellites/currently-flying/goes-east-west/geostationary-lightning-mapper-glm):
+  tipos de rayo, resolución y eficiencia de detección.
+- NOAA, [GOES-19 GLM Provisional ReadMe (13-3-2025)](https://noaasis.noaa.gov/pdf/ps-pvr/goes19/GLM/Provisional/GOES-19_GLM_Provisional_ReadMe.pdf):
+  eficiencia del 75,3 %, falsos eventos, error de ubicación y uso desde el 12-2-2025.
+- AWS, [registro de NOAA GOES en Open Data](https://registry.opendata.aws/noaa-goes/): bucket y acceso sin cuenta.
+- Las variables (`flash_lat`, `flash_lon`, en float32) y el volumen por hora se tomaron de
+  archivos reales del bucket.
+
+**No verificado:** no se ha comparado el GLM con una red de rayos en tierra sobre Costa Rica ni
+con incendios causados por rayo, así que no hay una cifra propia de cuántos rayos ve en la zona.
+Tampoco se ha medido el tiempo de descarga desde los servidores de GitHub Actions (solo desde
+este entorno); los topes de archivos y de tiempo evitan que una descarga lenta alargue la
+ejecución.
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -539,7 +614,8 @@ No necesita clave (uso no comercial gratuito).
 No necesita clave ni cuenta: los archivos están en el repositorio público de NOAA en AWS
 (bucket `noaa-goes19`, región us-east-1, acceso sin cuenta según el
 [registro de Open Data de AWS](https://registry.opendata.aws/noaa-goes/)). Detalles en
-[Focos de GOES-19](#focos-de-goes-19-noaa).
+[Focos de GOES-19](#focos-de-goes-19-noaa). Lo mismo vale para los rayos del GLM (mismo bucket):
+[Rayos de GOES-19](#rayos-de-goes-19-glm-noaa).
 
 ## Paso 2 – Canales de aviso
 
@@ -762,7 +838,7 @@ Sin Docker: `pip install -r requirements.txt`, exporte las variables y ejecute
 ## Comandos
 
 ```bash
-python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19 y campos de GFW
+python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19, archivos del GLM y campos de GFW
 python -m forestalert test-notify    # mensaje de prueba por todos los canales activos
 python -m forestalert run --dry-run  # muestra los mensajes sin enviar ni guardar estado
 python -m forestalert run            # una ejecución (cron / Actions). Código 2 si falló algún envío
@@ -782,7 +858,7 @@ python -m pytest -q
 En GitHub corren solas en cada solicitud de cambios (*pull request*) hacia `main`
 (`.github/workflows/pruebas.yml`), antes de fusionar.
 
-Las pruebas simulan las respuestas de FIRMS, GOES-19 (archivos NetCDF generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
+Las pruebas simulan las respuestas de FIRMS, GOES-19 y su GLM (archivos NetCDF generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
@@ -851,6 +927,10 @@ incluidas las de las fotos.
   detecciones de un solo barrido no se avisan (persistencia), así que un fuego corto que solo
   aparece una vez se pierde a cambio de menos falsas alarmas. El producto está en madurez
   provisional según NOAA.
+- **Los rayos son contexto, no causa**: el GLM no distingue los rayos nube-tierra y no detecta
+  todos (≈75 % según NOAA). Un foco con rayos cerca no tiene por qué ser de origen natural ni uno
+  sin rayos descarta un rayo. El primer día tras activarlo, cada línea indica qué parte de las
+  24 h tiene datos.
 - **Suomi NPP ya no publica**: FIRMS dejó de producir sus focos el 2 de noviembre de 2026.
   Quedan VIIRS en NOAA-20 y NOAA-21 (mismo horario) y MODIS. Si `VIIRS_SNPP_NRT` sigue en
   `config.yaml`, se omite con un aviso en el registro.
@@ -886,6 +966,7 @@ Se pueden añadir como nuevas fuentes en `forestalert/sources/` siguiendo la int
 forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
   sources/goes.py         NOAA GOES-19 ABI FDC (AWS, cada 10 min) con persistencia y caché
+  sources/glm.py          NOAA GOES-19 GLM: rayos cerca de los focos y capa del mapa (AWS, cada 20 s)
   sources/gfw.py          Global Forest Watch Data API
   sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
   indices.py              Fosberg, Chandler y FWI canadiense, con sus clases
@@ -921,5 +1002,5 @@ areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
-Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 (NOAA Open Data Dissemination), Global Forest Watch (WRI, UMD, Wageningen University),
+Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 ABI y GLM (NOAA Open Data Dissemination), Global Forest Watch (WRI, UMD, Wageningen University),
 Open-Meteo (CC BY 4.0), SINAC (áreas silvestres protegidas), IGN/SNIT (límite terrestre). Cite las fuentes si difunde las alertas.

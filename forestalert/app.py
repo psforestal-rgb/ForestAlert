@@ -22,12 +22,19 @@ from .satif import SatifRecorder
 from .sources.fireweather import FireWeatherSource
 from .sources.firms import FirmsSource
 from .sources.gfw import GfwSource
+from .sources.glm import GlmSource
 from .sources.goes import GoesSource
 from .state import State
 
 log = logging.getLogger(__name__)
 
-SOURCE_CLASSES = {"firms": FirmsSource, "goes": GoesSource, "gfw": GfwSource, "fire_weather": FireWeatherSource}
+SOURCE_CLASSES = {
+    "firms": FirmsSource,
+    "goes": GoesSource,
+    "gfw": GfwSource,
+    "fire_weather": FireWeatherSource,
+    "glm": GlmSource,  # rayos: solo contexto de los avisos y del mapa, no avisa por sí misma
+}
 BOOTSTRAP_SOURCES = {"firms", "goes", "gfw"}  # el riesgo meteorológico se avisa siempre
 POINT_SOURCES = {"firms", "goes", "gfw"}  # fuentes con detecciones puntuales
 
@@ -103,6 +110,9 @@ class App:
                 if not cache_path.is_absolute():
                     cache_path = cfg.base_dir / cache_path
                 src.prepare(cfg.areas, cfg.exclusive_areas, cfg.timezone, cache_path)
+        glm = next((s for s in self.sources if getattr(s, "name", None) == "glm"), None)
+        if glm is not None:
+            self.fmt.lightning = glm.near
 
     def _region(self, margin: float = 0.5) -> tuple[float, float, float, float] | None:
         """bbox que cubre todas las áreas y la vista del mapa (con margen en grados)."""

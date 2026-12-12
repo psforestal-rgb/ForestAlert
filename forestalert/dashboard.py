@@ -259,6 +259,7 @@ class DashboardBuilder:
                 "conf": c.confidences(),
                 "productos": sorted({str(e.attrs.get("product")) for e in c.events}),
                 "area": area.id,
+                "rayos": self._lightning_near(c),
                 **self._location(c.lat, c.lon),
             })
             for e in c.events:
@@ -276,6 +277,32 @@ class DashboardBuilder:
                     "crtm05": _crtm(e.lat, e.lon),
                 })
         return {"dias": self.fire_days, "focos": focos, "puntos": points, "truncado": truncated}
+
+    def _lightning_near(self, c: Any) -> dict[str, Any] | None:
+        """Rayos de GOES-19 GLM cerca del foco antes de su primera detección (None sin datos)."""
+        glm = self.source("glm")
+        if glm is None:
+            return None
+        firsts = [e.attrs.get("primera") or e.when for e in c.events if (e.attrs.get("primera") or e.when)]
+        if not firsts:
+            return None
+        try:
+            return glm.near(c.lat, c.lon, min(firsts))
+        except Exception as exc:  # noqa: BLE001 - el contexto de rayos no impide el mapa
+            log.warning("Rayos GLM cerca de un foco: %s", exc)
+            self.add_errors("glm", [f"GLM: {exc}"])
+            return None
+
+    def _lightning_payload(self, bbox: tuple[float, float, float, float]) -> dict[str, Any] | None:
+        glm = self.source("glm")
+        if glm is None:
+            return None
+        try:
+            return glm.map_payload(bbox)
+        except Exception as exc:  # noqa: BLE001 - la capa de rayos no impide el mapa
+            log.exception("Capa de rayos GLM")
+            self.add_errors("glm", [f"GLM: {exc}"])
+            return None
 
     def _defo_payload(self) -> dict[str, Any]:
         items = _priority_then_newest(self.defo)
@@ -413,6 +440,34 @@ class DashboardBuilder:
                 "lectura": goes.last_run,
                 "errores": errs[:10],
             }
+        glm = self.source("glm")
+        if glm is None:
+            out["glm"] = {"estado": "desactivada", "detalle": "Fuente desactivada en config.yaml"}
+        else:
+            try:
+                fresh = glm.freshness()
+            except Exception as exc:  # noqa: BLE001 - informativo
+                log.warning("Frescura de GLM: %s", exc)
+                fresh = {"estado": "desconocido", "detalle": str(exc)}
+            errs = self.errors.get("glm", []) + [e for e in glm.errors if e not in self.errors.get("glm", [])]
+            if errs:
+                estado = "error"
+            elif fresh.get("estado") == "atrasado":
+                estado = "atrasado"
+            else:
+                estado = "ok"
+            detalle = glm.mode
+            if fresh.get("detalle"):
+                detalle += " · " + fresh["detalle"]
+            out["glm"] = {
+                "estado": estado,
+                "detalle": detalle,
+                "ultimo_archivo": fresh.get("ultimo"),
+                "radio_km": glm.radius_km,
+                "horas": glm.window_hours,
+                "lectura": glm.last_run,
+                "errores": errs[:10],
+            }
         gfw = self.source("gfw")
         if gfw is None:
             key = (self.cfg.section("sources", "gfw").get("api_key") or "").strip()
@@ -499,6 +554,9 @@ class DashboardBuilder:
         else:
             w, s, e, n = -180.0, -60.0, 180.0, 75.0
         aj = self.cfg.ajustes or ajustes_mod.validate({})
+        # Antes del estado de las fuentes: sus errores deben verse en él.
+        fires = self._fires_payload()
+        lightning = self._lightning_payload((w, s, e, n))
         return {
             "version": DATA_VERSION,
             "programa": f"ForestAlert {__version__}",
@@ -522,9 +580,10 @@ class DashboardBuilder:
             ],
             "fuentes": self._status(risk),
             "canales": self._channels(),
-            "incendios": self._fires_payload(),
+            "incendios": fires,
             "deforestacion": self._defo_payload(),
             "riesgo": risk,
+            "rayos": lightning,
         }
 
     # -- capas -----------------------------------------------------------------

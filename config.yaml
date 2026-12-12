@@ -137,6 +137,20 @@ sources:
     exclude_points: []         # fuentes de calor fijas a ignorar: [[lat, lon, radio_km], ...]
     # min_confidence y min_frp los fija ajustes.yaml (incendios), igual que para FIRMS.
 
+  glm:                         # NOAA GOES-19 GLM – rayos cerca de los focos (AWS, sin clave). No avisa por sí sola:
+    enabled: true              # añade a cada aviso de incendio y a cada foco del mapa los rayos cercanos previos,
+    bucket: noaa-goes19        # y una capa «Rayos» al mapa. Rayo total (nube-nube y nube-tierra, sin distinguir).
+    product: GLM-L2-LCFA       # un archivo cada 20 s (~0,4 MB; una hora ≈ 60-95 MB, medido en dic. 2026)
+    lookback_hours: 3          # horas hacia atrás revisadas en cada ejecución (solo se descargan archivos nuevos)
+    max_files_per_run: 600     # tope de archivos por ejecución (3 h = 540 archivos)
+    time_budget_seconds: 240   # tope de tiempo de descarga por ejecución
+    workers: 8                 # descargas en paralelo
+    retention_hours: 48        # recuentos guardados en state/glm.json
+    cell_deg: 0.05             # celdas de ~5,5 km (píxel GLM ~8 km; error de ubicación típico 3,7 km)
+    radius_km: 10              # radio alrededor del foco en que se cuentan los rayos
+    window_hours: 24           # horas previas a la primera detección del foco (y periodo de la capa del mapa)
+    stale_minutes: 30          # sin archivos nuevos en este tiempo, la fuente se marca «sin datos recientes»
+
   gfw:                         # Global Forest Watch – alertas de deforestación/perturbación
     enabled: auto              # se activa si existe GFW_API_KEY
     api_key: "${GFW_API_KEY}"
