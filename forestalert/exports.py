@@ -6,6 +6,8 @@ Se generan en cada publicación, dentro del sitio, en data/descargas/:
   focos.kml      un Placemark por detección (Google Earth, Avenza, QGIS)
 Contienen todas las detecciones del periodo del mapa, sin filtros de confianza ni
 FRP (los mismos datos que dibuja la página), con nivel, área, foco y ASP.
+rayos_glm_foco: destellos de GOES-19 GLM a ≤ radio_km del foco en las horas previas a su primera
+detección (vacío si no hay datos de rayos); rayos_glm_cobertura: fracción de ese periodo con datos.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 CSV_FIELDS = [
     "fecha_utc", "fecha_local", "latitud", "longitud", "crtm05_este", "crtm05_norte", "producto",
     "satelite", "confianza", "frp_mw", "dia_noche", "nivel", "area", "foco", "asp_del_foco",
+    "rayos_glm_foco", "rayos_glm_cobertura",
 ]
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta"}
 
@@ -68,6 +71,8 @@ def rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
             "area": a.get("nombre") or p.get("area") or "",
             "foco": p.get("foco"),
             "asp_del_foco": f.get("asp") or "",
+            "rayos_glm_foco": (f.get("rayos") or {}).get("n"),
+            "rayos_glm_cobertura": (f.get("rayos") or {}).get("cobertura"),
         })
     return out
 

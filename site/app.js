@@ -57,8 +57,10 @@
     atrasado: 'sin datos recientes', desconocido: 'sin comprobar',
   };
   const SOURCE_NAMES = {
-    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', gfw: 'Deforestación (GFW)', riesgo: 'Riesgo (Open-Meteo)',
+    firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', glm: 'Rayos (GOES-19 GLM)', gfw: 'Deforestación (GFW)',
+    riesgo: 'Riesgo (Open-Meteo)',
   };
+  const RAYO_COLOR = '#ffd600';
 
   const BASEMAPS = {
     osm: {
@@ -157,7 +159,7 @@
     actTypes: { fire: true, defo: true, risk: true },
     actSort: 'nivel',
     base: 'osm',
-    capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true },
+    capas: { incendios: true, deforestacion: true, riesgo: false, alertas_riesgo: true, asp: true, rayos: false },
     firePeriod: null, // horas; null = todo el periodo del mapa
     fireConf: null, // null = el de los ajustes
     fireFrp: 0,
@@ -289,10 +291,11 @@
     alertas_riesgo: L.layerGroup(),
     falsas_alarmas: L.layerGroup(),
     otros_fuegos: L.layerGroup(),
+    rayos: L.layerGroup(),
   };
   let areaKeys = []; // capas de áreas propias ('area:<id>')
   // Orden de dibujo (abajo -> arriba). Con un solo lienzo, el orden también decide qué se pulsa.
-  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'deforestacion', 'incendios', 'falsas_alarmas', 'otros_fuegos', 'alertas_riesgo']);
+  const stackOrder = () => ['asp'].concat(areaKeys, ['riesgo', 'rayos', 'deforestacion', 'incendios', 'falsas_alarmas', 'otros_fuegos', 'alertas_riesgo']);
 
   function restack() {
     for (const key of stackOrder()) if (groups[key] && map.hasLayer(groups[key])) map.removeLayer(groups[key]);
@@ -530,6 +533,37 @@
       crtm: p.crtm05 ? crtm(p.crtm05) : '',
     };
   }
+  // Rayos de GOES-19 GLM cerca del foco antes de su primera detección (el mismo texto que el aviso).
+  function rayosText(r) {
+    const head = r.n
+      ? `Rayos (GOES-19 GLM) a ≤ ${num(r.radio_km, 0)} km en las ${num(r.horas, 0)} h previas: ${r.n}`
+      : `Sin rayos (GOES-19 GLM) a ≤ ${num(r.radio_km, 0)} km en las ${num(r.horas, 0)} h previas`;
+    const cov = Number(r.cobertura) || 0;
+    return cov < 0.95 ? `${head} (datos de solo el ${Math.round(cov * 100)} % de ese periodo)` : head;
+  }
+  function rayoPopup(c, ray) {
+    const [lat, lon, n, last] = c;
+    const km = Math.round((ray.celda_grados || 0.05) * 111);
+    return `<h4>⚡ ${cnt(n, 'rayo', 'rayos')} (GOES-19 GLM)</h4>
+      <p>En una celda de unos ${esc(String(km))} km, en las últimas ${esc(num(ray.horas, 0))} h</p>
+      <p>El último, en la hora que empieza el ${esc(fmtDateTime(last))}</p>
+      <p class="hint">Rayo total: dentro de la nube, entre nubes y nube-tierra, sin distinguirlos. NOAA indica que el GLM
+      detecta en promedio un 75 % de los destellos y que su error de ubicación típico es de 3,7 km.</p>
+      <p class="links"><a href="${gmaps(lat, lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+  }
+  function renderRayos() {
+    groups.rayos.clearLayers();
+    const ray = DATA ? DATA.rayos : null;
+    if (!ray || !Array.isArray(ray.celdas)) return;
+    // Primero las celdas con menos rayos para que las de más queden encima.
+    const cells = ray.celdas.slice().sort((a, b) => a[2] - b[2]);
+    for (const c of cells) {
+      const r = Math.max(4, Math.min(12, 3 + Math.sqrt(c[2]) * 1.5));
+      addPointAlert(groups.rayos, [c[0], c[1]], {
+        radius: r, color: '#6d5a00', weight: 1, fillColor: RAYO_COLOR, fillOpacity: 0.8,
+      }, () => rayoPopup(c, ray));
+    }
+  }
   function focoPopup(f, nShown) {
     const near = fromUser(f.lat, f.lon);
     return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
@@ -540,6 +574,7 @@
       <p>${esc((f.productos || []).map(product).join(', '))}</p>
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
+      ${f.rayos ? `<p>⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</p>`;
@@ -635,6 +670,7 @@
         ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
         <p>${esc(f.asp || areaName(f.area))}</p>
+        ${f.rayos ? `<p class="muted">⚡ ${esc(rayosText(f.rayos))}</p>` : ''}
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
@@ -1866,6 +1902,10 @@
       ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', '<span class="swatch dot" style="background:#c62828"></span>'],
       ['riesgo', 'Riesgo por punto (índice elegido en la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
     ];
+    if (DATA && DATA.rayos) {
+      items.push(['rayos', `Rayos últimas ${num(DATA.rayos.horas, 0)} h (GOES-19 GLM)`,
+        `<span class="swatch dot" style="background:${RAYO_COLOR}"></span>`]);
+    }
     for (const key of areaKeys.slice().reverse()) {
       const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
       const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
@@ -1921,6 +1961,13 @@
     if (prefs.capas.alertas_riesgo && riskLevels.length) {
       parts.push('<b>Avisos de riesgo</b>' + riskLevels.slice().reverse().map(([name], i) =>
         `<div><span class="swatch dot" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
+    }
+    if (prefs.capas.rayos) {
+      const ray = DATA && DATA.rayos;
+      parts.push(`<b>Rayos (GOES-19 GLM)</b><div><span class="swatch dot" style="background:${RAYO_COLOR}"></span>`
+        + (ray ? `${cnt(ray.total, 'rayo', 'rayos')} en ${num(ray.horas, 0)} h · tamaño según cantidad</div>`
+          + (ray.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(ray.cobertura * 100)} % del periodo</div>` : '')
+          : `sin datos${histDay ? ' en días pasados' : ''}</div>`));
     }
     if (prefs.capas.riesgo && DATA && DATA.riesgo) {
       const key = currentIndex();
@@ -2611,14 +2658,14 @@
     const st = DATA.fuentes || {};
     const list = $('#status-list');
     list.innerHTML = '';
-    for (const key of ['firms', 'goes', 'gfw', 'riesgo']) {
+    for (const key of ['firms', 'goes', 'glm', 'gfw', 'riesgo']) {
       const s = st[key];
       if (!s) continue;
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip ' + s.estado;
       const shortName = key === 'goes' ? 'GOES-19' : SOURCE_NAMES[key].split(' ')[0];
-      const chipIcon = { firms: '🔥', goes: '🛰️', gfw: '🌳', riesgo: '⚠️' }[key] || '';
+      const chipIcon = { firms: '🔥', goes: '🛰️', glm: '⚡', gfw: '🌳', riesgo: '⚠️' }[key] || '';
       chip.innerHTML = `<span class="chip-ico" aria-hidden="true">${chipIcon}</span><span class="chip-label">${esc(shortName)}</span>`;
       const statusText = `${SOURCE_NAMES[key]}: ${STATUS_ES[s.estado] || s.estado}${s.detalle ? ' · ' + s.detalle : ''}`;
       chip.title = statusText;
@@ -2638,7 +2685,11 @@
           ? `<div class="sub">${s.ultimo_barrido ? 'Último barrido ' + esc(fmtDateTime(s.ultimo_barrido)) : 'Sin barridos leídos'}`
             + `${s.ultima_deteccion_region ? ' · última detección confirmada en la región ' + esc(fmtDateTime(s.ultima_deteccion_region)) : ''}`
             + `${s.confirmacion ? ' · se confirma con ' + esc(s.confirmacion) : ''}</div>`
-          : '';
+          : key === 'glm' && s.estado !== 'desactivada'
+            ? `<div class="sub">${s.ultimo_archivo ? 'Último archivo ' + esc(fmtDateTime(s.ultimo_archivo)) : 'Sin archivos leídos'}`
+              + ` · solo da contexto: cuenta los rayos a ≤ ${esc(num(s.radio_km, 0))} km de cada foco en las`
+              + ` ${esc(num(s.horas, 0))} h previas; no envía avisos</div>`
+            : '';
       li.innerHTML = `<b>${esc(SOURCE_NAMES[key])}</b>: ${esc(STATUS_ES[s.estado] || s.estado)}${s.detalle ? ' · ' + esc(s.detalle) : ''}` +
         per + (s.errores && s.errores.length ? `<div class="err">${s.errores.map(esc).join('<br>')}</div>` : '');
       list.appendChild(li);
@@ -3231,6 +3282,9 @@
     renderHeader();
     renderFires();
     renderDefo();
+    renderRayos();
+    // La casilla «Rayos» solo aparece si los datos traen la capa (fuente glm activada).
+    try { renderOverlayControls(); } catch (err) { /* el mapa sigue */ }
     renderRisk();
     renderRiskAlerts();
     renderActive();
