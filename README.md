@@ -14,6 +14,7 @@ página web con el mapa de todas las alertas activas.
 | 🔥 Incendio activo | **NASA FIRMS** (VIIRS NOAA-20 y NOAA-21, MODIS) | Focos de calor detectados por satélite | ~3 h tras el paso del satélite |
 | 🔥 Incendio activo | **NOAA GOES-19** (ABI, producto FDC de disco completo) | Focos de calor cada 10 min, píxel de ~2 km; se avisan solo si se repiten en 2 barridos | ~1 h (ejecución horaria) |
 | ⚡ Contexto (no avisa) | **NOAA GOES-19 GLM** (rayos) | Rayos a ≤ 10 km de cada foco en las 24 h previas, en el aviso y en el mapa; capa «Rayos» | ~1 h (ejecución horaria) |
+| 🌧️ Contexto (no avisa, opcional) | **NASA GPM IMERG** temprano (lluvia) | Lluvia estimada en la celda de cada foco en las 24 h previas, en el aviso y en el mapa; capa «Lluvia». Necesita una cuenta gratuita de NASA Earthdata | ~4 h tras la observación |
 | ⚠️ Riesgo de incendio | **Open-Meteo** + índice de Fosberg (FFWI); en el mapa también Chandler (CBI) y FWI canadiense | Condiciones meteorológicas favorables a la propagación (pronóstico 7 días) | Pronóstico |
 | 🌳 Deforestación | **Global Forest Watch**: alertas integradas (GLAD-L + GLAD-S2 + RADD) y **DIST-ALERT** | Pérdida/perturbación de cobertura vegetal | Días a semanas |
 
@@ -464,6 +465,102 @@ Tampoco se ha medido el tiempo de descarga desde los servidores de GitHub Action
 este entorno); los topes de archivos y de tiempo evitan que una descarga lenta alargue la
 ejecución.
 
+## Lluvia de NASA GPM IMERG (opcional, cuenta Earthdata)
+
+IMERG estima la lluvia cada media hora en celdas de 0,1° (unos 11 km) combinando los satélites
+de microondas de la misión GPM con infrarrojo geoestacionario. ForestAlert usa la **ejecución
+temprana** (producto `GPM_3IMERGHHE` versión 07 de GES DISC), que se publica unas **4 horas**
+después de la observación.
+
+Qué hace (no envía avisos propios):
+- En cada aviso de incendio y en cada foco del mapa y de la lista añade una línea como
+  `Lluvia estimada (NASA IMERG) en la celda del foco en las 24 h previas: 6.5 mm`
+  (o `Sin lluvia estimada …`), sumada antes de la primera detección del foco (en GOES-19, el
+  inicio del episodio). Si falta parte de ese periodo, lo dice con el porcentaje: con un foco
+  recién detectado lo normal es un 80-85 %, porque las últimas ~4 h aún no están publicadas.
+- Añade al mapa la capa **Lluvia** (apagada al inicio): lluvia de las últimas 24 h por celdas,
+  en cuatro clases (1-5, 5-20, 20-50 y ≥ 50 mm).
+- En las descargas, las columnas `lluvia_imerg_mm` y `lluvia_imerg_cobertura`.
+
+Cálculo:
+- Cada archivo es global; se descarga entero y solo se guarda la región de las áreas y del mapa
+  (`state/imerg.json`, 48 h). La tasa del archivo (mm/h) se pasa a mm de esa media hora (× 0,5).
+- Se suma por horas completas, desde la hora de (primera detección − 24 h) hasta la hora de la
+  primera detección, en la celda IMERG que contiene el foco (sin radio).
+- Las celdas con valor faltante (`_FillValue` −9999,9 o negativo) no cuentan como 0 mm: bajan la
+  cobertura que se indica.
+
+Activarla (los pasos de la cuenta son suyos; ForestAlert no los hace):
+1. Cree una cuenta gratuita en [NASA Earthdata Login](https://urs.earthdata.nasa.gov/).
+2. En su perfil de Earthdata, autorice la aplicación **NASA GESDISC DATA ARCHIVE** (es la que da
+   acceso a los archivos de GES DISC).
+3. En el menú **Generate Token**, genere un token y cópielo. **Caduca a los 60 días** (lo indica
+   la [guía de tokens EDL de LAADS](https://ladsweb.modaps.eosdis.nasa.gov/learn/download-files-using-edl-tokens/)):
+   entonces genere otro y actualice el secreto. El estado «Lluvia» del mapa dirá «Earthdata
+   rechazó el token» cuando haya caducado.
+4. En GitHub: Settings → Secrets and variables → Actions → New repository secret, nombre
+   `EARTHDATA_TOKEN`, valor el token.
+5. Compruébelo con `python -m forestalert check` (o en la siguiente ejecución, en el estado de
+   las fuentes del mapa): lista las medias horas disponibles, descarga la última e indica cuántos
+   MB pesa y cuántas celdas con lluvia y sin dato hay en sus áreas.
+
+Configuración (`sources.imerg` en `config.yaml`, con `enabled: auto` se activa sola si existe el
+secreto):
+
+| Clave | Por defecto | Qué hace |
+|---|---|---|
+| `lookback_hours` | 30 | horas revisadas hacia atrás en cada ejecución (solo se descargan archivos nuevos) |
+| `max_files_per_run` | 12 | tope de archivos de media hora por ejecución (la primera vez tarda unas 4 ejecuciones en llenar 24 h) |
+| `time_budget_seconds` | 180 | tope de tiempo de descarga por ejecución |
+| `workers` | 4 | descargas en paralelo |
+| `retention_hours` | 48 | lluvia guardada |
+| `window_hours` | 24 | horas previas al foco y periodo de la capa del mapa |
+| `min_map_mm` | 1 | las celdas con menos lluvia no se dibujan |
+| `stale_minutes` | 420 | sin medias horas nuevas en 7 h, la fuente se marca «sin datos recientes» |
+
+Límites (según NASA): es una **estimación por satélite**, no un pluviómetro; la ejecución temprana
+solo usa el desplazamiento de las nubes hacia adelante y una calibración climatológica mensual
+(la ejecución final, mejor, llega meses después). Puede no ver lluvias pequeñas o muy cortas y
+equivocarse en la cantidad de las tormentas. Una celda de 11 km no describe el combustible de un
+punto concreto.
+
+Documentación usada:
+- NASA Earthdata, [ficha de GPM_3IMERGHHE V07](https://www.earthdata.nasa.gov/data/catalog/ges-disc-gpm-3imerghhe-07):
+  latencia de ~4 h, media hora, 0,1°, uso de la ejecución temprana y versión 07B vigente.
+- Metadatos del conjunto en [catalog.data.gov](https://catalog.data.gov/dataset/gpm-imerg-early-precipitation-l3-half-hourly-0-1-degree-x-0-1-degree-v07-gpm-3imerghhe-at--020d4):
+  archivo HTTPS `https://gpm1.gesdisc.eosdis.nasa.gov/data/GPM_L3/GPM_3IMERGHHE.07/`.
+- The HDF Group, [estructura de un archivo IMERG V07B](https://eosdap.hdfgroup.org/opendap/data/hdf5/3B-HHR.MS.MRG.3IMERG.20000601-S000000-E002959.0000.V07B.h5.info):
+  `/Grid/precipitation` [time][lon][lat] en mm/h, `_FillValue` −9999,9, rejilla de 3600 × 1800.
+- NASA LAADS, [descarga con tokens EDL](https://ladsweb.modaps.eosdis.nasa.gov/learn/download-files-using-edl-tokens/):
+  cabecera `Authorization: Bearer`, validez de 60 días y que el token sirve en cualquier sitio de Earthdata.
+
+**No verificado** (los servidores de NASA no son accesibles desde el entorno donde se programó):
+- No se ha descargado ningún archivo real con este código. Los subdirectorios por año y día del
+  año (`…/2026/346/`) y el nombre `3B-HHR-E.MS.MRG.3IMERG.AAAAMMDD-Shhmmss-Ehhmmss.mmmm.V07B.HDF5`
+  siguen la convención de GES DISC y del archivo de ejemplo, pero no se han visto en un listado
+  real. El lector valida la estructura del archivo y, si algo no encaja, lo informa como error de
+  la fuente sin afectar a los avisos.
+- No se ha comprobado que GES DISC acepte el token sin pasos extra; la guía de LAADS indica que
+  hacen falta redirecciones y cookies, que ForestAlert sigue con su sesión HTTP.
+- El tamaño de cada archivo y el tiempo de descarga desde GitHub Actions: el estado de la fuente
+  muestra `mb_descargados` y `mb_por_archivo` en cada ejecución.
+
+Por todo esto, el primer `forestalert check` con el token es la verificación real.
+
+### Peligro de incendio de GWIS (no integrado)
+
+Se evaluó añadir el pronóstico de FWI de GWIS (JRC/Copernicus, modelo de ECMWF, ~8 km, hasta 9
+días). **No se integró** porque no tiene un acceso automático documentado: ECMWF indica que los
+datos en tiempo real de CEMS-Fire solo se distribuyen por las webs de EFFIS y GWIS y un
+[formulario de solicitud](https://effis.jrc.ec.europa.eu/apps/data.request.form/) (página
+*Real time 10 days forecast fire danger prediction* de la documentación de CEMS en ECMWF), y el
+servicio de mapas que usa el visor de GWIS no está documentado y respondía con un error de
+configuración al revisarlo. Programarlo sobre ese servicio podría dejar de funcionar sin aviso.
+ForestAlert ya calcula el FWI canadiense con el pronóstico de Open-Meteo (pestaña Riesgo). Para
+compararlo a mano, el [visor de situación actual de GWIS](https://gwis.jrc.ec.europa.eu/apps/gwis_current_situation/)
+muestra el FWI de ECMWF (clases de GWIS: bajo < 11,2; moderado 11,2-21,3; alto 21,3-38;
+muy alto 38-50; extremo 50-70; muy extremo > 70). La licencia de los datos de GWIS es CC BY 4.0.
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -590,6 +687,10 @@ No necesita clave ni cuenta: los archivos están en el repositorio público de N
 [registro de Open Data de AWS](https://registry.opendata.aws/noaa-goes/)). Detalles en
 [Focos de GOES-19](#focos-de-goes-19-noaa). Lo mismo vale para los rayos del GLM (mismo bucket):
 [Rayos de GOES-19](#rayos-de-goes-19-glm-noaa).
+
+### NASA Earthdata (`EARTHDATA_TOKEN`) – opcional, para la lluvia de IMERG
+Cuenta gratuita y token que caduca a los 60 días. Pasos en
+[Lluvia de NASA GPM IMERG](#lluvia-de-nasa-gpm-imerg-opcional-cuenta-earthdata).
 
 ## Paso 2 – Canales de aviso
 
@@ -812,7 +913,7 @@ Sin Docker: `pip install -r requirements.txt`, exporte las variables y ejecute
 ## Comandos
 
 ```bash
-python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19, archivos del GLM y campos de GFW
+python -m forestalert check          # valida configuración, clave FIRMS, barridos de GOES-19, archivos del GLM, la lluvia de IMERG y campos de GFW
 python -m forestalert test-notify    # mensaje de prueba por todos los canales activos
 python -m forestalert run --dry-run  # muestra los mensajes sin enviar ni guardar estado
 python -m forestalert run            # una ejecución (cron / Actions). Código 2 si falló algún envío
@@ -832,7 +933,7 @@ python -m pytest -q
 En GitHub corren solas en cada solicitud de cambios (*pull request*) hacia `main`
 (`.github/workflows/pruebas.yml`), antes de fusionar.
 
-Las pruebas simulan las respuestas de FIRMS, GOES-19 y su GLM (archivos NetCDF generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
+Las pruebas simulan las respuestas de FIRMS, GOES-19 y su GLM (archivos NetCDF generados en la prueba), IMERG (archivos HDF5 generados en la prueba), GFW, Open-Meteo y Telegram: verifican el
 análisis de datos, filtros por área/confianza, agrupación, deduplicación, arranque,
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
@@ -896,6 +997,9 @@ incluidas las de las fotos.
   todos (≈75 % según NOAA). Un foco con rayos cerca no tiene por qué ser de origen natural ni uno
   sin rayos descarta un rayo. El primer día tras activarlo, cada línea indica qué parte de las
   24 h tiene datos.
+- **La lluvia de IMERG es una estimación por satélite** con unas 4 h de retraso, en celdas de
+  ~11 km: orienta, pero no sustituye a un pluviómetro ni describe la humedad del combustible.
+  Necesita una cuenta de NASA Earthdata y un token que caduca cada 60 días.
 - **Suomi NPP ya no publica**: FIRMS dejó de producir sus focos el 2 de noviembre de 2026.
   Quedan VIIRS en NOAA-20 y NOAA-21 (mismo horario) y MODIS. Si `VIIRS_SNPP_NRT` sigue en
   `config.yaml`, se omite con un aviso en el registro.
@@ -917,7 +1021,7 @@ incluidas las de las fotos.
 
 | Servicio | Ámbito | Utilidad |
 |---|---|---|
-| EFFIS / GWIS (Copernicus) | Europa / global | Peligro de incendio (FWI) y áreas quemadas |
+| EFFIS / GWIS (Copernicus) | Europa / global | Peligro de incendio (FWI) y áreas quemadas. GWIS se evaluó: ver [por qué no se integró](#peligro-de-incendio-de-gwis-no-integrado) |
 | INPE Queimadas / DETER | Brasil | Focos de calor y deforestación oficiales de Brasil |
 | MapBiomas Alerta | Latinoamérica | Alertas de deforestación validadas |
 | Copernicus EMS | Global | Cartografía de emergencias activadas |
@@ -932,6 +1036,7 @@ forestalert/
   sources/firms.py        NASA FIRMS (API de área o CSV globales 24 h / 48 h / 7 días)
   sources/goes.py         NOAA GOES-19 ABI FDC (AWS, cada 10 min) con persistencia y caché
   sources/glm.py          NOAA GOES-19 GLM: rayos cerca de los focos y capa del mapa (AWS, cada 20 s)
+  sources/imerg.py        NASA GPM IMERG temprano: lluvia en la celda de cada foco y capa del mapa (Earthdata)
   sources/gfw.py          Global Forest Watch Data API
   sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
   indices.py              Fosberg, Chandler y FWI canadiense, con sus clases
@@ -965,5 +1070,5 @@ areas/costa-rica-consulta.geojson    geometría simplificada solo para consultar
 docs/conversation-archive/ material de la sesión previa con Grok
 ```
 
-Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 ABI y GLM (NOAA Open Data Dissemination), Global Forest Watch (WRI, UMD, Wageningen University),
+Datos: NASA FIRMS (LANCE/EOSDIS), NOAA GOES-19 ABI y GLM (NOAA Open Data Dissemination), NASA GPM IMERG (Huffman et al. 2023, doi:10.5067/GPM/IMERG/3B-HH-E/07, GES DISC), Global Forest Watch (WRI, UMD, Wageningen University),
 Open-Meteo (CC BY 4.0), SINAC (áreas silvestres protegidas), IGN/SNIT (límite terrestre). Cite las fuentes si difunde las alertas.

@@ -150,6 +150,19 @@ sources:
     window_hours: 24           # horas previas a la primera detección del foco (y periodo de la capa del mapa)
     stale_minutes: 30          # sin archivos nuevos en este tiempo, la fuente se marca «sin datos recientes»
 
+  imerg:                       # NASA GPM IMERG temprano – lluvia estimada por satélite en la celda de cada foco.
+    enabled: auto              # se activa si existe el secreto EARTHDATA_TOKEN (cuenta gratuita de NASA Earthdata)
+    token: "${EARTHDATA_TOKEN}" # token de usuario de urs.earthdata.nasa.gov (caduca: renuévelo y actualice el secreto)
+    # base_url: https://gpm1.gesdisc.eosdis.nasa.gov/data/GPM_L3/GPM_3IMERGHHE.07   (archivo de GES DISC)
+    lookback_hours: 30         # horas revisadas hacia atrás (IMERG temprano se publica ~4 h después)
+    max_files_per_run: 12      # tope de archivos de media hora por ejecución (cada uno es global; solo se guarda la región)
+    time_budget_seconds: 180   # tope de tiempo de descarga por ejecución
+    workers: 4                 # descargas en paralelo
+    retention_hours: 48        # lluvia guardada en state/imerg.json
+    window_hours: 24           # horas previas a la primera detección del foco (y periodo de la capa del mapa)
+    min_map_mm: 1              # celdas con menos lluvia no se dibujan en la capa «Lluvia»
+    stale_minutes: 420         # sin medias horas nuevas en este tiempo (7 h), la fuente se marca «sin datos recientes»
+
   gfw:                         # Global Forest Watch – alertas de deforestación/perturbación
     enabled: auto              # se activa si existe GFW_API_KEY
     api_key: "${GFW_API_KEY}"

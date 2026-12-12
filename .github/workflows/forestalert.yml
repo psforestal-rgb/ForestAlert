@@ -96,6 +96,7 @@ jobs:
           NTFY_TOPIC_INTERMEDIA: ${{ secrets.NTFY_TOPIC_INTERMEDIA }}
           NTFY_TOPIC_BAJA: ${{ secrets.NTFY_TOPIC_BAJA }}
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
           HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
         run: |
           ok() { [ -n "$1" ] && echo "✅ configurado" || echo "❌ falta"; }
@@ -111,6 +112,7 @@ jobs:
             echo "| Otros | Estado | Secreto |"
             echo "|---|---|---|"
             echo "| NASA FIRMS (recomendado) | $(ok "$FIRMS_MAP_KEY") | FIRMS_MAP_KEY |"
+            echo "| Lluvia NASA IMERG (opcional) | $(opt "$EARTHDATA_TOKEN") | EARTHDATA_TOKEN |"
             echo "| Vigilancia externa (healthchecks.io) | $(ok "$HEALTHCHECK_URL") | HEALTHCHECK_URL |"
           } >> "$GITHUB_STEP_SUMMARY"
           any_level="$NTFY_TOPIC_PRIORITARIA$NTFY_TOPIC_INTERMEDIA$NTFY_TOPIC_BAJA$TELEGRAM_CHAT_ID_PRIORITARIA$TELEGRAM_CHAT_ID_INTERMEDIA$TELEGRAM_CHAT_ID_BAJA$ALERT_EMAILS_PRIORITARIA$ALERT_EMAILS_INTERMEDIA$ALERT_EMAILS_BAJA"
@@ -122,6 +124,7 @@ jobs:
         env:
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
           GFW_API_KEY: ${{ secrets.GFW_API_KEY }}
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
           FORESTALERT_TZ: ${{ vars.FORESTALERT_TZ }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

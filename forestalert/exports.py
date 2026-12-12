@@ -8,6 +8,9 @@ Contienen todas las detecciones del periodo del mapa, sin filtros de confianza n
 FRP (los mismos datos que dibuja la página), con nivel, área, foco y ASP.
 rayos_glm_foco: destellos de GOES-19 GLM a ≤ radio_km del foco en las horas previas a su primera
 detección (vacío si no hay datos de rayos); rayos_glm_cobertura: fracción de ese periodo con datos.
+lluvia_imerg_mm: lluvia estimada por NASA IMERG (ejecución temprana) en la celda de 0,1° del foco en
+las horas previas a su primera detección (vacío sin datos); lluvia_imerg_cobertura: fracción de ese
+periodo con datos.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 CSV_FIELDS = [
     "fecha_utc", "fecha_local", "latitud", "longitud", "crtm05_este", "crtm05_norte", "producto",
     "satelite", "confianza", "frp_mw", "dia_noche", "nivel", "area", "foco", "asp_del_foco",
-    "rayos_glm_foco", "rayos_glm_cobertura",
+    "rayos_glm_foco", "rayos_glm_cobertura", "lluvia_imerg_mm", "lluvia_imerg_cobertura",
 ]
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta"}
 
@@ -73,6 +76,8 @@ def rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
             "asp_del_foco": f.get("asp") or "",
             "rayos_glm_foco": (f.get("rayos") or {}).get("n"),
             "rayos_glm_cobertura": (f.get("rayos") or {}).get("cobertura"),
+            "lluvia_imerg_mm": (f.get("lluvia") or {}).get("mm"),
+            "lluvia_imerg_cobertura": (f.get("lluvia") or {}).get("cobertura"),
         })
     return out
 

@@ -260,6 +260,7 @@ class DashboardBuilder:
                 "productos": sorted({str(e.attrs.get("product")) for e in c.events}),
                 "area": area.id,
                 "rayos": self._lightning_near(c),
+                "lluvia": self._rain_near(c),
                 **self._location(c.lat, c.lon),
             })
             for e in c.events:
@@ -302,6 +303,32 @@ class DashboardBuilder:
         except Exception as exc:  # noqa: BLE001 - la capa de rayos no impide el mapa
             log.exception("Capa de rayos GLM")
             self.add_errors("glm", [f"GLM: {exc}"])
+            return None
+
+    def _rain_near(self, c: Any) -> dict[str, Any] | None:
+        """Lluvia de IMERG en la celda del foco antes de su primera detección (None sin datos)."""
+        imerg = self.source("imerg")
+        if imerg is None:
+            return None
+        firsts = [e.attrs.get("primera") or e.when for e in c.events if (e.attrs.get("primera") or e.when)]
+        if not firsts:
+            return None
+        try:
+            return imerg.near(c.lat, c.lon, min(firsts))
+        except Exception as exc:  # noqa: BLE001 - el contexto de lluvia no impide el mapa
+            log.warning("Lluvia IMERG en un foco: %s", exc)
+            self.add_errors("imerg", [f"IMERG: {exc}"])
+            return None
+
+    def _rain_payload(self, bbox: tuple[float, float, float, float]) -> dict[str, Any] | None:
+        imerg = self.source("imerg")
+        if imerg is None:
+            return None
+        try:
+            return imerg.map_payload(bbox)
+        except Exception as exc:  # noqa: BLE001 - la capa de lluvia no impide el mapa
+            log.exception("Capa de lluvia IMERG")
+            self.add_errors("imerg", [f"IMERG: {exc}"])
             return None
 
     def _defo_payload(self) -> dict[str, Any]:
@@ -468,6 +495,38 @@ class DashboardBuilder:
                 "lectura": glm.last_run,
                 "errores": errs[:10],
             }
+        imerg = self.source("imerg")
+        if imerg is None:
+            token = str(self.cfg.section("sources", "imerg").get("token") or "").strip()
+            out["imerg"] = {
+                "estado": "desactivada",
+                "detalle": ("Falta la clave EARTHDATA_TOKEN (cuenta gratuita de NASA Earthdata)"
+                            if not token or token.startswith("${") else "Fuente desactivada en config.yaml"),
+            }
+        else:
+            try:
+                fresh = imerg.freshness()
+            except Exception as exc:  # noqa: BLE001 - informativo
+                log.warning("Frescura de IMERG: %s", exc)
+                fresh = {"estado": "desconocido", "detalle": str(exc)}
+            errs = self.errors.get("imerg", []) + [e for e in imerg.errors if e not in self.errors.get("imerg", [])]
+            if errs:
+                estado = "error"
+            elif fresh.get("estado") == "atrasado":
+                estado = "atrasado"
+            else:
+                estado = "ok"
+            detalle = imerg.mode
+            if fresh.get("detalle"):
+                detalle += " · " + fresh["detalle"]
+            out["imerg"] = {
+                "estado": estado,
+                "detalle": detalle,
+                "ultimo_archivo": fresh.get("ultimo"),
+                "horas": imerg.window_hours,
+                "lectura": imerg.last_run,
+                "errores": errs[:10],
+            }
         gfw = self.source("gfw")
         if gfw is None:
             key = (self.cfg.section("sources", "gfw").get("api_key") or "").strip()
@@ -557,6 +616,7 @@ class DashboardBuilder:
         # Antes del estado de las fuentes: sus errores deben verse en él.
         fires = self._fires_payload()
         lightning = self._lightning_payload((w, s, e, n))
+        rain = self._rain_payload((w, s, e, n))
         return {
             "version": DATA_VERSION,
             "programa": f"ForestAlert {__version__}",
@@ -584,6 +644,7 @@ class DashboardBuilder:
             "deforestacion": self._defo_payload(),
             "riesgo": risk,
             "rayos": lightning,
+            "lluvia": rain,
         }
 
     # -- capas -----------------------------------------------------------------
