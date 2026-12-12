@@ -159,6 +159,12 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - **Ajustes**: formulario con los ajustes sencillos de `ajustes.yaml` (ver más abajo).
   Se guardan en el repositorio con un *token* de GitHub y, si se desea, se lanza en el acto
   una ejecución que actualiza alertas y mapa. Sin token: "Copiar YAML" y "Editar en GitHub".
+- **Botón 🔄 de actualizar** en la barra superior: vuelve a leer los datos publicados y, si no
+  hay nada más nuevo y el navegador tiene el *token* guardado (Ajustes → *Guardar en GitHub*,
+  "Recordar"), pide una ejecución del workflow. El botón gira mientras espera y el mapa se
+  actualiza solo al llegar la publicación nueva (lo vuelve a comprobar cada 30 s, hasta 15
+  minutos). Sin token lleva a Ajustes para escribirlo. Para usar solo este botón basta un
+  token con *Actions: Read and write*.
 - **Verificación en campo** (opcional): con una cuenta de Supabase, un coordinador asigna
   un foco de calor a un funcionario y este lo cierra como falsa alarma, otro fuego o
   incendio forestal, con **foto** (reducida y sin EXIF) y **posición GPS** con su precisión

@@ -108,6 +108,12 @@ code { font-size: 12px; }
 .sheet-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 16px 24px; }
 body.panel-hidden .panel { display: none; }
 .sheet-grab, .bottom-nav, #more-btn { display: none; }
+/* Botón 🔄 de la barra superior: pide una ejecución y espera los datos nuevos. */
+.refresh-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 18px; line-height: 1; }
+.refresh-ico { display: inline-block; }
+.refresh-btn.is-busy { opacity: .7; cursor: progress; }
+.refresh-btn.is-busy .refresh-ico { animation: refresh-spin 1.2s linear infinite; }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
 
 .tabs {
   position: relative; flex: 0 0 auto; z-index: 2; background: var(--panel);
@@ -442,6 +448,7 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
 }
 @media (prefers-reduced-motion: reduce) {
   .panel.sheet-anim, .sheet-chevron { transition: none; }
+  .refresh-btn.is-busy .refresh-ico { animation: none; }
 }
 
 /* Verificación en campo. Oculta mientras Supabase no esté configurado. */
