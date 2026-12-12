@@ -7,6 +7,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .crtm05 import format_crtm05
+from .cruce import FireMatch, fire_line
 from .geo import Area
 from .grouping import Cluster, cluster_events
 from .models import Event, Message
@@ -77,6 +78,8 @@ class Formatter:
         # Rayos cerca de un foco (GOES-19 GLM): función (lat, lon, hora) -> dict | None. La fija App.
         self.lightning = None
         self.rain = None  # ImergSource.near: lluvia en la celda del foco (contexto)
+        # Cruce con focos de calor previos (cruce.FireIndex) para las alertas de GFW. La fija App.
+        self.prior_fire = None
 
     def fmt_dt(self, dt: datetime | None, with_time: bool = True) -> str:
         if dt is None:
@@ -209,6 +212,32 @@ class Formatter:
             return None
         return indent + rain_text(info)
 
+    def prior_fire_line(self, c: Cluster, indent: str = "   ") -> str | None:
+        """Focos de calor previos cerca de los píxeles de la zona (cruce.py); None si no hay."""
+        if self.prior_fire is None:
+            return None
+        agg = FireMatch()
+        seen: set[int] = set()
+        pixels = 0
+        try:
+            for e in c.events:
+                m = self.prior_fire.near(e.lat, e.lon, e.when)
+                if m is None:
+                    continue
+                pixels += 1
+                for d in m.detecciones:
+                    if id(d) not in seen:
+                        seen.add(id(d))
+                        agg.detecciones.append(d)
+                if agg.dist_min_m is None or m.dist_min_m < agg.dist_min_m:
+                    agg.dist_min_m = m.dist_min_m
+        except Exception:  # noqa: BLE001 - el cruce nunca impide el aviso
+            logging.getLogger(__name__).exception("Cruce con focos de calor")
+            return None
+        if not agg.detecciones:
+            return None
+        return indent + fire_line(agg, lambda d: d.isoformat(), pixels if pixels < c.size else None)
+
     def deforestation_message(self, area: Area, events: list[Event], cluster_km: float) -> Message:
         lines = self.header(area) + [f"Alertas nuevas: {len(events)} píxel(es)", ""]
         by_ds: dict[str, list[Event]] = {}
@@ -228,6 +257,9 @@ class Formatter:
                 lines.append(
                     f"   • {c.size} px · conf. {self._conf(c)} · fecha {self.fmt_dt(c.last, with_time=False)}"
                 )
+                fire = self.prior_fire_line(c, indent="     ")
+                if fire:
+                    lines.append(fire)
                 lines += self.location_lines(c.lat, c.lon, indent="     ")
         if total_clusters > shown:
             lines.append(f"… y {total_clusters - shown} zona(s) más.")

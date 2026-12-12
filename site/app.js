@@ -168,6 +168,7 @@
     fireConf: null, // null = el de los ajustes
     fireFrp: 0,
     defoPeriod: null, // días; null = todo
+    defoFire: '', // '' todas; 'si' solo con foco de calor previo cerca; 'no' solo sin él
     levels: { PRIORITARIA: true, INTERMEDIA: true, BAJA: true },
     riskDay: 0,
     riskIndex: 'ffwi',
@@ -469,7 +470,19 @@
   function defoPass(p) {
     if (!levelOn(p.area)) return false;
     if (prefs.defoPeriod && daysAgo(p.fecha) > prefs.defoPeriod) return false;
+    if (prefs.defoFire === 'si' && !hasPriorFire(p)) return false;
+    if (prefs.defoFire === 'no' && hasPriorFire(p)) return false;
     return true;
+  }
+  // Cruce con los focos de calor previos (cruce.py): distancia en m al foco más cercano, o null.
+  const hasPriorFire = (p) => p.fuego !== null && p.fuego !== undefined;
+  const PRIOR_FIRE_COLOR = '#ff6d00';
+  function priorFireText(f, nPixels) {
+    if (!f) return '';
+    const when = f.primera === f.ultima ? fmtDay(f.primera) : `${fmtDay(f.primera)} a ${fmtDay(f.ultima)}`;
+    const some = nPixels !== undefined && f.pixeles < nPixels ? `, junto a ${f.pixeles} de ${nPixels} píxeles` : '';
+    return `🔥 Focos de calor previos a ${f.dist_min_m} m: ${cnt(f.detecciones, 'detección', 'detecciones')} ` +
+      `${(f.sensores || []).join(', ')} (${when})${some}. Probable perturbación por fuego.`;
   }
   // En un día pasado todas las detecciones son "del día": un solo color.
   const HIST_FIRE_COLOR = '#f4511e';
@@ -974,12 +987,14 @@
       <p>${levelBadge(z.area)} ${esc(areaName(z.area))}</p>
       <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
       <p>${esc((z.fuentes || []).join(', '))}</p>
+      ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(z.crtm05))}</p>
       ${z.asp ? `<p>${esc(z.asp)}</p>` : ''}
       <p class="links"><a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="https://www.globalforestwatch.org/map/" target="_blank" rel="noopener">Mapa GFW</a>
       ${navButtons('z:' + z.id)}</p>
-      <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>`;
+      <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>
+      ${z.fuego ? '<p class="hint">Un foco de calor cercano no prueba que el fuego causara la alerta (puede ser una quema vecina), y su ausencia no la descarta (nubes, humo o un fuego que el satélite no vio).</p>' : ''}`;
   }
   // Tamaño de los puntos de deforestación según el zoom. Con miles de píxeles de alerta, un
   // círculo fijo de 6 px tapa el mapa entero al alejar (y a los incendios y al contorno que
@@ -1011,13 +1026,14 @@
         shown[p.zona] = (shown[p.zona] || 0) + 1;
         const recent = daysAgo(p.fecha) <= 7;
         defoDots.push(addPointAlert(groups.deforestacion, [p.lat, p.lon], {
-          radius: dotStyle.radius, color: '#2a0636', weight: dotStyle.weight,
+          radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : '#2a0636', weight: dotStyle.weight,
           fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
         }, () => {
           const z = zonaById[p.zona];
           return `<h4>🌳 Alerta de deforestación</h4>
             <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
             <p>${esc(p.fuente)}</p>
+            ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
             <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
             <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
             ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
@@ -1050,8 +1066,12 @@
     if (prefs.defoSort === 'nivel') zonas.sort((a, b) => prio(a) - prio(b) || last(b) - last(a));
     else if (prefs.defoSort === 'tamano') zonas.sort((a, b) => (shown[b.id] || 0) - (shown[a.id] || 0));
     else zonas.sort((a, b) => last(b) - last(a));
+    const cf = de.cruce_fuego;
+    const nFire = zonas.filter((z) => z.fuego).length;
     summary.textContent = `${cnt(zonas.length, 'zona', 'zonas')}, ${cnt(nPoints, 'píxel', 'píxeles')} con los filtros actuales` +
-      ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')})${de.truncado ? ' · lista recortada' : ''}.`;
+      ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')})${de.truncado ? ' · lista recortada' : ''}.` +
+      (cf && cf.activo ? ` ${cnt(nFire, 'zona', 'zonas')} con focos de calor previos cerca` +
+        (cf.historial_desde ? ` (focos guardados desde el ${fmtDay(cf.historial_desde)})` : '') + '.' : '');
     if (!zonas.length) { list.innerHTML = '<li class="empty">No hay alertas con los filtros actuales.</li>'; return; }
     const more = zonas.length > MAX_CARDS;
     zonas = zonas.slice(0, MAX_CARDS);
@@ -1062,6 +1082,7 @@
       li.innerHTML = `<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
         <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
         <p>${esc(z.asp || areaName(z.area))}</p>
+        ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
         <p class="muted">CRTM05 ${esc(crtm(z.crtm05))} · ${esc((z.fuentes || []).join(', '))}</p>
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
           <a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
@@ -3036,6 +3057,7 @@
     }
     $('#fires-sort').value = prefs.firesSort;
     $('#defo-sort').value = prefs.defoSort;
+    $('#f-defo-fire').value = prefs.defoFire || '';
     fillSelect($('#near-km'), NEAR_OPTIONS.map((k) => [k, k ? `hasta ${k} km` : 'sin límite']), prefs.nearKm);
   }
   function bindFilterEvents() {
@@ -3048,6 +3070,7 @@
       savePrefs(); renderFires();
     });
     $('#f-defo-period').addEventListener('change', (e) => { prefs.defoPeriod = Number(e.target.value) || null; savePrefs(); renderDefo(); });
+    $('#f-defo-fire').addEventListener('change', (e) => { prefs.defoFire = e.target.value; savePrefs(); renderDefo(); });
     $('#fires-sort').addEventListener('change', (e) => { prefs.firesSort = e.target.value; savePrefs(); renderFires(); });
     $('#act-sort').value = prefs.actSort;
     $('#act-sort').addEventListener('change', (e) => { prefs.actSort = e.target.value; savePrefs(); renderActive(); });

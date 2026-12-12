@@ -686,6 +686,81 @@ Del [aviso de producto EUM2076909 (11-06-2026, colección 3.2)](https://user.eum
 - Si el registro del Data Store pide aceptar una licencia específica para la colección antes de
   descargar, la primera ejecución lo mostrará como «EUMETSAT negó la descarga».
 
+## Cruce de las alertas de GFW con los focos de calor
+
+DIST-ALERT y las alertas integradas de Global Forest Watch dicen que la vegetación de un píxel
+de 30 m cambió, pero no por qué: puede ser tala, un cultivo, un deslizamiento o un incendio.
+ForestAlert cruza cada píxel de alerta con los **focos de calor de los días anteriores** que
+tiene guardados. Si hubo uno cerca, el aviso de deforestación y el mapa lo dicen:
+
+> 🔥 Focos de calor previos a 300 m: 2 detecciones VIIRS (2026-12-02 al 2026-12-05).
+> Probable perturbación por fuego.
+
+- **De dónde salen los focos**: del historial diario del mapa (`state/historial/`,
+  `history_days`, 90 días por defecto), que guarda todas las detecciones de FIRMS (y de
+  GOES-19 y Sentinel-3 si están activos) que cayeron en un área vigilada, más las de la ventana
+  actual. No hace consultas nuevas ni necesita claves.
+- **Criterio** (sección `cruce_fuego` de `config.yaml`): el foco está a menos del radio de su
+  sensor (VIIRS 500 m, MODIS 1000 m, Sentinel-3 1000 m; GOES-19 no se usa por defecto, porque
+  su píxel de ~2 km y el desplazamiento por paralaje dan coincidencias poco fiables), su día
+  local está entre `dias_antes` (30) días antes de la fecha de la alerta y `dias_despues` (0 =
+  el mismo día) días después, y su confianza es al menos `confianza_minima` (nominal).
+- **En el mapa**: los píxeles con foco previo tienen el borde naranja; su ventana y la de su
+  zona dicen a qué distancia y de qué fechas; la tarjeta de la zona lo repite; el resumen de la
+  pestaña Deforestación cuenta las zonas con foco previo; y en *Filtros* («Deforestación: foco
+  de calor previo») se pueden ver solo las alertas con foco previo o solo las que no lo tienen.
+- **En `data/alertas.json`**: cada píxel lleva `fuego` (distancia en metros al foco previo más
+  cercano, o `null`), cada zona lleva `fuego` (`detecciones`, `primera`, `ultima`, `sensores`,
+  `dist_min_m`, `pixeles`) o `null`, y `deforestacion.cruce_fuego` resume el cruce (criterio,
+  `historial_desde`, zonas y píxeles con foco previo, y `pixeles_cobertura_parcial`).
+
+Cómo leerlo:
+
+- Es una **indicación, no una atribución**: un foco cercano no prueba que el fuego causara la
+  perturbación (puede ser una quema agrícola vecina), y la falta de foco no prueba lo contrario
+  (nubes o humo durante el paso del satélite, o un fuego pequeño o de sotobosque que no se
+  detectó).
+- **Cobertura**: el historial empieza el día en que ForestAlert empezó a guardarlo y conserva
+  `history_days` días. Para una alerta cuya ventana empieza antes de `historial_desde`, «sin foco
+  previo» solo vale desde esa fecha (el resumen cuenta esos píxeles en
+  `pixeles_cobertura_parcial`). Con `dias_revision` de 45 días y `dias_antes` de 30, hacen falta
+  75 días de historial para cubrir todas las alertas.
+- **Radios**: se mide hasta el centro del píxel del foco. En el borde de la pasada el píxel de
+  VIIRS llega a ~0,8 km y el de MODIS a ~2 × 4,8 km, así que algunos focos de borde de pasada
+  quedan fuera del radio; subir el radio encuentra más, pero también más quemas vecinas que no
+  tienen que ver. El historial no guarda el tamaño de cada píxel (`scan`/`track` de FIRMS), por
+  eso el radio es fijo por sensor.
+- Las confianzas de MODIS (0-100) se traducen a baja/nominal/alta como en el resto de
+  ForestAlert.
+
+### Área quemada de Copernicus (no integrada)
+
+Se evaluó añadir el área quemada diaria de 300 m del Servicio de Vigilancia Terrestre de
+Copernicus (CLMS *Burnt Area* v4, NRT), que habría confirmado el cruce con una cicatriz de
+quema. **No se integró** por estas razones, revisadas el 12-12-2026:
+
+- **No hay datos recientes**: el catálogo STAC de Copernicus Data Space
+  (`stac.dataspace.copernicus.eu`, colecciones `clms_ba_global_300m_daily_v4_cog` y
+  `clms_ba_global_300m_daily_v4_nc`) no tiene ningún día publicado después del 19-09-2026. El
+  último aviso de producción de CLMS sobre este producto (21-09-2026) anunciaba que la versión
+  diaria pasaría a usar los focos NRT de NOAA-20 desde el 1-10-2026 por el fin de Suomi NPP,
+  pero a la fecha de la revisión no aparece ningún día nuevo ni un aviso que lo explique.
+- **Precisión baja en tiempo casi real**: la documentación del producto da para la versión NRT
+  un índice Dice de 56,5 %, no cumple el umbral de comisión de GCOS y omite muchos fuegos
+  pequeños. Solo busca área quemada a menos de 20 km de un foco activo de VIIRS, así que añade
+  poco a lo que ForestAlert ya cruza con esos mismos focos.
+- **Necesita cuenta**: los archivos (COG de ~48 MB por banda, globales) se descargan con una
+  cuenta de Copernicus Data Space y un cliente OAuth, que tendría que crear usted.
+
+Si CLMS reanuda la publicación, se puede retomar: la consulta diaria por Sentinel Hub de
+Copernicus Data Space para el recuadro de Costa Rica costaría unas 5 unidades de proceso (la
+cuota gratuita es de 10 000 al mes). El área quemada mensual de NASA (VNP64A1, 500 m) tampoco
+sirve para avisos: es mensual y se basa en Suomi NPP, que dejó de operar el 2-11-2026.
+
+Fuentes: [ficha del producto diario v4](https://land.copernicus.eu/en/products/vegetation/burnt-area-v4-daily-300m),
+[avisos de producción de CLMS](https://land.copernicus.eu/en/production-updates) (en especial
+*Global Burnt Area production switch to NOAA-20 VIIRS source*) y el catálogo STAC citado.
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -1163,6 +1238,7 @@ incluidas las de las fotos.
 | Servicio | Ámbito | Utilidad |
 |---|---|---|
 | EFFIS / GWIS (Copernicus) | Europa / global | Peligro de incendio (FWI) y áreas quemadas. GWIS se evaluó: ver [por qué no se integró](#peligro-de-incendio-de-gwis-no-integrado) |
+| Área quemada de Copernicus (CLMS, 300 m) | Global | Cicatrices de quema diarias. Se evaluó: ver [por qué no se integró](#área-quemada-de-copernicus-no-integrada) |
 | INPE Queimadas / DETER | Brasil | Focos de calor y deforestación oficiales de Brasil |
 | MapBiomas Alerta | Latinoamérica | Alertas de deforestación validadas |
 | Copernicus EMS | Global | Cartografía de emergencias activadas |
@@ -1195,6 +1271,7 @@ forestalert/
   crtm05.py               proyección CRTM05 (EPSG:5367) con datum CR05
   protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
+  cruce.py                cruce de las alertas de GFW con los focos de calor previos
   geo.py, state.py, config.py, cli.py
 .github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
                           respaldo-horario.yml (horario de GitHub como respaldo)

@@ -43,6 +43,21 @@ site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, es
 history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
 recurrence_days: 365       # días de detecciones para la reincidencia de focos de calor (state/registro.json)
 
+# Cruce de las alertas de Global Forest Watch (DIST-ALERT y alertas integradas) con los focos
+# de calor de los días anteriores: si hubo un foco cerca del píxel antes de la fecha de la
+# alerta, el aviso y el mapa lo indican («probable perturbación por fuego»). Usa los focos
+# guardados en el historial (history_days); no hace consultas nuevas. Ver el README.
+cruce_fuego:
+  activar: true
+  dias_antes: 30             # focos hasta estos días antes de la fecha de la alerta (1-90)
+  dias_despues: 0            # y hasta estos días después (0 = el mismo día; 0-7)
+  confianza_minima: nominal  # low | nominal | high: confianza mínima del foco
+  radios_m:                  # distancia máxima foco-píxel por sensor (0 = no se usa; hasta 5000)
+    viirs: 500               # píxel de 375 m
+    modis: 1000              # píxel de 1 km
+    sentinel3: 1000          # píxel de 1 km
+    goes: 0                  # píxel de ~2 km y desplazamiento por paralaje: poco fiable para esto
+
 # Comparación con el SATIF del SINAC (visor oficial). En cada ejecución se lee la clase
 # oficial del FWI de las 6, 12 y 18 h (Riesgo Bajo, Medio, Alto o Extremo) en cada punto de
 # la rejilla de riesgo y se guarda junto al FWI propio de esa hora (state/satif/). Con

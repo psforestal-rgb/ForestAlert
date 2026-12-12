@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import cruce as cruce_mod
 from .config import Config, as_bool
 from .dashboard import DashboardBuilder, copy_static, write_site
 from .geo import Area
@@ -120,6 +121,10 @@ class App:
         imerg = next((s for s in self.sources if getattr(s, "name", None) == "imerg"), None)
         if imerg is not None:
             self.fmt.rain = imerg.near
+        # Cruce de las alertas de GFW con los focos de calor previos (cruce.py).
+        self.cruce_opts = cruce_mod.parse_config(cfg.raw.get("cruce_fuego"))
+        self.fire_index: cruce_mod.FireIndex | None = None
+        self.cruce_error: str | None = None
 
     def _region(self, margin: float = 0.5) -> tuple[float, float, float, float] | None:
         """bbox que cubre todas las áreas y la vista del mapa (con margen en grados)."""
@@ -197,6 +202,7 @@ class App:
             except Exception as exc:  # noqa: BLE001
                 log.exception("Página: no se pudieron obtener los incendios del mapa")
                 builder.add_errors("firms", [str(exc)])
+        self._build_fire_index(builder)
         state = State(self.cfg.state_file, self.cfg.retention_days)
         pruned = state.prune()
         if pruned:
@@ -214,6 +220,28 @@ class App:
         if not dry_run:
             self._record_satif(report, site_dir)
         return report
+
+    def _build_fire_index(self, builder: DashboardBuilder | None) -> None:
+        """Índice de focos previos (historial + ventana actual) para cruzar las alertas de GFW."""
+        self.fire_index = None
+        self.cruce_error = None
+        self.fmt.prior_fire = None
+        if not self.cruce_opts["activar"]:
+            return
+        if not any(getattr(s, "name", None) == "gfw" for s in self.sources):
+            return
+        try:
+            now = self.clock() if self.clock else datetime.now(timezone.utc)
+            today = now.astimezone(self.fmt.tz).date()
+            self.fire_index = cruce_mod.build_index(
+                self.cruce_opts, self.fmt.tz_name, self.cfg.state_file.parent / "historial",
+                builder.fires if builder is not None else [], today)
+            self.fmt.prior_fire = self.fire_index
+            log.info("Cruce con fuego: %d detecciones indexadas (historial desde %s)",
+                     self.fire_index.n, self.fire_index.desde)
+        except Exception as exc:  # noqa: BLE001 - el cruce nunca impide los avisos
+            log.exception("Cruce con fuego")
+            self.cruce_error = str(exc)
 
     def _record_satif(self, report: RunReport, site_dir: Path | None) -> None:
         """Lee las clases del SATIF y las guarda junto al FWI propio. Nunca afecta a los avisos."""
@@ -236,6 +264,7 @@ class App:
         self._begin_run(dry_run=True)
         builder = DashboardBuilder(self)
         builder.collect_fires()
+        self._build_fire_index(builder)
         self._write_site(builder, site_dir, report, persist=False)
         return report
 
