@@ -13,6 +13,9 @@ Contenido de cada día:
   (hoy, ayer y anteayer) y quedan fijos después.
 
 Si la caché se pierde, se recupera el historial publicado en GitHub Pages (una vez).
+
+Al final se actualiza el registro largo de detecciones (registro.py, recurrence_days), del que
+la página calcula la reincidencia de cada foco de calor.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .grouping import cluster_events
 from .models import Event
+from .registro import DEFAULT_RECURRENCE_DAYS, pages_register_url, update_register
+from .registro import FILE_NAME as REGISTER_FILE
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dashboard import DashboardBuilder
@@ -261,4 +266,25 @@ def update_history(
     _write(site_hist / INDEX, index)
     if history_dir is not None and persist:
         _write(history_dir / INDEX, index)
-    return {"indice": "data/historial/indice.json", "dias": len(index_days), "retencion_dias": retention_days}
+    summary: dict[str, Any] = {"indice": "data/historial/indice.json", "dias": len(index_days),
+                               "retencion_dias": retention_days}
+
+    # --- registro largo de detecciones (reincidencia de focos de calor, ver registro.py)
+    try:
+        hist_url = pages_history_url((payload.get("repositorio") or {}).get("nombre"))
+        summary["registro"] = update_register(
+            keep,
+            str(payload.get("zona_horaria") or "UTC"),
+            today,
+            out_dir,
+            history_dir.parent / REGISTER_FILE if history_dir is not None else None,
+            int(builder.cfg.raw.get("recurrence_days", DEFAULT_RECURRENCE_DAYS)),
+            persist,
+            pages_register_url(hist_url),
+            now=now,
+            session=session,
+        )
+    except Exception as exc:  # noqa: BLE001 - el registro no debe impedir el historial ni el mapa
+        log.exception("No se pudo actualizar el registro de reincidencia")
+        summary["registro"] = {"error": str(exc)}
+    return summary

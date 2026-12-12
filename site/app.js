@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v5'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v6'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -164,6 +164,7 @@
     firesSort: 'reciente',
     defoSort: 'reciente',
     panelHidden: false,
+    reincM: 200, // radio de la reincidencia de focos de calor, en metros (Ajustes)
   };
   const prefs = Object.assign({}, defaultPrefs, storage.get(PREFS_KEY) || {});
   prefs.capas = Object.assign({}, defaultPrefs.capas, prefs.capas || {});
@@ -197,6 +198,12 @@
     const f = new Intl.DateTimeFormat('es', Object.assign({ timeZone: 'UTC', day: '2-digit', month: '2-digit' },
       withWeekday ? { weekday: 'short' } : {}));
     return f.format(d);
+  }
+  // Día con año (dd/mm/aaaa): la reincidencia mira hasta un año atrás.
+  function fmtDayY(isoDate) {
+    if (!isoDate) return 's/d';
+    return new Intl.DateTimeFormat('es', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })
+      .format(new Date(isoDate + 'T12:00:00Z'));
   }
   function weekdayDay(isoDate) {
     const dt = new Date(isoDate + 'T12:00:00Z');
@@ -495,6 +502,176 @@
     });
   }
 
+  // ---------------------------------------------------------- reincidencia
+  // Cuántos días anteriores tuvieron focos de calor a <= prefs.reincM metros de cada detección,
+  // según el registro data/historial/registro.json (ver site/reincidencia.js y registro.py).
+  const RE = window.ForestAlertReincidencia || null;
+  let REG = null; // registro decodificado
+  let regState = 'pendiente'; // 'pendiente' | 'ok' | 'error'
+  let regIdx = null; // rejilla del radio actual
+  const reincMemo = new Map(); // `${lat}|${lon}|${día}` -> resultado (se vacía al cambiar radio o registro)
+  const REG_DEFAULT = 'data/historial/registro.json';
+  const REG_PATH = /^data\/historial\/[A-Za-z0-9_-]+\.json$/;
+
+  function reincRadius() {
+    const r = RE ? RE.parseRadius(prefs.reincM) : null;
+    return r || (RE ? RE.RADIO_DEF : 200);
+  }
+  function regIndex() {
+    if (!RE || !REG) return null;
+    const r = reincRadius();
+    if (!regIdx || regIdx.radiusM !== r) {
+      regIdx = RE.buildIndex(REG.filas, r);
+      reincMemo.clear();
+    }
+    return regIdx;
+  }
+  // { dias, detecciones, ultimo, dia } o null si no hay registro o la detección no tiene fecha.
+  function reincOf(p) {
+    if (!p || !p.fecha) return null;
+    const idx = regIndex();
+    if (!idx) return null;
+    const day = localDate(p.fecha);
+    const key = `${p.lat}|${p.lon}|${day}`;
+    let v = reincMemo.get(key);
+    if (!v) {
+      v = Object.assign({ dia: day }, RE.count(idx, p.lat, p.lon, day));
+      reincMemo.set(key, v);
+    }
+    return v;
+  }
+  // El registro no cubre días anteriores a la detección (empezó ese mismo día o después).
+  const reincUncovered = (day) => !!(REG && REG.inicio && day <= REG.inicio);
+  function reincHtml(p) {
+    if (!RE) return '';
+    const head = `🔁 <b>Reincidencia</b> (≤ ${reincRadius()} m)`;
+    if (regState === 'pendiente') return `<p>${head}: cargando el registro…</p>`;
+    if (!REG) return `<p>${head}: sin registro disponible.</p>`;
+    const c = reincOf(p);
+    if (!c) return `<p>${head}: s/d (detección sin fecha).</p>`;
+    if (reincUncovered(c.dia)) {
+      return `<p>${head}: el registro empieza el ${esc(fmtDayY(REG.inicio))}; todavía no hay días anteriores para comparar.</p>`;
+    }
+    const desde = REG.inicio ? ` desde el ${esc(fmtDayY(REG.inicio))}` : '';
+    if (!c.dias) return `<p>${head}: <b>0</b>, ningún foco de calor en días anteriores${desde}.</p>`;
+    return `<p>${head}: <b>${cnt(c.dias, 'día anterior', 'días anteriores')}</b> con focos de calor${desde}`
+      + ` (${cnt(c.detecciones, 'detección', 'detecciones')}; el último, ${esc(fmtDayY(c.ultimo))}).</p>`;
+  }
+  // La detección del foco con más días anteriores: { c, p } o null.
+  function focoReinc(f) {
+    if (!RE || !REG || !DATA) return null;
+    let best = null;
+    for (const p of DATA.incendios.puntos) {
+      if (p.foco !== f.id) continue;
+      const c = reincOf(p);
+      if (c && (!best || c.dias > best.c.dias || (c.dias === best.c.dias && String(c.ultimo) > String(best.c.ultimo)))) {
+        best = { c, p };
+      }
+    }
+    return best;
+  }
+  function focoReincHtml(f) {
+    if (!RE) return '';
+    const head = `🔁 <b>Reincidencia</b> (≤ ${reincRadius()} m)`;
+    if (regState === 'pendiente') return `<p>${head}: cargando el registro…</p>`;
+    if (!REG) return `<p>${head}: sin registro disponible.</p>`;
+    const b = focoReinc(f);
+    if (!b) return `<p>${head}: s/d.</p>`;
+    if (!b.c.dias) {
+      if (reincUncovered(b.c.dia)) {
+        return `<p>${head}: el registro empieza el ${esc(fmtDayY(REG.inicio))}; todavía no hay días anteriores para comparar.</p>`;
+      }
+      return `<p>${head}: <b>0</b> en todas sus detecciones${REG.inicio ? `, desde el ${esc(fmtDayY(REG.inicio))}` : ''}.</p>`;
+    }
+    return `<p>${head}: hasta <b>${cnt(b.c.dias, 'día anterior', 'días anteriores')}</b> con focos de calor`
+      + ` (en la detección con más; el último, ${esc(fmtDayY(b.c.ultimo))}). Toque cada punto para ver el suyo.</p>`;
+  }
+  function reincCardHtml(f) {
+    if (!RE || !REG) return '';
+    const b = focoReinc(f);
+    if (!b || !b.c.dias) return '';
+    return `<p>🔁 Reincidencia: ${cnt(b.c.dias, 'día anterior', 'días anteriores')} con focos a ≤ ${reincRadius()} m</p>`;
+  }
+  async function loadRegistro() {
+    if (!RE) return;
+    const info = LIVE && LIVE.historial && LIVE.historial.registro;
+    const url = info && typeof info.archivo === 'string' && REG_PATH.test(info.archivo) ? info.archivo : REG_DEFAULT;
+    try {
+      const dec = RE.decode(await fetchJson(url));
+      if (!dec) throw new Error('formato no válido');
+      if (REG && REG.generado && dec.generado && dec.generado < REG.generado) return; // copia más vieja
+      REG = dec;
+      regState = 'ok';
+    } catch (e) {
+      if (!REG) regState = 'error';
+    }
+    regIdx = null;
+    reincMemo.clear();
+    renderReincInfo();
+    if (DATA) renderFires();
+  }
+  function renderReincInfo() {
+    const input = $('#reinc-radio');
+    if (!input) return;
+    if (!RE) {
+      $('#reinc-box').hidden = true;
+      const item = $('#menu-reinc');
+      if (item) item.hidden = true;
+      return;
+    }
+    if (document.activeElement !== input) input.value = String(reincRadius());
+    const info = $('#reinc-info');
+    let reg = 'Cargando el registro de detecciones…';
+    if (REG) {
+      reg = `Registro: ${cnt(REG.filas.length, 'detección', 'detecciones')} desde el ${fmtDayY(REG.inicio)}`
+        + `${REG.retencion ? ` (se guardan hasta ${REG.retencion} días)` : ''}${REG.recortado ? ', recortado por tamaño' : ''}.`;
+    } else if (regState === 'error') {
+      reg = 'El registro de detecciones aún no está publicado: se crea en la próxima actualización del mapa.';
+    }
+    info.textContent = 'Cada foco de calor indica en cuántos días anteriores hubo focos de calor a esta distancia o menos '
+      + '(el mismo día no cuenta). El radio se guarda en este navegador y se recalcula al momento: no cambia '
+      + `ajustes.yaml, los mensajes ni las descargas. ${reg}`;
+  }
+  let reincTimer = null;
+  function applyReincInput(final) {
+    const input = $('#reinc-radio');
+    const err = $('#reinc-error');
+    const r = RE ? RE.parseRadius(input.value) : null;
+    if (r === null) {
+      // Mientras se escribe (p. ej. «3» camino de «300») no se avisa; al terminar, sí, y se
+      // vuelve al radio que sigue en uso.
+      if (!final) return;
+      err.hidden = false;
+      err.textContent = `«${input.value}» no vale: escriba un número de metros entre ${RE ? RE.RADIO_MIN : 50}`
+        + ` y ${RE ? RE.RADIO_MAX : 5000}. Se sigue usando ${reincRadius()} m.`;
+      input.value = String(reincRadius());
+      return;
+    }
+    err.hidden = true;
+    if (final) input.value = String(r);
+    if (r === reincRadius()) return;
+    prefs.reincM = r;
+    savePrefs();
+    renderReincInfo();
+    renderFires();
+    map.closePopup();
+    closeDetail();
+  }
+  function bindReincEvents() {
+    const input = $('#reinc-radio');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      clearTimeout(reincTimer);
+      reincTimer = setTimeout(() => applyReincInput(false), 400);
+    });
+    input.addEventListener('change', () => { clearTimeout(reincTimer); applyReincInput(true); });
+    $('#reinc-reset').addEventListener('click', () => {
+      input.value = String(RE ? RE.RADIO_DEF : 200);
+      applyReincInput(true);
+    });
+    renderReincInfo();
+  }
+
   // ------------------------------------------------------------- incendios
   function firePopup(p) {
     const f = focoById[p.foco];
@@ -507,6 +684,7 @@
       <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
       <p>CRTM05: ${esc(crtm(p.crtm05))}<br>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
       ${f ? `<p>Foco de ${cnt(f.n, 'detección', 'detecciones')}. ${esc(f.asp || '')}</p>` : ''}
+      ${reincHtml(p)}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(p.lat, p.lon, p.fecha)} ${navButtonsFor(firePointDest(p))}</p>
@@ -533,6 +711,7 @@
       <p>${esc((f.productos || []).map(product).join(', '))}</p>
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
+      ${focoReincHtml(f)}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
       ${shareButtons(f.lat, f.lon, f.ultima)} ${navButtons('f:' + f.id)}</p>`;
@@ -628,6 +807,7 @@
         ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
         <p>${esc(f.asp || areaName(f.area))}</p>
+        ${reincCardHtml(f)}
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
@@ -3325,6 +3505,7 @@
     offlineData = meta.guardado;
     if (LIVE && fresh.generado <= LIVE.generado) { renderHeader(); return; } // igual o más viejo (copia guardada)
     LIVE = fresh;
+    if (!first) loadRegistro(); // el registro se publica junto con cada actualización
     if (histDay && !first) {
       // Se sigue en el día pasado: solo se actualiza la cabecera y el índice del archivo.
       renderHeader();
@@ -3426,6 +3607,7 @@
     renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
+    bindReincEvents();
     map.on('popupopen', (ev) => {
       bindVerifyRoot(ev.popup.getElement());
       bindShare(ev.popup.getElement());
@@ -3455,6 +3637,11 @@
         runInstall();
       });
     }
+    $('#menu-reinc').addEventListener('click', () => {
+      selectTab('ajustes', { expand: true });
+      const box = $('#reinc-box');
+      if (box && !box.hidden) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
     $('#menu-legend').addEventListener('click', () => {
       closeMenu();
       const legendEl = document.querySelector('.legend');
@@ -3521,6 +3708,7 @@
     selectTab(prefs.tab);
     if (isPhone()) setSheet('collapsed', false);
     await loadHistIndex();
+    loadRegistro(); // no se espera: los focos se muestran ya y la reincidencia aparece al llegar
     await handleSharedFoco();
     setInterval(() => loadData(false), REFRESH_MS);
     // Con señal intermitente llegan varios «online» seguidos: una sola carga tras 2 s.
