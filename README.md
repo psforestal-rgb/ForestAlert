@@ -660,6 +660,53 @@ Del [aviso de producto EUM2076909 (11-06-2026, colección 3.2)](https://user.eum
 - Si el registro del Data Store pide aceptar una licencia específica para la colección antes de
   descargar, la primera ejecución lo mostrará como «EUMETSAT negó la descarga».
 
+## Cruce de las alertas de GFW con los focos de calor
+
+DIST-ALERT y las alertas integradas de Global Forest Watch dicen que la vegetación de un píxel
+de 30 m cambió, pero no por qué: puede ser tala, un cultivo, un deslizamiento o un incendio.
+ForestAlert cruza cada píxel de alerta con los **focos de calor de los días anteriores** que
+tiene guardados. Si hubo uno cerca, el aviso de deforestación y el mapa lo dicen:
+
+> 🔥 Focos de calor previos a 300 m: 2 detecciones VIIRS (2026-12-02 al 2026-12-05).
+> Probable perturbación por fuego.
+
+- **De dónde salen los focos**: del historial diario del mapa (`state/historial/`,
+  `history_days`, 90 días por defecto), que guarda todas las detecciones de FIRMS (y de
+  GOES-19 y Sentinel-3 si están activos) que cayeron en un área vigilada, más las de la ventana
+  actual. No hace consultas nuevas ni necesita claves.
+- **Criterio** (sección `cruce_fuego` de `config.yaml`): el foco está a menos del radio de su
+  sensor (VIIRS 500 m, MODIS 1000 m, Sentinel-3 1000 m; GOES-19 no se usa por defecto, porque
+  su píxel de ~2 km y el desplazamiento por paralaje dan coincidencias poco fiables), su día
+  local está entre `dias_antes` (30) días antes de la fecha de la alerta y `dias_despues` (0 =
+  el mismo día) días después, y su confianza es al menos `confianza_minima` (nominal).
+- **En el mapa**: los píxeles con foco previo tienen el borde naranja; su ventana y la de su
+  zona dicen a qué distancia y de qué fechas; la tarjeta de la zona lo repite; el resumen de la
+  pestaña Deforestación cuenta las zonas con foco previo; y en *Filtros* («Deforestación: foco
+  de calor previo») se pueden ver solo las alertas con foco previo o solo las que no lo tienen.
+- **En `data/alertas.json`**: cada píxel lleva `fuego` (distancia en metros al foco previo más
+  cercano, o `null`), cada zona lleva `fuego` (`detecciones`, `primera`, `ultima`, `sensores`,
+  `dist_min_m`, `pixeles`) o `null`, y `deforestacion.cruce_fuego` resume el cruce (criterio,
+  `historial_desde`, zonas y píxeles con foco previo, y `pixeles_cobertura_parcial`).
+
+Cómo leerlo:
+
+- Es una **indicación, no una atribución**: un foco cercano no prueba que el fuego causara la
+  perturbación (puede ser una quema agrícola vecina), y la falta de foco no prueba lo contrario
+  (nubes o humo durante el paso del satélite, o un fuego pequeño o de sotobosque que no se
+  detectó).
+- **Cobertura**: el historial empieza el día en que ForestAlert empezó a guardarlo y conserva
+  `history_days` días. Para una alerta cuya ventana empieza antes de `historial_desde`, «sin foco
+  previo» solo vale desde esa fecha (el resumen cuenta esos píxeles en
+  `pixeles_cobertura_parcial`). Con `dias_revision` de 45 días y `dias_antes` de 30, hacen falta
+  75 días de historial para cubrir todas las alertas.
+- **Radios**: se mide hasta el centro del píxel del foco. En el borde de la pasada el píxel de
+  VIIRS llega a ~0,8 km y el de MODIS a ~2 × 4,8 km, así que algunos focos de borde de pasada
+  quedan fuera del radio; subir el radio encuentra más, pero también más quemas vecinas que no
+  tienen que ver. El historial no guarda el tamaño de cada píxel (`scan`/`track` de FIRMS), por
+  eso el radio es fijo por sensor.
+- Las confianzas de MODIS (0-100) se traducen a baja/nominal/alta como en el resto de
+  ForestAlert.
+
 ## Pronóstico de riesgo de incendio
 
 - Rejilla de puntos cada 15 km sobre tierra firme (límite IGN) y cada 5 km en la zona
@@ -1159,6 +1206,7 @@ forestalert/
   crtm05.py               proyección CRTM05 (EPSG:5367) con datum CR05
   protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
+  cruce.py                cruce de las alertas de GFW con los focos de calor previos
   geo.py, state.py, config.py, cli.py
 .github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
                           respaldo-horario.yml (horario de GitHub como respaldo)

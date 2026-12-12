@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from . import __version__
 from . import ajustes as ajustes_mod
 from .crtm05 import to_crtm05
+from .cruce import annotate_deforestation
 from .exports import write_downloads
 from .history import DEFAULT_RETENTION_DAYS, update_history
 from .geo import Area, polygons_from_geojson
@@ -365,12 +366,33 @@ class DashboardBuilder:
                     "zona": ci,
                 })
         gfw = self.source("gfw")
-        return {
+        out = {
             "dias": gfw.lookback_days if gfw is not None else None,
             "zonas": zonas,
             "puntos": points,
             "truncado": truncated,
         }
+        out["cruce_fuego"] = self._fire_crossing(out)
+        return out
+
+    def _fire_crossing(self, de: dict[str, Any]) -> dict[str, Any]:
+        """Marca los píxeles y zonas de GFW con focos de calor previos cerca (cruce.py)."""
+        opts = getattr(self.app, "cruce_opts", None) or {}
+        idx = getattr(self.app, "fire_index", None)
+        if not opts.get("activar"):
+            return {"activo": False, "detalle": "Desactivado en config.yaml (cruce_fuego.activar)"}
+        error = getattr(self.app, "cruce_error", None)
+        if idx is None:
+            return {"activo": False, "detalle": f"Error: {error}" if error else "Sin alertas de Global Forest Watch"}
+        try:
+            return annotate_deforestation(de, idx)
+        except Exception as exc:  # noqa: BLE001 - el cruce no impide el mapa
+            log.exception("Cruce con focos de calor")
+            for p in de.get("puntos") or []:
+                p.pop("fuego", None)
+            for z in de.get("zonas") or []:
+                z.pop("fuego", None)
+            return {"activo": False, "detalle": f"Error: {exc}"}
 
     def _risk_alerts(self, fw: Any) -> list[dict[str, Any]]:
         """Días con riesgo por área, con la misma lógica que los mensajes (fetch).
