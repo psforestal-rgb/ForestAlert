@@ -43,6 +43,7 @@
     <button type="button" role="menuitem" id="menu-auth" hidden>Entrar</button>
     <button type="button" role="menuitem" data-tab="mapa">Mapa</button>
     <button type="button" role="menuitem" data-tab="ajustes">Ajustes</button>
+    <button type="button" role="menuitem" id="menu-reinc">Radio de reincidencia</button>
     <button type="button" role="menuitem" id="menu-legend">Leyenda</button>
     <button type="button" role="menuitem" id="menu-install" hidden>Instalar la app</button>
   </div>
@@ -233,6 +234,17 @@
 
       <!-- AJUSTES -->
       <section class="tabpanel" data-panel="ajustes" role="tabpanel" hidden>
+        <fieldset id="reinc-box" class="reinc-box">
+          <legend>🔁 Reincidencia de focos de calor</legend>
+          <label>Radio de búsqueda en metros (50-5000)
+            <input id="reinc-radio" type="number" min="50" max="5000" step="10" inputmode="numeric" aria-describedby="reinc-info">
+          </label>
+          <p id="reinc-error" class="error" role="alert" hidden></p>
+          <div class="btn-row">
+            <button id="reinc-reset" class="btn ghost" type="button">Volver a 200 m</button>
+          </div>
+          <p id="reinc-info" class="hint"></p>
+        </fieldset>
         <p class="muted" id="aj-origin">Ajustes de las alertas (archivo <code>ajustes.yaml</code> del repositorio).</p>
         <form id="aj-form" novalidate>
           <fieldset>
@@ -424,6 +436,7 @@
   <script src="navegacion.js"></script>
   <script src="filtros.js"></script>
   <script src="cercano.js"></script>
+  <script src="reincidencia.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

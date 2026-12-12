@@ -41,6 +41,7 @@ ajustes_file: "ajustes.yaml"
 site_static: "site"        # archivos estáticos de la página
 site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
 history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
+recurrence_days: 365       # días de detecciones para la reincidencia de focos de calor (state/registro.json)
 
 # Comparación con el SATIF del SINAC (visor oficial). En cada ejecución se lee la clase
 # oficial del FWI de las 6, 12 y 18 h (Riesgo Bajo, Medio, Alto o Extremo) en cada punto de

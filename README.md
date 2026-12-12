@@ -128,6 +128,32 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - **Fecha**: en *Mapa* y *Riesgo* un selector abre un **día pasado** del archivo (90 días por
   defecto, `history_days`): los focos detectados ese día y el riesgo registrado. Una franja
   indica que se está viendo el archivo, con el botón «Volver a hoy».
+- **Reincidencia** (🔁 en la ventana de cada punto de calor, de cada foco y en las tarjetas
+  de *Incendios*): en cuántos **días anteriores distintos** hubo puntos de calor a **200 m o
+  menos** del punto (distancia en línea recta entre centros de píxel), cuántas detecciones
+  fueron y el día de la última. Cuenta solo días locales (hora de Costa Rica) anteriores al de
+  la detección: el propio punto y las demás detecciones de ese mismo día no cuentan, ni las
+  posteriores. En un foco se muestra el máximo entre sus puntos; la tarjeta solo aparece si
+  hay reincidencia.
+- **Actividad en 24 h** (🛰️, debajo de la reincidencia): cuántas **pasadas de satélite**
+  detectaron puntos de calor a la misma distancia del punto (o de cualquier punto del foco) en
+  las 24 h que terminan en esa detección (en un foco, en la última), incluida esa pasada, con
+  la hora de la primera y de la última. Una pasada es un producto de FIRMS (VIIRS NOAA-20,
+  VIIRS NOAA-21 o MODIS) en un momento: detecciones del mismo producto con 20 min o menos de
+  diferencia son la misma pasada. Las tarjetas de *Incendios* la muestran cuando hay más de una.
+  No mide horas de actividad: VIIRS y MODIS ven Costa Rica pocas veces al día (en general de
+  noche o de madrugada, a media mañana y cerca del mediodía), así que entre pasadas no hay datos, y una
+  pasada sin foco no se cuenta porque puede deberse a nubes o humo. El radio de las dos se cambia en *Ajustes* → «🔁 Reincidencia de focos de calor»
+  (también desde el menú, «Radio de reincidencia»), entre 50 y 5000 m; se guarda en el
+  navegador y se recalcula al momento, sin otra ejecución. No cambia `ajustes.yaml`, los
+  mensajes ni las descargas. Los datos salen del **registro de detecciones**
+  (`state/registro.json`, publicado en `data/historial/registro.json`): todas las detecciones
+  FIRMS dentro de las áreas vigiladas, de cualquier confianza y FRP, de los últimos
+  `recurrence_days` días (365 por defecto), hasta 60 000. Se alimenta del archivo de días, así
+  que al estrenarlo empieza en el día más antiguo del archivo (hasta 90 días atrás) y crece
+  cada día hasta llegar a 365; la ventana dice desde cuándo cuenta. Si GitHub borra la caché,
+  se recupera de la página publicada (`site/reincidencia.js`, con pruebas en
+  `tests/reincidencia.test.cjs` y `tests/reincidencia_app.test.cjs`).
 - **Cerca de mí**: en *Incendios*, ordena los focos por distancia a la ubicación del
   teléfono, con rumbo («a 3,0 km al noroeste»), radio de 5, 10 o 25 km y un círculo en el
   mapa. Las distancias son en línea recta.
@@ -678,7 +704,8 @@ análisis de datos, filtros por área/confianza, agrupación, deduplicación, ar
 reintentos de envío, troceado de mensajes, destinos por zona, índices (el FWI contra los
 valores de referencia de Van Wagner), archivo de días y descargas. Si hay `node`, también
 se prueban las reglas de la verificación en el navegador y la navegación con brújula
-(declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX); si hay un Postgres local
+(declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX) y el cálculo
+de la reincidencia y de las pasadas en 24 h (frente a un recuento por fuerza bruta); si hay un Postgres local
 accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
 incluidas las de las fotos.
 
@@ -700,6 +727,14 @@ incluidas las de las fotos.
 - **Archivo de días pasados**: se conserva en la caché de GitHub Actions y se copia en la
   página publicada. Si GitHub borra la caché (7 días sin usarla), el siguiente ciclo
   recupera los días desde la página. Los días anteriores a esta versión no existen.
+- **Reincidencia**: solo ve lo que guardó el registro, que empieza con el archivo de días (como
+  mucho 90 días atrás al estrenarlo) y llega a 365 días con el tiempo; fuera de las áreas
+  vigiladas no hay datos. Cuenta todas las confianzas, aunque el mapa las filtre. Un píxel VIIRS
+  mide unos 375 m y uno MODIS 1 km, y el centro del píxel cambia de una pasada a otra: con
+  200 m pueden quedar fuera detecciones repetidas del mismo sitio. Para comparar sitios, un radio
+  de 375-500 m (VIIRS) o de 1000 m (MODIS) es más realista. La actividad en 24 h solo cuenta
+  pasadas **con** detección; no sabe cuántas pasadas vieron el sitio sin foco (no se guardan las
+  órbitas), así que «1 pasada» no prueba que el fuego se apagó.
 - **Imagen satelital del día**: es la que NASA publica en GIBS, con resolución de 375 m
   (VIIRS) o 250 m (MODIS); muestra humo y nubes, no la cicatriz de un incendio pequeño.
 - **Cuota de Open-Meteo por IP**: el límite gratuito es por dirección IP, y los servidores de
@@ -766,6 +801,7 @@ forestalert/
   sources/fireweather.py  rejilla de pronóstico Open-Meteo, índices horarios y estado del FWI
   indices.py              Fosberg, Chandler y FWI canadiense, con sus clases
   history.py              archivo de días pasados para el mapa
+  registro.py             registro de detecciones de 365 días para la reincidencia
   exports.py              descargas CSV, GeoJSON y KML
   healthcheck.py          señales a healthchecks.io
   satif.py                registro de las clases del SATIF y ajuste de cortes
@@ -787,6 +823,7 @@ site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin 
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
+site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)
