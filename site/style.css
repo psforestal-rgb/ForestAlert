@@ -65,6 +65,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 code { font-size: 12px; }
 .muted { color: var(--muted); margin: 0; }
 .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
+label > .hint { display: block; }
 
 /* Barra superior */
 .topbar {

@@ -129,9 +129,41 @@
     };
   }
 
+  // Periodos de deforestación. GFW publica sus alertas con días o semanas de atraso (el 12 de
+  // diciembre de 2026 la más reciente era del 3 de diciembre), así que «últimos 7 días» contados
+  // desde hoy dejaba el mapa sin un solo cuadro. Los periodos se cuentan desde la alerta más
+  // reciente de los datos publicados.
+  // latestDay: la fecha 'AAAA-MM-DD' más reciente de una lista de alertas (campo fecha), o null.
+  function latestDay(puntos) {
+    let best = null;
+    for (const p of puntos || []) {
+      const f = p && typeof p.fecha === 'string' ? p.fecha.slice(0, 10) : null;
+      if (f && /^\d{4}-\d{2}-\d{2}$/.test(f) && (best === null || f > best)) best = f;
+    }
+    return best;
+  }
+  // withinDays: si la fecha cae en los «days» días que terminan en ref (ref incluido): con 7 y ref
+  // 2026-12-03, del 27 de noviembre al 3 de diciembre. Sin days (todo el periodo), siempre; sin ref,
+  // siempre (no hay con qué comparar); una fecha ilegible, nunca.
+  function withinDays(fecha, ref, days) {
+    if (!days) return true;
+    if (!ref) return true;
+    const a = Date.parse(String(fecha || '').slice(0, 10) + 'T00:00:00Z');
+    const b = Date.parse(String(ref).slice(0, 10) + 'T00:00:00Z');
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+    return Math.round((b - a) / 86400000) < days;
+  }
+  // Primer día de un periodo de «days» días que termina en ref, 'AAAA-MM-DD' (o null).
+  function periodStart(ref, days) {
+    const b = Date.parse(String(ref || '').slice(0, 10) + 'T00:00:00Z');
+    if (!days || !Number.isFinite(b)) return null;
+    return new Date(b - (days - 1) * 86400000).toISOString().slice(0, 10);
+  }
+
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
     compareActive, SORTS, sheetSummary, applyStartPrefs, sourcesSummary,
+    latestDay, withinDays, periodStart,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertMapa = api;

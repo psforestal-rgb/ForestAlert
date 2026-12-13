@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v8'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v9'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -248,7 +248,6 @@
     return `hace ${Math.round(h / 24)} días`;
   }
   const hoursAgo = (iso) => (iso ? (Date.now() - Date.parse(iso)) / 3600000 : Infinity);
-  const daysAgo = (isoDate) => (isoDate ? (Date.now() - Date.parse(isoDate + 'T00:00:00Z')) / 86400000 : Infinity);
   const num = (v, d) => (v === null || v === undefined ? 's/d' : Number(v).toFixed(d === undefined ? 1 : d).replace('.', ','));
   const crtm = (c) => (c ? `E ${c[0]} · N ${c[1]}` : 's/d');
   const gmaps = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(5)},${lon.toFixed(5)}`;
@@ -521,9 +520,20 @@
     if (frpMin > 0 && (p.frp === null || p.frp === undefined || p.frp < frpMin)) return false;
     return true;
   }
+  // Fecha de la alerta de deforestación más reciente de los datos cargados: los periodos («últimos
+  // 7 días») y el color de «recientes» se cuentan desde ella, porque GFW publica con atraso y
+  // contados desde hoy dejaban el mapa vacío (ver mapa.js). Se recalcula solo si cambian los datos.
+  let defoRefCache = { de: undefined, ref: null };
+  function defoRef() {
+    const de = DATA ? DATA.deforestacion : null;
+    if (defoRefCache.de !== de) defoRefCache = { de, ref: de ? M.latestDay(de.puntos) : null };
+    return defoRefCache.ref;
+  }
+  const DEFO_RECENT_DAYS = 7;
+  const defoRecent = (day) => !!day && M.withinDays(day, defoRef(), DEFO_RECENT_DAYS);
   function defoPass(p) {
     if (!levelOn(p.area)) return false;
-    if (prefs.defoPeriod && daysAgo(p.fecha) > prefs.defoPeriod) return false;
+    if (prefs.defoPeriod && !M.withinDays(p.fecha, defoRef(), prefs.defoPeriod)) return false;
     if (prefs.defoFire === 'si' && !hasPriorFire(p)) return false;
     if (prefs.defoFire === 'no' && hasPriorFire(p)) return false;
     return true;
@@ -1146,7 +1156,7 @@
         .sort((a, b) => defoShownZones[b.id] - defoShownZones[a.id]);
       for (const z of zonas) {
         const nPix = defoShownZones[z.id];
-        const recent = z.ultima && daysAgo(z.ultima) <= 7;
+        const recent = defoRecent(z.ultima);
         defoDots.push(addPointAlert(groups.deforestacion, [z.lat, z.lon], {
           radius: defoZoneRadius(nPix), color: z.fuego ? PRIOR_FIRE_COLOR : DEFO_EDGE, weight: z.fuego ? 2.5 : 1.5,
           fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
@@ -1160,7 +1170,7 @@
     for (const p of defoShownPts) defoDots.push(drawDefoPixel(p, dotStyle));
   }
   function drawDefoPixel(p, dotStyle) {
-    const recent = daysAgo(p.fecha) <= 7;
+    const recent = defoRecent(p.fecha);
     return addPointAlert(groups.deforestacion, [p.lat, p.lon], {
       radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : DEFO_EDGE,
       weight: hasPriorFire(p) ? dotStyle.weight + 1 : dotStyle.weight,
@@ -2388,8 +2398,12 @@
     if (prefs.capas.deforestacion) {
       const de = DATA && DATA.deforestacion;
       const cruce = de && de.cruce_fuego && de.cruce_fuego.activo;
-      parts.push(`<b>Deforestación${prefs.defoPeriod ? ` · últimos ${prefs.defoPeriod} días` : ''}</b>`
-        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>últimos 7 días</div>`
+      const ref = defoRef();
+      const periodo = prefs.defoPeriod
+        ? ` · ${prefs.defoPeriod} días${ref ? ` (${fmtDay(M.periodStart(ref, prefs.defoPeriod))} al ${fmtDay(ref)})` : ''}`
+        : '';
+      parts.push(`<b>Deforestación${periodo}</b>`
+        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>${ref ? `${DEFO_RECENT_DAYS} días hasta la alerta más reciente (${fmtDay(ref)})` : `últimos ${DEFO_RECENT_DAYS} días`}</div>`
         + `<div><span class="swatch sq" style="background:${DEFO_COLOR}"></span>anteriores</div>`
         + (cruce ? `<div><span class="swatch sq" style="background:${DEFO_COLOR};border:2px solid ${PRIOR_FIRE_COLOR}"></span>con foco de calor previo cerca</div>` : '')
         + `<div class="hint">Cuadro: al alejar, uno por zona (más grande, más píxeles); desde el zoom ${M.DEFO_ZONE_ZOOM}, uno por píxel. El periodo se cambia en Mapa.</div>`);
@@ -3277,6 +3291,13 @@
     defoOpts.push(['', `todo (${defoDays} días)`]);
     fillSelect($('#f-defo-period'), defoOpts, prefs.defoPeriod || '');
     prefs.defoPeriod = Number($('#f-defo-period').value) || null;
+    const defoHint = $('#f-defo-hint');
+    if (defoHint) {
+      const ref = defoRef();
+      defoHint.textContent = ref
+        ? `Contados hasta la alerta más reciente, del ${fmtDay(ref)}: GFW publica con días o semanas de atraso.`
+        : 'Contados hasta la alerta más reciente: GFW publica con días o semanas de atraso.';
+    }
     const lv = $('#f-levels');
     lv.innerHTML = '';
     const present = LEVELS.filter((l) => !live || live.areas.some((a) => a.nivel === l));
