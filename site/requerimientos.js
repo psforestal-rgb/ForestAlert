@@ -5,7 +5,8 @@
  * - requerimientos.json, en la rama «requerimientos» de este repositorio (público): lo escribe el
  *   workflow (forestalert/requerimientos.py), solo con datos de las alertas públicas. Un requerimiento
  *   por grupo de detecciones del área prioritaria: {id, tipo: incendio|deforestacion, lat, lon,
- *   primera, ultima, n, fuentes, conf, puntos, asp, crtm05, creado, actualizado, ...}.
+ *   primera, ultima, n, fuentes, conf, puntos, asp, crtm05, creado, actualizado, ...}; los de
+ *   deforestación además pixeles, area_ha y area_minima (superficie aproximada, ver superficie.js).
  * En el repositorio PRIVADO de verificaciones (repositorio.verificaciones de alertas.json):
  * - verificaciones.json: lo escribe la página. {version: 1, registros: {<id>: {entradas: [...]}}}.
  *   Cada guardado del formulario AÑADE una entrada completa (estado, resultado, método, marcas,

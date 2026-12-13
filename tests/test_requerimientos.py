@@ -207,3 +207,86 @@ def test_el_modulo_solo_usa_la_biblioteca_estandar():
             "print(','.join(bad)); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------ superficie (ha)
+INTEG = "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+DIST = "DIST-ALERT (UMD, perturbación de vegetación)"
+
+
+def _c(k, g):
+    """Centro de un píxel de la cuadrícula de GFW, redondeado como en alertas.json."""
+    return round((k + 0.5) * g, 5)
+
+
+def test_superficie_de_un_requerimiento_de_deforestacion():
+    from forestalert import superficie as S
+    i10, j10 = 97000, -837800  # ~9,70° N, -83,78°
+    pts = [defo(_c(i10 + k, 0.0001), _c(j10, 0.0001), "2026-12-01", fuente=INTEG) for k in range(3)]
+    # El mismo terreno, otra fecha (GFW actualizó el píxel): no suma superficie.
+    pts.append(defo(_c(i10, 0.0001), _c(j10, 0.0001), "2026-12-05", fuente=INTEG))
+    d = data(defos=pts)
+    d["deforestacion"]["pixel_m"] = {INTEG: 10, DIST: 30}
+    state, _, _ = R.update(None, None, d, NOW)
+    r = state["requerimientos"][0]
+    assert r["n"] == 4
+    assert r["pixeles"] == {"10": [[i10, j10], [i10 + 1, j10], [i10 + 2, j10]]}
+    expected = sum(S.area_celda_m2((i10 + k + 0.5) * 0.0001, 0.0001) for k in range(3)) / 10000
+    assert r["area_ha"] == round(expected, 4)
+    assert "area_minima" not in r
+    assert all("_pixset" not in x for x in state["requerimientos"])
+
+    # Una detección de DIST-ALERT que cubre esos píxeles: se cuenta una vez el terreno común.
+    i30, j30 = (i10 * 2) // 5, (j10 * 2) // 5
+    d2 = data(defos=[defo(_c(i30, 0.00025), _c(j30, 0.00025), "2026-12-08", fuente=DIST)])
+    state2, _, res = R.update(state, None, d2, NOW)
+    r2 = state2["requerimientos"][0]
+    assert res["detecciones"] == 1 and r2["n"] == 5
+    assert r2["pixeles"]["30"] == [[i30, j30]]
+    cells = [(10, i10 + k, j10) for k in range(3)] + [(30, i30, j30)]
+    assert r2["area_ha"] == round(S.superficie(cells)["ha"], 4)
+    assert r2["area_ha"] < round(S.superficie(cells)["suma_ha"], 4)
+
+
+def test_superficie_de_requerimientos_anteriores_desde_sus_puntos():
+    # Formato de la rama antes de este cambio: sin «pixeles» ni «area_ha».
+    viejo = {
+        "version": 1, "contadores": {"D-2026": 2},
+        "requerimientos": [
+            {"id": "D-2026-0001", "tipo": "deforestacion", "area": "cr-prioritaria", "lat": 9.6232, "lon": -83.87,
+             "primera": "2026-11-08T00:00:00Z", "ultima": "2026-11-17T00:00:00Z", "n": 3, "fuentes": [INTEG, DIST],
+             "conf": ["high"], "puntos": [[9.62325, -83.87445], [9.62335, -83.87445], [9.62213, -83.88587]],
+             "creado": "2026-12-13T06:36:32Z", "actualizado": "2026-12-13T06:36:32Z"},
+            {"id": "D-2026-0002", "tipo": "deforestacion", "area": "cr-prioritaria", "lat": 9.7, "lon": -83.8,
+             "primera": "2026-11-08T00:00:00Z", "ultima": "2026-11-08T00:00:00Z", "n": 250, "fuentes": [INTEG],
+             "conf": ["high"], "puntos": [[9.73675, -83.82955]],
+             "creado": "2026-12-13T06:36:32Z", "actualizado": "2026-12-13T06:36:32Z"},
+            {"id": "F-2026-0001", "tipo": "incendio", "area": "cr-prioritaria", "lat": 9.7, "lon": -83.8,
+             "primera": "2026-12-01T00:00:00Z", "ultima": "2026-12-01T00:00:00Z", "n": 1, "fuentes": ["X"],
+             "conf": [], "puntos": [[9.7, -83.8]], "creado": "2026-12-13T06:36:32Z"},
+        ],
+    }
+    state, _, res = R.update(viejo, {"claves": {}}, data(), NOW)
+    assert res["detecciones"] == 0
+    r1, r2, f1 = state["requerimientos"]
+    assert {k: len(v) for k, v in r1["pixeles"].items()} == {"10": 2, "30": 1}
+    assert r1["area_ha"] == 0.1002 and "area_minima" not in r1
+    assert r1["actualizado"] == "2026-12-13T06:36:32Z", "rellenar la superficie no es una detección nueva"
+    assert r2["area_minima"] is True, "250 detecciones y un solo punto guardado: superficie mínima"
+    assert r2["area_ha"] == 0.0121
+    assert "pixeles" not in f1 and "area_ha" not in f1
+    # Con los píxeles ya guardados no se recalcula desde los puntos.
+    again, _, _ = R.update(state, {"claves": {}}, data(), NOW)
+    assert again == state
+
+
+def test_superficie_minima_con_puntos_sin_cuadricula_y_tope(monkeypatch):
+    d = data(defos=[defo(LAT, LON, "2026-12-01")])  # 9.70, -83.78: no es centro de un píxel de GFW
+    state, _, _ = R.update(None, None, d, NOW)
+    r = state["requerimientos"][0]
+    assert r["area_minima"] is True and r["area_ha"] == 0
+    monkeypatch.setattr(R, "MAX_PIXELES", 2)
+    pts = [defo(_c(97000 + k, 0.0001), _c(-837800, 0.0001), "2026-12-01", fuente=INTEG) for k in range(3)]
+    state, _, _ = R.update(None, None, data(defos=pts), NOW)
+    r = state["requerimientos"][0]
+    assert len(r["pixeles"]["10"]) == 2 and r["area_minima"] is True

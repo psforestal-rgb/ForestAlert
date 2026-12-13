@@ -913,6 +913,37 @@ Del [aviso de producto EUM2076909 (11-06-2026, colección 3.2)](https://user.eum
 - Si el registro del Data Store pide aceptar una licencia específica para la colección antes de
   descargar, la primera ejecución lo mostrará como «EUMETSAT negó la descarga».
 
+## Superficie aproximada de la deforestación (hectáreas)
+
+Cada píxel, zona y requerimiento de verificación de deforestación muestra una **superficie
+aproximada en hectáreas**, por ejemplo «≈ 0,22 ha (6 píxeles de 10 m y 2 de 30 m)». Se calcula
+así (`forestalert/superficie.py` y la misma lógica en `site/superficie.js`):
+
+- **Tamaño de cada píxel.** La Data API de GFW publica cada alerta como el centro de un píxel de
+  una cuadrícula geográfica (EPSG:4326). Según sus recursos (rutas `.../epsg-4326/10/N/...`,
+  teselas de 10° con N píxeles por lado): alertas integradas (GLAD-L + GLAD-S2 + RADD) en
+  10°/100000 = **0,0001° («10 m»)**, con GLAD-L remuestreado de 30 a 10 m por GFW; DIST-ALERT en
+  10°/40000 = **0,00025° («30 m»)**. `alertas.json` trae `deforestacion.pixel_m` (fuente → metros);
+  si falta (datos de antes), la cuadrícula se reconoce por la coordenada del centro.
+- **Superficie según la latitud.** En grados, un píxel ocupa menos metros cuanto más al norte.
+  Se usa la longitud de un grado de latitud y de longitud sobre el elipsoide WGS84 en la latitud
+  de cada fila de píxeles: a 9,7° N, ~121 m² (0,012 ha) por píxel de 10 m y ~759 m² (0,076 ha)
+  por píxel de 30 m. La diferencia con la superficie exacta en el elipsoide es menor de 0,0001 %.
+- **Sin contar dos veces.** Las dos fuentes pueden marcar el mismo terreno. Sus cuadrículas
+  comparten bordes cada 0,00005°, así que cada píxel se reparte en subceldas de 0,00005° y cada
+  subcelda cuenta una sola vez; la ficha de la zona dice cuánto se descontó. Un mismo píxel con
+  dos fechas también cuenta una vez. En los requerimientos del 13-12-2026, D-2026-0004 suma
+  1,47 ha píxel a píxel y 1,13 ha sin el solape.
+- **Qué muestra.** La ficha de un píxel, su superficie; la de una zona, la de los píxeles que
+  pasan los filtros (y su nota); las tarjetas de zona y de la lista Activas y el resumen de la
+  lista, la cifra corta (« · ≈ 0,22 ha»). Los requerimientos de la pestaña Verificar guardan sus
+  píxeles (`pixeles`, índices de fila y columna por cuadrícula) y `area_ha`; los creados antes de
+  este cálculo la toman de sus puntos guardados. Con `area_minima` (más de 20 000 píxeles, más
+  detecciones que puntos guardados o puntos sin cuadrícula reconocible) se muestra «≥».
+- **Límites.** Es la suma de los píxeles alertados, no el borde medido del claro: un claro puede
+  ocupar solo parte de un píxel, o tener partes que el satélite no marcó (nubes, otra fecha fuera
+  de la ventana de 45 días). Si la lista se recortó (`truncado`), las zonas pueden quedar cortas.
+
 ## Cruce de las alertas de GFW con los focos de calor
 
 DIST-ALERT y las alertas integradas de Global Forest Watch dicen que la vegetación de un píxel
