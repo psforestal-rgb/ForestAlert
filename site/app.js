@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v9'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v10'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -257,6 +257,9 @@
     const lvl = levelOf(areaId);
     return lvl === NO_LEVEL ? '' : `<span class="badge ${esc(lvl)}">${esc(lvl)}</span>`;
   };
+  // Franja «Dentro del área prioritaria» y clase de tarjeta según el nivel del área (ver mapa.js).
+  const prioFlag = (areaId) => M.priorityFlag(levelOf(areaId));
+  const cardClass = (areaId, noNotify) => M.cardClass(levelOf(areaId), noNotify);
   const areaName = (areaId) => (areaById[areaId] ? areaById[areaId].nombre : areaId || '');
   const confList = (cs) => (cs && cs.length ? cs.map((c) => CONF_ES[c] || c).join('/') : 's/d');
   // Terra dejó de dar datos MODIS el 1 de diciembre de 2026 y desde entonces el producto MODIS de
@@ -817,7 +820,7 @@
   function firePopup(p) {
     const f = focoById[p.foco];
     const near = fromUser(p.lat, p.lon);
-    return `<h4>🔥 Foco de calor (${esc(fireOrigin(p.producto))})</h4>
+    return `${prioFlag(p.area)}<h4>🔥 Foco de calor (${esc(fireOrigin(p.producto))})</h4>
       <p><b>${esc(fmtDateTime(p.fecha))}</b> · ${esc(ago(p.fecha))}</p>
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>${esc(product(p.producto, p.fecha))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
@@ -914,7 +917,7 @@
   }
   function focoPopup(f, nShown) {
     const near = fromUser(f.lat, f.lon);
-    return `<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
+    return `${prioFlag(f.area)}<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
       <p>${levelBadge(f.area)} ${esc(areaName(f.area))}</p>
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>Última: <b>${esc(fmtDateTime(f.ultima))}</b> (${esc(ago(f.ultima))})</p>
@@ -1054,9 +1057,9 @@
     const frag = document.createDocumentFragment();
     for (const f of focos) {
       const li = document.createElement('li');
-      li.className = 'card';
+      li.className = cardClass(f.area);
       const near = fromUser(f.lat, f.lon);
-      li.innerHTML = `<h3>${levelBadge(f.area)} ${cnt(shown[f.id], 'detección', 'detecciones')}${shown[f.id] !== f.n ? ` <small class="muted">de ${f.n}</small>` : ''}
+      li.innerHTML = `${prioFlag(f.area)}<h3>${levelBadge(f.area)} ${cnt(shown[f.id], 'detección', 'detecciones')}${shown[f.id] !== f.n ? ` <small class="muted">de ${f.n}</small>` : ''}
           · FRP máx. ${esc(num(f.frp_max))} MW</h3>
         ${near ? `<p class="near">📍 ${esc(near)}</p>` : ''}
         <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
@@ -1088,7 +1091,7 @@
 
   // ---------------------------------------------------------- deforestación
   function zonaPopup(z, nShown) {
-    return `<h4>🌳 Zona: ${nShown !== undefined && nShown !== z.n ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
+    return `${prioFlag(z.area)}<h4>🌳 Zona: ${nShown !== undefined && nShown !== z.n ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
       <p>${levelBadge(z.area)} ${esc(areaName(z.area))}</p>
       <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
       <p>${esc((z.fuentes || []).join(', '))}</p>
@@ -1177,7 +1180,7 @@
       fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
     }, () => {
       const z = zonaById[p.zona];
-      return `<h4>🌳 Alerta de deforestación</h4>
+      return `${prioFlag(p.area)}<h4>🌳 Alerta de deforestación</h4>
         <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
         <p>${esc(p.fuente)}</p>
         ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
@@ -1221,8 +1224,8 @@
     const frag = document.createDocumentFragment();
     for (const z of zonas) {
       const li = document.createElement('li');
-      li.className = 'card';
-      li.innerHTML = `<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
+      li.className = cardClass(z.area);
+      li.innerHTML = `${prioFlag(z.area)}<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
         <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
         <p>${esc(z.asp || areaName(z.area))}</p>
         ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
@@ -1340,7 +1343,7 @@
   function riskPopup(p, v, day) {
     const idx = riskClass(v[0]);
     const near = fromUser(p.lat, p.lon);
-    return `<h4>⚠️ Riesgo ${histDay ? 'del día' : 'pronosticado'} · ${esc(fmtDay(day || DATA.riesgo.dias[prefs.riskDay], true))}</h4>
+    return `${prioFlag(p.area)}<h4>⚠️ Riesgo ${histDay ? 'del día' : 'pronosticado'} · ${esc(fmtDay(day || DATA.riesgo.dias[prefs.riskDay], true))}</h4>
       <p>FFWI máx.: <b>${esc(num(v[0]))}</b> (${esc(riskName(idx))}) a las ${esc(fmtTime(v[1]))}</p>
       <p>Temp. ${esc(num(v[2]))} °C · Humedad ${esc(num(v[3], 0))} % · Viento ${esc(num(v[4], 0))} km/h</p>
       ${v[5] !== undefined && v[5] !== null ? `<p>Chandler máx.: <b>${esc(num(v[5]))}</b> (${esc(classLabel('cbi', v[5]))})</p>` : ''}
@@ -1467,8 +1470,8 @@
       const x = valOf(p, day);
       const near = fromUser(p.lat, p.lon);
       const li = document.createElement('li');
-      li.className = 'card';
-      li.innerHTML = `<h3>${levelBadge(p.area)} ${esc(RISK_INDEX[key].short)} ${esc(num(x))}
+      li.className = cardClass(p.area);
+      li.innerHTML = `${prioFlag(p.area)}<h3>${levelBadge(p.area)} ${esc(RISK_INDEX[key].short)} ${esc(num(x))}
           ${(() => { const bg = classColor(key, classIndex(x, classes), classes.length); return `<span class="badge cls" style="background:${bg};color:${textOn(bg)}">${esc(classLabel(key, x))}</span>`; })()}</h3>
         <p>FFWI máx. ${esc(num(v[0]))} a las ${esc(fmtTime(v[1]))} · ${esc(num(v[2]))} °C · ${esc(num(v[3], 0))} % · ${esc(num(v[4], 0))} km/h</p>
         <p class="muted">CRTM05 ${esc(crtm(p.crtm05))} · ${esc(areaName(p.area))}${near ? ' · ' + esc(near) : ''}</p>
@@ -1509,7 +1512,7 @@
   }
   function riskAlertPopup(list) {
     const a0 = list[0];
-    return `<h4>⚠️ Aviso de riesgo de incendio</h4>
+    return `${prioFlag(a0.area)}<h4>⚠️ Aviso de riesgo de incendio</h4>
       <p>${levelBadge(a0.area)} ${esc(areaName(a0.area))}</p>
       ${list.map((a) => `<p>${riskBadge(a.nivel)} <b>${esc(fmtDay(a.fecha, true))}</b>: FFWI máx. ${esc(num(a.ffwi))}
         a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % · ${esc(num(a.viento_kmh, 0))} km/h
@@ -1567,10 +1570,10 @@
       if (!fireShown[f.id]) continue;
       counts.fire += 1;
       activeItems.push({
-        type: 'fire', prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima, nav: 'f:' + f.id,
+        type: 'fire', area: f.area, prio: prio(f.area), t: Date.parse(f.ultima), lat: f.lat, lon: f.lon, when: f.ultima, nav: 'f:' + f.id,
         noNotify: !fireNotifies(f.area),
         popup: () => focoPopup(f, fireShown[f.id]),
-        html: `<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${cnt(fireShown[f.id], 'detección', 'detecciones')}
+        html: `${prioFlag(f.area)}<h3><span class="type">🔥</span> ${levelBadge(f.area)} Incendio: ${cnt(fireShown[f.id], 'detección', 'detecciones')}
             · FRP máx. ${esc(num(f.frp_max))} MW</h3>
           ${userPos ? `<p class="near">📍 ${esc(fromUser(f.lat, f.lon))}</p>` : ''}
           <p>Última: ${esc(fmtDateTime(f.ultima))} (${esc(ago(f.ultima))}) · conf. ${esc(confList(f.conf))}</p>
@@ -1584,10 +1587,10 @@
       if (!defoShown[z.id]) continue;
       counts.defo += 1;
       activeItems.push({
-        type: 'defo', prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon, nav: 'z:' + z.id,
+        type: 'defo', area: z.area, prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon, nav: 'z:' + z.id,
         noNotify: !areaNotifies(z.area, 'gfw'),
         popup: () => zonaPopup(z, defoShown[z.id]),
-        html: `<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}</h3>
+        html: `${prioFlag(z.area)}<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}</h3>
           <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
           <p>${esc(z.asp || areaName(z.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}${areaNotifies(z.area, 'gfw') ? '' : NO_MSG}</p>`,
@@ -1596,9 +1599,9 @@
     for (const a of riskAlerts()) {
       counts.risk += 1;
       activeItems.push({
-        type: 'risk', prio: prio(a.area), t: Date.parse(a.hora), lat: a.lat, lon: a.lon, noNotify: !a.avisa,
+        type: 'risk', area: a.area, prio: prio(a.area), t: Date.parse(a.hora), lat: a.lat, lon: a.lon, noNotify: !a.avisa,
         popup: () => riskAlertPopup([a]),
-        html: `<h3><span class="type">⚠️</span> ${levelBadge(a.area)} Riesgo ${riskBadge(a.nivel)} · ${esc(fmtDay(a.fecha, true))}</h3>
+        html: `${prioFlag(a.area)}<h3><span class="type">⚠️</span> ${levelBadge(a.area)} Riesgo ${riskBadge(a.nivel)} · ${esc(fmtDay(a.fecha, true))}</h3>
           <p>FFWI máx. ${esc(num(a.ffwi))} a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % ·
             ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${cnt(a.puntos_total, 'punto', 'puntos')}</p>
           <p>${esc(a.asp || areaName(a.area))}</p>
@@ -1646,7 +1649,7 @@
     const frag = document.createDocumentFragment();
     for (const it of shown.slice(0, MAX_CARDS * 2)) {
       const li = document.createElement('li');
-      li.className = 'card' + (it.noNotify ? ' no-notify' : '');
+      li.className = cardClass(it.area, it.noNotify);
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
         <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a>
         ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''} ${it.nav ? navButtons(it.nav) : ''}</div>`;
@@ -2839,6 +2842,8 @@
     if (!isPhone()) return;
     const body = $('#detail-body');
     body.innerHTML = html;
+    // Ficha de un punto del área prioritaria: borde y fondo propios (style.css), además de la franja.
+    $('#detail').classList.toggle('prio', !!body.querySelector('.prio-flag'));
     bindVerifyRoot(body);
     bindShare(body);
     bindNav(body);
