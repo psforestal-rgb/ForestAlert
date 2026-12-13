@@ -130,7 +130,8 @@ Cada ejecución del workflow publica una página en GitHub Pages
   (VIIRS 375 m, MODIS y Sentinel-3 1 km, GOES-19 2 km, en el nadir): el fuego puede estar en cualquier parte del cuadro.
   El contorno de las ASP es verde oscuro en los mapas claros y verde claro sobre las imágenes de satélite.
 - **En el teléfono**: el punto cuya ficha está abierta lleva un **anillo azul y blanco**, y mientras la ficha está
-  abierta se oculta el recuadro del área prioritaria. Ese recuadro queda **plegado en una línea** (área, puntos activos
+  abierta se oculta el recuadro del área prioritaria. Ese recuadro **solo aparece si hay puntos activos en el área o los datos de FIRMS están atrasados**
+  (con 0 puntos y datos al día no dice nada nuevo; la bandera roja lleva al área), y queda **plegado en una línea** (área, puntos activos
   y «⚠️ atrasado» si FIRMS lleva más de 3 h sin datos) y se despliega al tocarlo. Las capas y el fondo están en
   la **Leyenda** (también en Menú > «Leyenda y capas»). La **deforestación arranca con los últimos 7 días** mientras no
   se elija otro periodo en *Mapa* (también «todo»); el periodo elegido se guarda en el teléfono y sale en la leyenda.
@@ -238,13 +239,15 @@ Cada ejecución del workflow publica una página en GitHub Pages
 En el teléfono el mapa ocupa toda la pantalla. Las listas van en una hoja inferior que, cerrada,
 no ocupa espacio: la abre la barra de abajo (Alertas, Incendios, Deforestación y Riesgo; tocar
 otra vez la sección abierta la agranda o la cierra) y se cierra tocando o arrastrando su asa.
-Mapa y Ajustes están en el menú. En la cabecera, junto a 🔄, el botón 📡 resume el estado de
+Mapa y Ajustes están en el menú (botón ☰). En la cabecera, junto a 🔄, el botón 📡 resume el estado de
 todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número de fuentes
 atrasadas o con error, y al tocarlo se abre el detalle de cada una en Mapa (en la computadora
 siguen los botones por fuente en la cabecera). Al tocar una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
 El mapa **abre con zoom al área prioritaria** (en el teléfono, encuadrada en la franja libre entre la barra
 superior y la barra de abajo), y el botón **⚑ rojo** («Ir al área prioritaria», arriba de «Mi ubicación») vuelve a
-ella. Los botones de navegación del mapa (zoom, área prioritaria y ubicación) miden 36 px en el teléfono.
+ella. En el teléfono no hay botones + y − (se acerca con dos dedos o con dos toques); los de área prioritaria y
+ubicación miden 36 px. Los créditos de los mapas van en letra pequeña, en hasta dos líneas y sin el prefijo
+«Leaflet», para que no se corte el nombre del proveedor (Esri, OpenStreetMap…), que sus licencias piden mostrar.
 La cabecera cabe en una línea («🔥 09:26 · ⚠️ 12:10 · act. hace 5 min»; el texto completo
 está en su descripción accesible) y los avisos de datos atrasados se pueden cerrar con ✕.
 

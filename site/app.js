@@ -329,6 +329,13 @@
   });
   const map = L.map('map', { preferCanvas: true, renderer, zoomSnap: 0.5, worldCopyJump: true });
   // Nombres del mapa satelital: encima del fondo y debajo de los datos, sin capturar clics.
+  // Teléfono: la atribución va sin el prefijo «Leaflet» (cortesía, no lo exige su licencia) para
+  // que quepan los créditos que sí exigen los proveedores de mapas (Esri, OpenStreetMap…).
+  const LEAFLET_PREFIX = map.attributionControl ? map.attributionControl.options.prefix : false;
+  function syncAttribution() {
+    if (map.attributionControl) map.attributionControl.setPrefix(isPhone() ? false : LEAFLET_PREFIX);
+  }
+  syncAttribution();
   map.createPane('labels');
   map.getPane('labels').style.zIndex = 390;
   map.getPane('labels').style.pointerEvents = 'none';
@@ -2622,6 +2629,14 @@
       const firmsAt = firms.ultimo_ok !== undefined ? firms.ultimo_ok : (firms.estado === 'error' ? null : live.generado);
       const late = firms.estado !== 'desactivada'
         && (firms.estado === 'error' || !firmsAt || hoursAgo(firmsAt) > STALE_HOURS);
+      // Sin puntos activos y con datos al día no dice nada nuevo: se oculta y deja el mapa libre
+      // (la bandera roja ya lleva al área). Vuelve en cuanto hay un punto activo o un atraso.
+      if (!(sum && sum.n) && !late) {
+        el.innerHTML = '';
+        el.title = '';
+        el.hidden = true;
+        return;
+      }
       const head = [sum ? esc(sum.titulo) : 'Estado de los datos'];
       if (sum) head.push(`🔥 ${esc(String(sum.n))}`);
       if (late) head.push('<span class="pb-stale">⚠️ atrasado</span>');
@@ -4207,6 +4222,7 @@
     toggle.addEventListener('click', () => { prefs.panelHidden = !prefs.panelHidden; savePrefs(); applyPanel(); });
     applyPanel();
     phoneMql.addEventListener('change', () => {
+      syncAttribution();
       placeChips();
       closeMenu();
       closeDetail();

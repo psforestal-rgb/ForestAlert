@@ -431,7 +431,8 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   }
   .chips-anchor { display: none; }
   .topbar > #auth-btn { display: none !important; }
-  #more-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 8px 12px; }
+  /* Menú como ☰ (antes la palabra «Menú»): deja sitio para que la hora de la cabecera quepa en una línea. */
+  #more-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0; }
   #panel-toggle { display: none; }
   .banner {
     position: fixed; z-index: 1400; left: 0; right: 0;
@@ -522,14 +523,20 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .locate-btn svg { width: 20px; height: 20px; }
   .leaflet-touch .leaflet-bar { border-width: 1px; }
   .leaflet-top .leaflet-control { margin-top: 8px; }
+  /* Sin + y − en el teléfono: el mapa se acerca con dos dedos o con dos toques. */
+  .leaflet-control-zoom { display: none !important; }
   .leaflet-left .leaflet-control { margin-left: 8px; }
   /* Con la ficha de un punto abierta, el recuadro del área prioritaria tapaba el punto elegido. */
   body.detail-open .prio-box { display: none !important; }
   .prio-box { max-width: min(72vw, 300px); }
   .prio-box .pb-go { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 8px; }
+  /* Créditos de los mapas, más pequeños y en hasta dos líneas: cortados con «…» se perdía el
+     nombre del proveedor (Esri), que su licencia pide mostrar. */
   .leaflet-control-attribution {
     max-width: min(68vw, calc(100vw - 24px));
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 10px; line-height: 1.3; padding: 1px 5px;
+    white-space: normal; overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   }
   .table { display: block; overflow-x: auto; max-width: 100%; }
   .share-btn { min-height: 44px; display: inline-flex; align-items: center; padding: 8px 6px; font-size: 16px; }

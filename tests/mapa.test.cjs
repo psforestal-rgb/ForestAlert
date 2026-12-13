@@ -285,3 +285,17 @@ test('teléfono simplificado: sin fila de resumen, 📡 en la cabecera y capas e
   assert.ok(app.includes('data-capa=') && app.includes('name="lg-base"'));
   assert.ok(html.includes('id="open-legend"'));
 });
+
+test('teléfono: sin + y −, ☰ como menú, créditos de mapas en dos líneas y recuadro prioritario solo si hace falta', () => {
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'site', 'style.css'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 860px)'));
+  assert.match(phone, /\.leaflet-control-zoom \{ display: none !important; \}/);
+  const more = html.match(/<button id="more-btn"[^>]*>([\s\S]*?)<\/button>/);
+  assert.ok(more && /aria-label="Menú"/.test(more[0]) && more[1].includes('<svg'), 'menú ☰ con nombre accesible');
+  const attr = phone.slice(phone.indexOf('.leaflet-control-attribution {'));
+  assert.match(attr.slice(0, attr.indexOf('}')), /white-space: normal;[\s\S]*line-clamp: 2/);
+  assert.match(app, /setPrefix\(isPhone\(\) \? false : LEAFLET_PREFIX\)/);
+  assert.match(app, /if \(!\(sum && sum\.n\) && !late\) \{/);
+});
