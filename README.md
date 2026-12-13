@@ -110,11 +110,13 @@ Cada ejecución del workflow publica una página en GitHub Pages
     atenuado.
   - Se pueden mostrar u ocultar los tipos y ordenar: **incendios primero** (por defecto: luego
     avisos de riesgo y deforestación, cada tipo por nivel y fecha), por nivel de prioridad o por
-    fecha. La hoja inferior del teléfono resume «🔥 focos · ⚠️ avisos · 🌳 zonas».
+    fecha.
     "Ver todas en el mapa" enciende las capas necesarias y encuadra todas las alertas.
   - Se aplica el filtro de niveles de la pestaña *Mapa*.
 - **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
-  topográfico OpenTopoMap, claro CARTO y **satélite del día de NASA**) y capas que se pueden ver u ocultar:
+  topográfico OpenTopoMap, claro CARTO y **satélite del día de NASA**) y capas que se pueden ver u ocultar.
+  **Capas y fondo se encienden y apagan en la propia Leyenda** (abajo a la izquierda del mapa): cada capa es una
+  casilla con su muestra y, si está encendida, su explicación debajo; al final se elige el mapa de fondo. Capas:
   incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado (rejilla), avisos de riesgo,
   zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
   El **contorno rojo de la zona prioritaria se dibuja siempre por encima de los puntos** (incendios,
@@ -129,8 +131,8 @@ Cada ejecución del workflow publica una página en GitHub Pages
   El contorno de las ASP es verde oscuro en los mapas claros y verde claro sobre las imágenes de satélite.
 - **En el teléfono**: el punto cuya ficha está abierta lleva un **anillo azul y blanco**, y mientras la ficha está
   abierta se oculta el recuadro del área prioritaria. Ese recuadro queda **plegado en una línea** (área, puntos activos
-  y «⚠️ atrasado» si FIRMS lleva más de 3 h sin datos) y se despliega al tocarlo. El botón de **capas** bajo «Mi
-  ubicación» abre la pestaña *Mapa* (fondo y capas). La **deforestación arranca con los últimos 7 días** mientras no
+  y «⚠️ atrasado» si FIRMS lleva más de 3 h sin datos) y se despliega al tocarlo. Las capas y el fondo están en
+  la **Leyenda** (también en Menú > «Leyenda y capas»). La **deforestación arranca con los últimos 7 días** mientras no
   se elija otro periodo en *Mapa* (también «todo»); el periodo elegido se guarda en el teléfono y sale en la leyenda.
   Quien ya usaba la app en el teléfono ve también los 7 días la primera vez, porque antes no se guardaba si el
   periodo «todo» era una elección.
@@ -233,17 +235,16 @@ Cada ejecución del workflow publica una página en GitHub Pages
 - Estado de cada fuente (correcta, con error, desactivada) y aviso si los datos tienen más
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
-En el teléfono el mapa ocupa toda la pantalla. Una hoja en la parte inferior empieza
-recogida, en una sola fila («🔥 3 focos · 🌳 12 zonas») con un botón 📡 que resume el
-estado de todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número
-de fuentes atrasadas o con error, y al tocarlo se abre el detalle de cada una en Mapa (en
-la computadora siguen los botones por fuente en la cabecera). La hoja se arrastra para ver
-las listas. La barra de abajo lleva a
-Alertas, Incendios, Deforestación y Riesgo; Mapa y Ajustes están en el menú. Al tocar
-una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
+En el teléfono el mapa ocupa toda la pantalla. Las listas van en una hoja inferior que, cerrada,
+no ocupa espacio: la abre la barra de abajo (Alertas, Incendios, Deforestación y Riesgo; tocar
+otra vez la sección abierta la agranda o la cierra) y se cierra tocando o arrastrando su asa.
+Mapa y Ajustes están en el menú. En la cabecera, junto a 🔄, el botón 📡 resume el estado de
+todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número de fuentes
+atrasadas o con error, y al tocarlo se abre el detalle de cada una en Mapa (en la computadora
+siguen los botones por fuente en la cabecera). Al tocar una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
 El mapa **abre con zoom al área prioritaria** (en el teléfono, encuadrada en la franja libre entre la barra
-superior y la hoja plegada), y el botón **⚑ rojo** («Ir al área prioritaria», arriba de «Mi ubicación») vuelve a
-ella. Los botones de navegación del mapa (zoom, área prioritaria, ubicación y capas) miden 36 px en el teléfono.
+superior y la barra de abajo), y el botón **⚑ rojo** («Ir al área prioritaria», arriba de «Mi ubicación») vuelve a
+ella. Los botones de navegación del mapa (zoom, área prioritaria y ubicación) miden 36 px en el teléfono.
 La cabecera cabe en una línea («🔥 09:26 · ⚠️ 12:10 · act. hace 5 min»; el texto completo
 está en su descripción accesible) y los avisos de datos atrasados se pueden cerrar con ✕.
 

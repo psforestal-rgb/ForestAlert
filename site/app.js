@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v11'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v12'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -1556,7 +1556,6 @@
     list.innerHTML = '';
     if (!DATA) {
       $('#act-summary').textContent = 'Sin datos.';
-      setSheetSummary(null);
       return;
     }
     const prio = (areaId) => (areaById[areaId] ? areaById[areaId].prioridad : 99);
@@ -1611,7 +1610,6 @@
 
     const total = counts.fire + counts.defo + counts.risk;
     $('#n-activas').textContent = histDay ? '' : String(total);
-    setSheetSummary(total, counts);
     $('#act-n-fire').textContent = String(counts.fire);
     $('#act-n-defo').textContent = String(counts.defo);
     $('#act-n-risk').textContent = String(counts.risk);
@@ -1636,7 +1634,7 @@
       'Se aplica el filtro de niveles de la pestaña Mapa; los demás filtros del mapa no afectan a esta lista. ' +
       'Borde discontinuo: alerta que se muestra pero no envía mensajes según los ajustes.'
       + (verifyApi()
-        ? ' Los focos verificados como falsa alarma u otro fuego no salen en esta lista: están en sus propias capas, apagadas hasta que se enciendan en Mapa.'
+        ? ' Los focos verificados como falsa alarma u otro fuego no salen en esta lista: están en sus propias capas, apagadas hasta que se enciendan en la Leyenda.'
         : '');
 
     // Por defecto, los incendios primero (mapa.js: compareActive).
@@ -2330,15 +2328,18 @@
     }
   }
 
-  function renderOverlayControls() {
-    const box = $('#overlays');
-    box.innerHTML = '';
+  // ------------------------------------------------------------- leyenda y capas
+  // Las capas y el mapa de fondo se encienden y apagan en la propia leyenda (antes había que ir a
+  // Menú > Mapa o al botón de capas). Cada capa es una casilla con su muestra; si está encendida,
+  // debajo va su explicación. Al final, el mapa de fondo.
+  function overlayItems() {
     const sameAsAsp = AREAS_GEO ? AREAS_GEO.features.filter((f) => !f.geometry).map((f) => f.properties.nivel || f.properties.id) : [];
+    const s3 = DATA && DATA.fuentes && DATA.fuentes.sentinel3 && DATA.fuentes.sentinel3.estado !== 'desactivada';
     const items = [
-      ['incendios', 'Incendios (FIRMS y GOES-19)', `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
+      ['incendios', `Incendios (FIRMS, GOES-19${s3 ? ', Sentinel-3' : ''})`, `<span class="swatch dot" style="background:${FIRE_AGE[1].color}"></span>`],
       ['deforestacion', 'Deforestación (GFW)', `<span class="swatch sq" style="background:${DEFO_COLOR}"></span>`],
       ['alertas_riesgo', 'Avisos de riesgo (días que superan el umbral)', `<span class="swatch diamond" style="background:${RISK_COLORS[2]}"></span>`],
-      ['riesgo', 'Riesgo por punto (índice elegido en la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
+      ['riesgo', 'Riesgo por punto (índice de la pestaña Riesgo)', `<span class="swatch" style="background:${RISK_COLORS[2]}"></span>`],
     ];
     if (DATA && DATA.rayos) {
       items.push(['rayos', `Rayos últimas ${num(DATA.rayos.horas, 0)} h (GOES-19 GLM)`,
@@ -2349,14 +2350,15 @@
         `<span class="swatch" style="background:${LLUVIA_CLASES[2][1]}"></span>`]);
     }
     for (const key of areaKeys.slice().reverse()) {
-      const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
+      const f = AREAS_GEO && AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
+      if (!f) continue;
       const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
-      items.push([key, `Área ${f.properties.nivel || ''}: ${f.properties.nombre}`,
-        `<span class="swatch" style="background:transparent;border:2px solid ${st.color}"></span>`]);
+      items.push([key, `Área ${f.properties.nivel ? f.properties.nivel.toLowerCase() : ''}: ${f.properties.nombre}`,
+        `<span class="swatch line" style="border-color:${st.color}"></span>`]);
     }
     if (ASP_GEO) {
-      items.push(['asp', `Áreas silvestres protegidas${sameAsAsp.length ? ` (= nivel ${sameAsAsp.join(', ')})` : ''}`,
-        '<span class="swatch" style="background:rgba(67,160,71,.35);border-color:#2e7d32"></span>']);
+      items.push(['asp', `Áreas silvestres protegidas${sameAsAsp.length ? ` (= nivel ${sameAsAsp.join(', ').toLowerCase()})` : ''}`,
+        `<span class="swatch line" style="border-color:${aspStyle().color};background:rgba(67,160,71,.25)"></span>`]);
     }
     if (verifyApi()) {
       const v = window.ForestAlertVerify;
@@ -2364,100 +2366,123 @@
         ['falsas_alarmas', v.layerName('falsas_alarmas'), '<span class="swatch dot" style="background:#90a4ae"></span>'],
         ['otros_fuegos', v.layerName('otros_fuegos'), '<span class="swatch dot" style="background:#8d6e63"></span>']);
     }
-    for (const [key, label, swatch] of items) {
-      const l = document.createElement('label');
-      l.innerHTML = `<input type="checkbox" ${prefs.capas[key] ? 'checked' : ''}> ${swatch}<span>${esc(label)}</span>`;
-      l.querySelector('input').addEventListener('change', (ev) => {
-        prefs.capas[key] = ev.target.checked;
-        savePrefs();
-        restack();
-        if (key === 'incendios') syncFilterNote();
-      });
-      box.appendChild(l);
-    }
+    return items;
   }
-
-  function renderLegend() {
-    if (!legend._div) return;
-    const parts = [];
-    if (prefs.capas.incendios) {
+  // Explicación de una capa encendida (lo que antes era la leyenda). '' si la casilla basta.
+  function legendDetail(key) {
+    if (key === 'incendios') {
+      const parts = [];
       if (histDay) {
-        parts.push(`<b>Incendios · ${esc(fmtDay(histDay, true))}</b><div><span class="swatch dot" style="background:${HIST_FIRE_COLOR}"></span>detección del día</div>`);
+        parts.push(`<b>Detección del ${esc(fmtDay(histDay, true))}</b><div><span class="swatch dot" style="background:${HIST_FIRE_COLOR}"></span>detección del día</div>`);
       } else {
-        parts.push('<b>Incendios · antigüedad</b>' + FIRE_AGE.map((a, i) =>
+        parts.push('<b>Antigüedad</b>' + FIRE_AGE.map((a, i) =>
           `<div><span class="swatch dot halo${i === 0 ? ' ring' : ''}" style="background:${a.color}"></span>${esc(a.label)}${i === 0 ? ' (borde grueso)' : ''}</div>`).join(''));
       }
       parts.push('<div class="hint">Círculo con borde blanco · tamaño según FRP (potencia)</div>');
       parts.push(`<div><span class="swatch foot" style="border-color:${FIRE_AGE[1].color}"></span>al acercar: píxel del sensor</div>`
         + '<div class="hint">Tamaño nominal: VIIRS 375 m, MODIS y Sentinel-3 1 km, GOES-19 2 km. El fuego puede estar en cualquier parte del cuadro.</div>');
+      if (verifyApi()) parts.push(window.ForestAlertVerify.legendHtml());
+      return parts.join('');
     }
-    if (verifyApi() && prefs.capas.incendios) parts.push(window.ForestAlertVerify.legendHtml());
-    if (verifyApi() && prefs.capas.falsas_alarmas) {
-      parts.push('<b>Falsas alarmas</b><div><span class="swatch dot" style="background:#90a4ae"></span>verificadas como falsa alarma</div>');
-    }
-    if (verifyApi() && prefs.capas.otros_fuegos) {
-      parts.push('<b>Otros fuegos</b><div><span class="swatch dot" style="background:#8d6e63"></span>quemas que no son incendio forestal</div>');
-    }
-    if (prefs.capas.deforestacion) {
+    if (key === 'deforestacion') {
       const de = DATA && DATA.deforestacion;
       const cruce = de && de.cruce_fuego && de.cruce_fuego.activo;
       const ref = defoRef();
       const periodo = prefs.defoPeriod
-        ? ` · ${prefs.defoPeriod} días${ref ? ` (${fmtDay(M.periodStart(ref, prefs.defoPeriod))} al ${fmtDay(ref)})` : ''}`
+        ? `<b>Periodo: ${prefs.defoPeriod} días${ref ? ` (${esc(fmtDay(M.periodStart(ref, prefs.defoPeriod)))} al ${esc(fmtDay(ref))})` : ''}</b>`
         : '';
-      parts.push(`<b>Deforestación${periodo}</b>`
-        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>${ref ? `${DEFO_RECENT_DAYS} días hasta la alerta más reciente (${fmtDay(ref)})` : `últimos ${DEFO_RECENT_DAYS} días`}</div>`
+      return periodo
+        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>${ref ? `${DEFO_RECENT_DAYS} días hasta la alerta más reciente (${esc(fmtDay(ref))})` : `últimos ${DEFO_RECENT_DAYS} días`}</div>`
         + `<div><span class="swatch sq" style="background:${DEFO_COLOR}"></span>anteriores</div>`
         + (cruce ? `<div><span class="swatch sq" style="background:${DEFO_COLOR};border:2px solid ${PRIOR_FIRE_COLOR}"></span>con foco de calor previo cerca</div>` : '')
-        + `<div class="hint">Cuadro: al alejar, uno por zona (más grande, más píxeles); desde el zoom ${M.DEFO_ZONE_ZOOM}, uno por píxel. El periodo se cambia en Mapa.</div>`);
+        + `<div class="hint">Cuadro: al alejar, uno por zona (más grande, más píxeles); desde el zoom ${M.DEFO_ZONE_ZOOM}, uno por píxel. El periodo se cambia en Menú &gt; Mapa.</div>`;
     }
-    if (prefs.capas.alertas_riesgo && riskLevels.length) {
-      parts.push('<b>Avisos de riesgo</b>' + riskLevels.slice().reverse().map(([name], i) =>
-        `<div><span class="swatch diamond" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join(''));
+    if (key === 'falsas_alarmas') return '<div class="hint">Verificadas como falsa alarma</div>';
+    if (key === 'otros_fuegos') return '<div class="hint">Quemas que no son incendio forestal</div>';
+    if (key === 'alertas_riesgo') {
+      if (!riskLevels.length) return '';
+      return riskLevels.slice().reverse().map(([name], i) =>
+        `<div><span class="swatch diamond" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join('');
     }
-    // Contornos de las áreas encendidas (antes no salían en la leyenda y se confundían con focos).
-    const areaRows = [];
-    for (const key of areaKeys.slice().reverse()) {
-      if (!prefs.capas[key] || !AREAS_GEO) continue;
-      const f = AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
-      if (!f) continue;
-      const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
-      areaRows.push(`<div><span class="swatch line" style="border-color:${st.color}"></span>${esc(f.properties.nivel ? `nivel ${f.properties.nivel.toLowerCase()}` : f.properties.nombre)}</div>`);
-    }
-    if (prefs.capas.asp && ASP_GEO) {
-      areaRows.push(`<div><span class="swatch line" style="border-color:${aspStyle().color};background:rgba(67,160,71,.25)"></span>áreas silvestres protegidas</div>`);
-    }
-    if (areaRows.length) parts.push('<b>Áreas (contorno)</b>' + areaRows.join(''));
-    if (prefs.capas.rayos) {
+    if (key === 'rayos') {
       const ray = DATA && DATA.rayos;
-      parts.push(`<b>Rayos (GOES-19 GLM)</b><div><span class="swatch dot" style="background:${RAYO_COLOR}"></span>`
-        + (ray ? `${cnt(ray.total, 'rayo', 'rayos')} en ${num(ray.horas, 0)} h · tamaño según cantidad</div>`
-          + (ray.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(ray.cobertura * 100)} % del periodo</div>` : '')
-          : `sin datos${histDay ? ' en días pasados' : ''}</div>`));
+      return '<div>' + (ray ? `${esc(cnt(ray.total, 'rayo', 'rayos'))} en ${esc(num(ray.horas, 0))} h · tamaño según cantidad</div>`
+        + (ray.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(ray.cobertura * 100)} % del periodo</div>` : '')
+        : `sin datos${histDay ? ' en días pasados' : ''}</div>`);
     }
-    if (prefs.capas.lluvia) {
+    if (key === 'lluvia') {
       const rain = DATA && DATA.lluvia;
-      if (rain) {
-        parts.push(`<b>Lluvia ${num(rain.horas, 0)} h (NASA IMERG)</b>`
-          + LLUVIA_CLASES.map(([min, c], i) => {
-            const next = LLUVIA_CLASES[i + 1];
-            return `<div><span class="swatch" style="background:${c}"></span>${next ? `${min}–${next[0]}` : `≥ ${min}`} mm</div>`;
-          }).join('')
-          + (rain.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(rain.cobertura * 100)} % del periodo (IMERG temprano llega ~4 h tarde)</div>` : ''));
-      } else {
-        parts.push(`<b>Lluvia (NASA IMERG)</b><div>sin datos${histDay ? ' en días pasados' : ''}</div>`);
-      }
+      if (!rain) return `<div>sin datos${histDay ? ' en días pasados' : ''}</div>`;
+      return LLUVIA_CLASES.map(([min, c], i) => {
+        const next = LLUVIA_CLASES[i + 1];
+        return `<div><span class="swatch" style="background:${c}"></span>${next ? `${min}–${next[0]}` : `≥ ${min}`} mm</div>`;
+      }).join('')
+        + (rain.cobertura < 0.95 ? `<div class="hint">Datos de solo el ${Math.round(rain.cobertura * 100)} % del periodo (IMERG temprano llega ~4 h tarde)</div>` : '');
     }
-    if (prefs.capas.riesgo && DATA && DATA.riesgo) {
-      const key = currentIndex();
-      const cls = indexClasses(key);
-      const when = key === 'fwi' ? 'mediodía' : (HOUR_LABEL[prefs.riskHour] || prefs.riskHour);
-      parts.push(`<b>Riesgo · ${esc(RISK_INDEX[key].short)} · ${esc(when)}</b>` + cls.slice().reverse().map(([name, lo], j) => {
+    if (key === 'riesgo') {
+      if (!DATA || !DATA.riesgo) return '';
+      const idx = currentIndex();
+      const cls = indexClasses(idx);
+      const when = idx === 'fwi' ? 'mediodía' : (HOUR_LABEL[prefs.riskHour] || prefs.riskHour);
+      return `<b>${esc(RISK_INDEX[idx].short)} · ${esc(when)}</b>` + cls.slice().reverse().map(([name, lo], j) => {
         const i = cls.length - 1 - j;
-        return `<div><span class="swatch" style="background:${classColor(key, i, cls.length)}"></span>${esc(name)}${i > 0 ? ` (≥ ${esc(num(lo, lo % 1 ? 1 : 0))})` : ''}</div>`;
-      }).join('') + (key === 'ffwi' ? '' : '<div class="hint">Clases de referencia, no calibradas para Costa Rica</div>'));
+        return `<div><span class="swatch" style="background:${classColor(idx, i, cls.length)}"></span>${esc(name)}${i > 0 ? ` (≥ ${esc(num(lo, lo % 1 ? 1 : 0))})` : ''}</div>`;
+      }).join('') + (idx === 'ffwi' ? '' : '<div class="hint">Clases de referencia, no calibradas para Costa Rica</div>');
     }
-    legend._body.innerHTML = parts.join('') || '<span class="hint">Sin capas de datos visibles</span>';
+    return '';
+  }
+  // Se conserva el nombre: muchas funciones lo llaman tras encender una capa por su cuenta.
+  function renderOverlayControls() { renderLegend(); }
+  function renderLegend() {
+    const body = legend._body;
+    if (!body) return;
+    // Al redibujar se pierde el foco de la casilla que se acaba de tocar: se devuelve después.
+    const active = document.activeElement;
+    const focusKey = active && body.contains(active)
+      ? (active.dataset.capa ? 'capa:' + active.dataset.capa : active.name === 'lg-base' ? 'base:' + active.value : '')
+      : '';
+    const html = ['<div class="lg-sec">Capas</div>'];
+    for (const [key, label, swatch] of overlayItems()) {
+      const on = !!prefs.capas[key];
+      html.push(`<label class="lg-layer"><input type="checkbox" data-capa="${esc(key)}"${on ? ' checked' : ''}>${swatch}<span>${esc(label)}</span></label>`);
+      const detail = on ? legendDetail(key) : '';
+      if (detail) html.push(`<div class="lg-detail">${detail}</div>`);
+    }
+    html.push('<div class="lg-sec">Mapa de fondo</div>');
+    for (const [key, b] of Object.entries(BASEMAPS)) {
+      html.push(`<label class="lg-layer lg-base"><input type="radio" name="lg-base" value="${esc(key)}"${prefs.base === key ? ' checked' : ''}><span>${esc(b.name)}</span></label>`);
+    }
+    body.innerHTML = html.join('');
+    if (focusKey) {
+      const [kind, val] = [focusKey.slice(0, 5), focusKey.slice(5)];
+      const sel = kind === 'capa:' ? `input[data-capa="${CSS.escape(val)}"]` : `input[name="lg-base"][value="${CSS.escape(val)}"]`;
+      const el = body.querySelector(sel);
+      if (el) el.focus({ preventScroll: true });
+    }
+  }
+  function onLegendChange(ev) {
+    const input = ev.target;
+    if (input.name === 'lg-base') {
+      if (input.checked) { setBase(input.value); renderLegend(); }
+      return;
+    }
+    const key = input.dataset.capa;
+    if (!key) return;
+    prefs.capas[key] = input.checked;
+    savePrefs();
+    restack(); // vuelve a dibujar la leyenda
+    if (key === 'incendios') syncFilterNote();
+  }
+  // Abre la leyenda (Menú > «Leyenda y capas» y el enlace de la pestaña Mapa). En el teléfono
+  // se cierra la hoja para que la leyenda tenga sitio.
+  function openLegend() {
+    closeMenu();
+    const el = legend._div;
+    if (!el) return;
+    el.open = true;
+    if (isPhone() && sheetSnap !== 'collapsed') setSheet('collapsed');
+    const sum = el.querySelector('summary');
+    if (sum) sum.focus({ preventScroll: true });
   }
   const legend = L.control({ position: 'bottomleft' });
   legend.onAdd = function () {
@@ -2465,7 +2490,8 @@
     this._div = L.DomUtil.create('details', 'legend');
     this._div.open = !isPhone();
     L.DomUtil.create('summary', '', this._div).textContent = 'Leyenda';
-    this._body = L.DomUtil.create('div', '', this._div);
+    this._body = L.DomUtil.create('div', 'lg-body', this._div);
+    this._body.addEventListener('change', onLegendChange);
     // En el teléfono, abierta con la hoja a media altura crecía hacia arriba bajo la cabecera:
     // tapaba el zoom y «Mi ubicación», y su título (para cerrarla) quedaba oculto. Se baja la hoja.
     this._div.addEventListener('toggle', () => {
@@ -2715,17 +2741,19 @@
     document.documentElement.style.setProperty('--chrome-top', (isPhone() ? chromeTop() : 0) + 'px');
     document.documentElement.style.setProperty('--nav-h', navHeight() + 'px');
   }
-  function peekHeight() {
+  // Alto del asa de la hoja (la franja que se toca o arrastra para cerrarla).
+  function grabHeight() {
     const grab = $('#sheet-grab');
-    const measured = grab ? grab.offsetHeight : 88;
-    const maxH = Math.max(72, window.innerHeight - navHeight() - 8);
-    return Math.min(maxH, Math.max(76, measured));
+    return grab && grab.offsetHeight ? grab.offsetHeight : 32;
   }
+  // Teléfono: la hoja cerrada mide 0. Antes dejaba a la vista una fila con el resumen
+  // («🔥 3 focos · 🌳 860 zonas») que tapaba mapa y repetía lo que dicen las listas; ahora la
+  // hoja se abre con la barra inferior y se cierra con el asa.
   function snapHeight(snap) {
+    if (snap === 'collapsed') return 0;
     const nav = navHeight();
-    const limit = Math.max(peekHeight(), window.innerHeight - nav - chromeTop() - 48);
-    if (snap === 'collapsed') return peekHeight();
-    if (snap === 'half') return Math.min(limit, Math.max(peekHeight() + 48, Math.round(window.innerHeight * 0.5)));
+    const limit = Math.max(grabHeight() + 96, window.innerHeight - nav - chromeTop() - 48);
+    if (snap === 'half') return Math.min(limit, Math.max(grabHeight() + 120, Math.round(window.innerHeight * 0.5)));
     return limit;
   }
   function setSheet(snap, animate) {
@@ -2734,6 +2762,8 @@
     if (!isPhone()) {
       panel.style.height = '';
       panel.dataset.snap = '';
+      panel.inert = false;
+      document.body.classList.remove('sheet-collapsed');
       panel.classList.remove('sheet-anim');
       document.documentElement.style.setProperty('--sheet-offset', '0px');
       syncChromeVars();
@@ -2744,6 +2774,9 @@
     panel.dataset.snap = snap;
     panel.classList.toggle('sheet-anim', animate !== false);
     panel.style.height = h + 'px';
+    // Cerrada no se ve: sus botones y campos no deben recibir el foco ni el lector de pantalla.
+    panel.inert = snap === 'collapsed';
+    document.body.classList.toggle('sheet-collapsed', snap === 'collapsed');
     const toggle = $('#sheet-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', String(snap !== 'collapsed'));
     document.documentElement.style.setProperty('--sheet-offset', (h + navHeight()) + 'px');
@@ -2766,24 +2799,6 @@
     const need = (top ? top.offsetHeight : 150) + (bottom ? Math.min(bottom.offsetHeight, 70) : 66) + 12;
     body.classList.toggle('map-strip-small', visible < need);
     body.classList.toggle('map-strip-tiny', visible < 48);
-  }
-  function setSheetSummary(total, counts) {
-    const el = $('#sheet-summary');
-    const btn = $('#sheet-toggle');
-    if (!el) return;
-    let text = 'Sin datos';
-    if (histDay) {
-      const n = DATA ? DATA.incendios.focos.length : 0;
-      text = `📅 ${fmtDay(histDay)} · ${n} ${n === 1 ? 'foco' : 'focos'}`;
-    } else if (total === 0) text = 'Sin alertas';
-    else if (counts) text = M.sheetSummary(counts); // incendios primero: «🔥 3 focos · 🌳 865 zonas»
-    else if (typeof total === 'number') text = total === 1 ? '1 alerta' : `${total} alertas`;
-    el.textContent = text;
-    if (!btn) return;
-    const detail = counts && !histDay && total
-      ? `${counts.fire} focos de incendio, ${counts.risk} avisos de riesgo y ${counts.defo} zonas de deforestación. `
-      : `${text}. `;
-    btn.setAttribute('aria-label', detail + (sheetSnap === 'collapsed' ? 'Mostrar la lista' : 'Ocultar la lista'));
   }
   function mapFitPadding() {
     if (!isPhone()) return { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] };
@@ -2863,8 +2878,8 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
   // Los botones de estado por fuente viven en la cabecera de la computadora. En el teléfono la
-  // hoja muestra un solo botón (#src-btn) con el estado conjunto: siete botones redondos ocupaban
-  // tres filas y la hoja cerrada tapaba un cuarto de la pantalla.
+  // cabecera muestra un solo botón (#src-btn, 📡) con el estado conjunto: siete botones redondos
+  // ocupaban tres filas. Antes ese botón estaba en la fila de resumen de la hoja, que se quitó.
   function placeChips() {
     const chips = $('#chips');
     const anchor = $('#chips-anchor');
@@ -2904,7 +2919,6 @@
     if (!grab) return;
     grab.addEventListener('pointerdown', (e) => {
       if (!isPhone() || e.button > 0) return;
-      if (e.target.closest('.chip, .src-btn')) return;
       drag = { id: e.pointerId, y: e.clientY, h: $('#panel').offsetHeight };
       dragMoved = false;
       $('#panel').classList.remove('sheet-anim');
@@ -2939,7 +2953,7 @@
     grab.addEventListener('pointercancel', endDrag);
     grab.addEventListener('click', (e) => {
       if (dragMoved) { dragMoved = false; return; }
-      if (!isPhone() || e.target.closest('.chip, .src-btn')) return;
+      if (!isPhone()) return;
       setSheet(sheetSnap === 'collapsed' ? 'half' : 'collapsed');
     });
     const srcBtn = $('#src-btn');
@@ -3384,17 +3398,6 @@
     });
     $('#defo-sort').addEventListener('change', (e) => { prefs.defoSort = e.target.value; savePrefs(); renderDefo(); });
   }
-  function renderBasemapControls() {
-    const box = $('#basemaps');
-    box.innerHTML = '';
-    for (const [key, b] of Object.entries(BASEMAPS)) {
-      const l = document.createElement('label');
-      l.innerHTML = `<input type="radio" name="basemap" value="${key}" ${prefs.base === key ? 'checked' : ''}> ${esc(b.name)}`;
-      l.querySelector('input').addEventListener('change', () => { setBase(key); renderLegend(); });
-      box.appendChild(l);
-    }
-  }
-
   function selectTab(name, opts) {
     opts = opts || {};
     if (!$(`[data-panel="${name}"]`)) name = 'mapa';
@@ -3964,7 +3967,6 @@
         banner.hidden = false;
         banner.textContent = 'Todavía no hay datos publicados. Se generan en cada ejecución del workflow de GitHub Actions.';
         $('#updated').textContent = 'Sin datos';
-        setSheetSummary(null);
         syncChromeVars();
       }
       return;
@@ -4124,18 +4126,6 @@
       L.DomEvent.disableClickPropagation(wrap);
       L.DomEvent.disableScrollPropagation(wrap);
       L.DomEvent.on(btn, 'click', (ev) => { L.DomEvent.stop(ev); locateUser(btn); });
-      // Capas y fondo del mapa: antes solo se llegaba por Menú > Mapa. Abre esa pestaña.
-      const layersBtn = L.DomUtil.create('button', 'locate-btn layers-btn', wrap);
-      layersBtn.type = 'button';
-      layersBtn.title = 'Capas y fondo del mapa';
-      layersBtn.setAttribute('aria-label', 'Capas y fondo del mapa');
-      layersBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M12 3 2.5 8 12 13l9.5-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16l9.5 5 9.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
-      L.DomEvent.on(layersBtn, 'click', (ev) => {
-        L.DomEvent.stop(ev);
-        closeDetail();
-        if (!isPhone() && prefs.panelHidden) $('#panel-toggle').click();
-        selectTab('mapa', { expand: true });
-      });
       return wrap;
     };
     ctrl.addTo(map);
@@ -4148,7 +4138,6 @@
     setupNav();
     setupSheet();
     setBase(prefs.base);
-    renderBasemapControls();
     bindFilterEvents();
     bindAjustesEvents();
     bindReincEvents();
@@ -4186,14 +4175,8 @@
       const box = $('#reinc-box');
       if (box && !box.hidden) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
-    $('#menu-legend').addEventListener('click', () => {
-      closeMenu();
-      const legendEl = document.querySelector('.legend');
-      if (legendEl) {
-        legendEl.open = true;
-        if (isPhone() && sheetSnap !== 'collapsed') setSheet('collapsed');
-      }
-    });
+    $('#menu-legend').addEventListener('click', openLegend);
+    $('#open-legend').addEventListener('click', openLegend);
     $('#refresh-btn').addEventListener('click', refreshNow);
     $('#more-btn').addEventListener('click', (ev) => {
       ev.stopPropagation();

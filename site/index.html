@@ -33,6 +33,10 @@
     </div>
     <button id="auth-btn" class="btn ghost v-auth-btn" type="button" hidden>Entrar</button>
     <button id="refresh-btn" class="btn ghost refresh-btn" type="button" title="Actualizar el mapa" aria-label="Actualizar el mapa"><span class="refresh-ico" aria-hidden="true">🔄</span></button>
+    <button type="button" id="src-btn" class="src-btn" aria-label="Estado de las fuentes">
+      <span class="src-ico" aria-hidden="true">📡</span>
+      <span id="src-badge" class="src-badge" aria-hidden="true"></span>
+    </button>
     <button id="more-btn" class="btn ghost" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">Menú</button>
     <button id="panel-toggle" class="btn ghost" type="button" aria-controls="panel" aria-expanded="true">Panel</button>
   </header>
@@ -44,7 +48,7 @@
     <button type="button" role="menuitem" data-tab="mapa">Mapa</button>
     <button type="button" role="menuitem" data-tab="ajustes">Ajustes</button>
     <button type="button" role="menuitem" id="menu-reinc">Radio de reincidencia</button>
-    <button type="button" role="menuitem" id="menu-legend">Leyenda</button>
+    <button type="button" role="menuitem" id="menu-legend">Leyenda y capas</button>
     <button type="button" role="menuitem" id="menu-install" hidden>Instalar la app</button>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
@@ -53,18 +57,12 @@
     <div id="map" role="region" aria-label="Mapa"></div>
 
     <aside id="panel" class="panel" aria-label="Panel de control">
+      <!-- Teléfono: la hoja cerrada no ocupa espacio; se abre con la barra inferior y se cierra
+           tocando o arrastrando el asa. -->
       <div class="sheet-grab" id="sheet-grab">
-        <div class="sheet-handle" aria-hidden="true"></div>
-        <div class="sheet-peek">
-          <button type="button" id="sheet-toggle" class="sheet-summary" aria-expanded="false" aria-controls="sheet-scroll">
-            <span id="sheet-summary">Cargando alertas…</span>
-            <span class="sheet-chevron" aria-hidden="true"></span>
-          </button>
-          <button type="button" id="src-btn" class="src-btn" aria-label="Estado de las fuentes">
-            <span class="src-ico" aria-hidden="true">📡</span>
-            <span id="src-badge" class="src-badge" aria-hidden="true"></span>
-          </button>
-        </div>
+        <button type="button" id="sheet-toggle" class="sheet-toggle" aria-expanded="false" aria-controls="sheet-scroll" aria-label="Ocultar la lista">
+          <span class="sheet-handle" aria-hidden="true"></span>
+        </button>
       </div>
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="activas" type="button">Activas <span class="count" id="n-activas"></span></button>
@@ -117,11 +115,8 @@
           <p id="day-hint-mapa" class="hint day-hint"></p>
         </div>
 
-        <h2>Mapa de fondo</h2>
-        <div id="basemaps" class="radio-list"></div>
-
-        <h2>Capas</h2>
-        <div id="overlays" class="check-list"></div>
+        <p class="hint">Las capas y el mapa de fondo se encienden y apagan en la
+          <button type="button" id="open-legend" class="linklike">Leyenda</button> del mapa.</p>
 
         <h2>Filtros</h2>
         <div class="grid2">

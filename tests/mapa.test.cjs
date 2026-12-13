@@ -86,14 +86,6 @@ test('Activas más recientes primero', () => {
   ]);
 });
 
-test('resumen de la hoja: incendios primero y sin los tipos en cero', () => {
-  assert.equal(M.sheetSummary({ fire: 3, defo: 865, risk: 0 }), '🔥 3 focos · 🌳 865 zonas');
-  assert.equal(M.sheetSummary({ fire: 1, defo: 1, risk: 1 }), '🔥 1 foco · ⚠️ 1 aviso · 🌳 1 zona');
-  assert.equal(M.sheetSummary({ fire: 0, defo: 12, risk: 2 }), '⚠️ 2 avisos · 🌳 12 zonas');
-  assert.equal(M.sheetSummary({ fire: 0, defo: 0, risk: 0 }), 'Sin alertas');
-  assert.equal(M.sheetSummary(null), 'Sin datos');
-});
-
 const DEFAULTS = () => ({ actSort: 'tipo', actSortElegido: false, defoPeriod: null, defoPeriodElegido: false });
 const start = (stored, phone) => M.applyStartPrefs(Object.assign(DEFAULTS(), stored || {}), stored, phone, 7);
 
@@ -268,4 +260,28 @@ test('la caché del sitio cambia con los archivos: app.js y sw.js usan la misma 
   const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
   const v = sw.match(/const CACHE = '(forestalert-shell-v\d+)'/)[1];
   assert.ok(app.includes(`const SHELL_CACHE = '${v}'`));
+});
+
+test('teléfono simplificado: sin fila de resumen, 📡 en la cabecera y capas en la leyenda', () => {
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'site', 'style.css'), 'utf8');
+  // La fila «🔥 3 focos · 🌳 860 zonas» ya no existe.
+  assert.ok(!html.includes('id="sheet-summary"'));
+  assert.ok(!app.includes('setSheetSummary'));
+  // El botón 📡 vive en la cabecera, antes del menú.
+  const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+  assert.ok(header.includes('id="src-btn"'), '📡 en la cabecera');
+  assert.ok(header.indexOf('id="src-btn"') < header.indexOf('id="more-btn"'));
+  assert.equal((html.match(/id="src-btn"/g) || []).length, 1);
+  // La hoja cerrada mide 0 y el asa sigue siendo un botón para cerrarla.
+  assert.match(app, /if \(snap === 'collapsed'\) return 0;/);
+  assert.match(html, /<button[^>]*id="sheet-toggle"[^>]*aria-controls="sheet-scroll"/);
+  const phone = css.slice(css.indexOf('@media (max-width: 860px)'));
+  assert.match(phone, /\.panel \{[^}]*height: 0;/);
+  // Capas y fondo: en la leyenda (casillas y radios), sin el botón de capas ni las listas de Mapa.
+  assert.ok(!app.includes('layers-btn'));
+  assert.ok(!html.includes('id="overlays"') && !html.includes('id="basemaps"'));
+  assert.ok(app.includes('data-capa=') && app.includes('name="lg-base"'));
+  assert.ok(html.includes('id="open-legend"'));
 });
