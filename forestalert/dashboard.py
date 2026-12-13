@@ -646,11 +646,15 @@ class DashboardBuilder:
                 aj_path = Path(os.path.relpath(self.cfg.ajustes_file, Path.cwd())).as_posix()
             except ValueError:
                 pass
+        # Repositorio PRIVADO donde la página guarda las verificaciones del área prioritaria
+        # (notas, responsables, fotos). Por omisión «<este repositorio>-verificaciones».
+        verif = str(self.cfg.raw.get("verificaciones_repositorio") or "").strip() or f"{repo}-verificaciones"
         return {
             "nombre": repo,
             "rama": os.environ.get("GITHUB_REF_NAME") or None,
             "ajustes": aj_path,
             "workflow": os.environ.get("FORESTALERT_WORKFLOW", "forestalert.yml"),
+            "verificaciones": verif,
         }
 
     def build(self) -> dict[str, Any]:

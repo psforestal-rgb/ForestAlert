@@ -114,7 +114,8 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     assert (out / "index.html").exists()
     data = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
     assert data["repositorio"] == {"nombre": "dueno/repo", "rama": "rama", "ajustes": "ajustes.yaml",
-                                   "workflow": "forestalert.yml"}
+                                   "workflow": "forestalert.yml",
+                                   "verificaciones": "dueno/repo-verificaciones"}
     assert data["zona_horaria"] == "America/Costa_Rica"
     inc = data["incendios"]
     assert len(inc["puntos"]) == 3 and len(inc["focos"]) == 2  # f4 fuera de las áreas

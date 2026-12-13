@@ -268,3 +268,24 @@ test('la página carga el módulo, lo precarga sin conexión y tiene la pestaña
   // Con cinco botones en la barra, «Deforestación» puede partirse en dos líneas en vez de cortarse.
   assert.match(html, /Defores&shy;tación/);
 });
+
+test('SAFE_PHOTO acepta solo las rutas que escribe photoPath', () => {
+  assert.ok(R.SAFE_PHOTO.test(R.photoPath('F-2026-0001', 'abc-123')));
+  for (const bad of ['../x.jpg', 'fotos/F/../x.jpg', 'fotos/F/x.png', 'fotos/F/x.jpg?a', '/fotos/F/x.jpg', 'fotos/F/G/x.jpg', '']) {
+    assert.equal(R.SAFE_PHOTO.test(bad), false, bad);
+  }
+});
+
+test('la página no guarda nada en el repositorio público ni usa raw.githubusercontent.com', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'app.js'), 'utf8');
+  const a = src.indexOf('// ---------------------------------------------- verificación de alertas');
+  const b = src.indexOf('// ------------------------------------------------- zoom al área prioritaria');
+  const block = src.slice(a, b);
+  assert.ok(a > 0 && b > a);
+  assert.equal(block.includes('raw.githubusercontent.com'), false);
+  assert.equal(/branch:/.test(block), false, 'escribe en la rama principal del repositorio privado');
+  assert.match(block, /\/repos\/\$\{vrPrivName\(\)\}\/contents\//);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'site', 'index.html'), 'utf8');
+  assert.match(html, /id="vr-priv"/);
+  assert.equal(/Puede ver el listado sin token/.test(html), false);
+});

@@ -39,50 +39,53 @@ def fire(lat, fecha):
 
 
 def run(tmp_path, remote, alert_file, work, **env):
-    e = dict(os.environ, REMOTO=str(remote), RAMA="verificaciones", ESPERA="0", GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
+    e = dict(os.environ, REMOTO=str(remote), ESPERA="0", GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
     e.pop("GH_TOKEN", None)
+    e.pop("RAMA", None)  # por omisión, «requerimientos» (lo mismo que pone el workflow)
     e.update(env)
     return subprocess.run(["bash", str(SCRIPT), str(ROOT), str(alert_file), str(tmp_path / work)],
                           capture_output=True, text=True, env=e)
 
 
 def show(remote, path):
-    return subprocess.run(["git", "show", f"verificaciones:{path}"], cwd=remote, capture_output=True, text=True)
+    return subprocess.run(["git", "show", f"requerimientos:{path}"], cwd=remote, capture_output=True, text=True)
 
 
-def test_crea_la_rama_y_la_actualiza_sin_borrar_lo_de_la_pagina(tmp_path):
+def test_crea_la_rama_y_la_actualiza_sin_borrar_otros_cambios(tmp_path):
     remote = tmp_path / "remoto.git"
     git("init", "-q", "--bare", str(remote), cwd=tmp_path)
 
     r1 = run(tmp_path, remote, alertas(tmp_path, [fire(LAT, "2026-12-12T08:00:00Z")]), "w1")
     assert r1.returncode == 0, r1.stderr
     assert "se crea vacía" in r1.stdout and "1 nuevos" in r1.stdout
-    files = sorted(git("ls-tree", "--name-only", "verificaciones", cwd=remote).split())
+    files = sorted(git("ls-tree", "--name-only", "requerimientos", cwd=remote).split())
+    # Solo datos de las alertas públicas: nada de lo que se registra al verificar.
     assert files == ["README.md", "requerimientos.json", "vistos.json"]
+    assert "repositorio privado" in show(remote, "README.md").stdout
     assert "1 nuevos" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
-    # La página guarda una verificación en la misma rama (otro archivo).
-    page = tmp_path / "pagina"
-    git("clone", "-q", "--branch", "verificaciones", str(remote), str(page), cwd=tmp_path)
-    (page / "verificaciones.json").write_text('{"version":1,"registros":{}}\n', encoding="utf-8")
-    git("add", "verificaciones.json", cwd=page)
-    git("commit", "-q", "-m", "verificación", cwd=page)
-    git("push", "-q", "origin", "verificaciones", cwd=page)
+    # Alguien cambia otro archivo de la rama entre dos ejecuciones.
+    other = tmp_path / "otro"
+    git("clone", "-q", "--branch", "requerimientos", str(remote), str(other), cwd=tmp_path)
+    (other / "README.md").write_text("# editado a mano\n", encoding="utf-8")
+    git("commit", "-q", "-am", "edición", cwd=other)
+    git("push", "-q", "origin", "requerimientos", cwd=other)
 
     # Ejecución siguiente: un foco nuevo lejos y el viejo ya fuera de la ventana del mapa.
     r2 = run(tmp_path, remote, alertas(tmp_path, [fire(LAT + 0.2, "2026-12-13T08:00:00Z")], "a2.json"), "w2")
     assert r2.returncode == 0, r2.stderr
     reqs = json.loads(show(remote, "requerimientos.json").stdout)["requerimientos"]
     assert [r["id"] for r in reqs] == ["F-2026-0001", "F-2026-0002"]
-    assert show(remote, "verificaciones.json").returncode == 0
+    assert show(remote, "README.md").stdout == "# editado a mano\n"
 
     # Sin nada nuevo no hace commit.
-    before = git("rev-parse", "verificaciones", cwd=remote)
+    before = git("rev-parse", "requerimientos", cwd=remote)
     r3 = run(tmp_path, remote, alertas(tmp_path, [fire(LAT + 0.2, "2026-12-13T08:00:00Z")], "a3.json"), "w3")
     assert r3.returncode == 0 and "Sin cambios" in r3.stdout
-    assert git("rev-parse", "verificaciones", cwd=remote) == before
+    assert git("rev-parse", "requerimientos", cwd=remote) == before
     # Nunca toca main ni otras ramas.
-    assert git("branch", "--list", cwd=remote).split() == ["verificaciones"]
+    assert git("branch", "--list", cwd=remote).split() == ["requerimientos"]
+    assert show(remote, "verificaciones.json").returncode != 0
 
 
 def test_reintenta_si_el_envio_falla(tmp_path):

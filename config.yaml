@@ -41,6 +41,9 @@ ajustes_file: "ajustes.yaml"
 site_static: "site"        # archivos estáticos de la página
 site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
 history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
+# Repositorio PRIVADO de GitHub donde la página guarda las verificaciones de alertas del área
+# prioritaria (README, «Verificación de alertas»). Vacío = «<este repositorio>-verificaciones».
+verificaciones_repositorio: ""
 recurrence_days: 365       # días de detecciones para la reincidencia de focos de calor (state/registro.json)
 
 # Cruce de las alertas de Global Forest Watch (DIST-ALERT y alertas integradas) con los focos

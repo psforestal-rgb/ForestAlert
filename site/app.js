@@ -4098,12 +4098,13 @@
   // ---------------------------------------------- verificación de alertas
   // Pestaña Verificar. Cada foco de calor o zona de deforestación del área prioritaria tiene un
   // requerimiento de verificación (lo agrega el workflow en requerimientos.json, rama
-  // «verificaciones»). Aquí se ve el listado y se registra cada verificación: la página añade una
-  // entrada a verificaciones.json de esa rama, con el token de Ajustes (la foto va aparte, en
-  // fotos/). Sin token o sin señal, lo registrado queda en una cola en este teléfono y se envía
-  // después. La lógica sin DOM está en requerimientos.js (con pruebas).
+  // «requerimientos» de este repositorio, solo con datos de las alertas públicas). Lo que se
+  // registra en cada verificación (estado, notas, responsable, foto) va a un repositorio PRIVADO
+  // aparte (repo().verificaciones): verificaciones.json y fotos/, con el token de Ajustes. Sin
+  // token no se lee ni se muestra nada. Sin señal, lo registrado queda en una cola en este
+  // teléfono y se envía después. La lógica sin DOM está en requerimientos.js (con pruebas).
   const RQ = window.ForestAlertRequerimientos;
-  const VR_BRANCH = 'verificaciones';
+  const VR_REQ_BRANCH = 'requerimientos';
   const VR_REQ_FILE = 'requerimientos.json';
   const VR_DOC_FILE = 'verificaciones.json';
   const VR_QUEUE_KEY = 'forestalert.verif.cola.v1';
@@ -4115,10 +4116,27 @@
     ['abiertas', 'Abiertas'], ['pendiente', 'Pendientes'], ['en_verificacion', 'En verificación'],
     ['cerrada', 'Cerradas'], ['espera', 'En espera (no accesible)'], ['todas', 'Todas'],
   ];
+  // priv: estado del repositorio privado de verificaciones: '' (sin leer), 'ok', 'falta' (no
+  // existe o el token no lo incluye) o 'publico' (existe pero es público: no se guarda nada ahí).
   const VR = {
     reqs: [], doc: RQ ? RQ.emptyDoc() : null, loaded: false, missing: false, error: '', leido: null,
-    copia: false, busy: false, loading: null, login: null, loginFor: '', form: null,
+    copia: false, busy: false, loading: null, login: null, loginFor: '', form: null, priv: '',
   };
+  const vrPrivName = () => {
+    const rp = repo();
+    if (!rp || !rp.nombre) return '';
+    return String(rp.verificaciones || `${rp.nombre}-verificaciones`);
+  };
+  function vrReset() {
+    VR.reqs = [];
+    VR.doc = RQ ? RQ.emptyDoc() : null;
+    VR.loaded = false;
+    VR.missing = false;
+    VR.copia = false;
+    VR.leido = null;
+    VR.priv = '';
+    VR.error = '';
+  }
 
   function vrQueue() {
     const q = storage.get(VR_QUEUE_KEY);
@@ -4138,7 +4156,6 @@
   const vrDoc = () => (RQ ? RQ.applyQueue(VR.doc, vrQueue()).doc : null);
   const vrQueuedIds = () => new Set(vrQueue().map((x) => x.entrada && x.entrada.id));
   const vrReq = (id) => VR.reqs.find((r) => r.id === id) || null;
-  const vrRawUrl = (path) => `https://raw.githubusercontent.com/${repo().nombre}/${VR_BRANCH}/${encPath(path)}`;
   const vrSleep = (ms) => new Promise((res) => setTimeout(res, ms));
   const vrToday = () => {
     try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz() }).format(new Date()); } catch (e) {
@@ -4152,30 +4169,33 @@
     return Date.now().toString(36) + '-' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   }
 
-  // Lee un archivo de la rama: {data, sha} o null si la rama o el archivo aún no existen. Con
-  // token, por la API (al día y con el sha para guardar encima); sin token, por
-  // raw.githubusercontent.com (el repositorio es público; puede llegar con unos minutos de atraso).
-  async function vrRead(path) {
-    const rp = repo();
-    if (getToken()) {
-      const url = `/repos/${rp.nombre}/contents/${encPath(path)}?ref=${encodeURIComponent(VR_BRANCH)}`;
-      let res;
-      try {
-        res = await gh(url, { cache: 'no-store' });
-      } catch (e) {
-        if (e.status === 404) return null;
-        throw e;
-      }
-      // Más de 1 MB: la API no manda el contenido en la misma respuesta.
-      const data = res.encoding === 'none' || (res.size && !res.content)
-        ? await gh(url, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })
-        : JSON.parse(b64decode(res.content || '') || 'null');
-      return { data, sha: res.sha };
+  // Lee un archivo por la API de GitHub (siempre con token): {data, sha}, o null si el archivo,
+  // la rama o el repositorio no existen (o el token no lo incluye: GitHub responde igual, 404).
+  // ref vacío: la rama principal del repositorio.
+  async function vrRead(repoName, path, ref) {
+    const url = `/repos/${repoName}/contents/${encPath(path)}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`;
+    let res;
+    try {
+      res = await gh(url, { cache: 'no-store' });
+    } catch (e) {
+      if (e.status === 404) return null;
+      throw e;
     }
-    const r = await fetch(`${vrRawUrl(path)}?t=${Date.now()}`, { cache: 'no-store' });
-    if (r.status === 404) return null;
-    if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
-    return { data: await r.json(), sha: null };
+    // Más de 1 MB: la API no manda el contenido en la misma respuesta.
+    const data = res.encoding === 'none' || (res.size && !res.content)
+      ? await gh(url, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })
+      : JSON.parse(b64decode(res.content || '') || 'null');
+    return { data, sha: res.sha };
+  }
+  // Comprueba el repositorio privado: 'ok', 'falta' o 'publico'.
+  async function vrCheckPriv() {
+    try {
+      const info = await gh(`/repos/${vrPrivName()}`, { cache: 'no-store' });
+      return info && info.private === true ? 'ok' : 'publico';
+    } catch (e) {
+      if (e.status === 404) return 'falta';
+      throw e;
+    }
   }
 
   async function vrLoad() {
@@ -4183,25 +4203,34 @@
     if (VR.loading) return VR.loading;
     VR.loading = (async () => {
       try {
+        // Sin token no se lee ni se muestra nada (tampoco la copia guardada en el teléfono).
+        if (!getToken()) {
+          vrReset();
+          return VR;
+        }
         if (navigator.onLine === false) throw new Error('sin conexión');
-        const [reqs, doc] = await Promise.all([vrRead(VR_REQ_FILE), vrRead(VR_DOC_FILE)]);
+        const [reqs, priv] = await Promise.all([vrRead(repo().nombre, VR_REQ_FILE, VR_REQ_BRANCH), vrCheckPriv()]);
+        // Solo se lee lo registrado si el repositorio es privado.
+        const doc = priv === 'ok' ? await vrRead(vrPrivName(), VR_DOC_FILE) : null;
         VR.missing = reqs === null;
         VR.reqs = RQ.normalizeRequests(reqs && reqs.data);
         VR.doc = RQ.normalizeDoc(doc && doc.data);
+        VR.priv = priv;
         VR.loaded = true;
         VR.copia = false;
         VR.error = '';
         VR.leido = new Date().toISOString();
         vrLoadLogin();
-        storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: VR.leido, missing: VR.missing });
+        storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: VR.leido, missing: VR.missing, priv: VR.priv, repo: vrPrivName() });
       } catch (e) {
         VR.error = e.message || String(e);
         const copy = storage.get(VR_COPY_KEY);
-        if (!VR.loaded && copy) {
+        if (!VR.loaded && copy && copy.repo === vrPrivName()) {
           VR.reqs = RQ.normalizeRequests({ requerimientos: copy.reqs });
           VR.doc = RQ.normalizeDoc(copy.doc);
           VR.leido = copy.leido || null;
           VR.missing = !!copy.missing;
+          VR.priv = copy.priv || '';
           VR.loaded = true;
           VR.copia = true;
         }
@@ -4223,14 +4252,15 @@
   }
 
   // --- envío a GitHub
+  // Todo lo que se escribe va al repositorio privado, en su rama principal.
   async function vrLoadDoc() {
-    const res = await vrRead(VR_DOC_FILE);
+    const res = await vrRead(vrPrivName(), VR_DOC_FILE);
     return { doc: RQ.normalizeDoc(res && res.data), sha: res ? res.sha : null };
   }
   async function vrPut(path, base64, message, sha) {
-    const body = { message, content: base64, branch: VR_BRANCH };
+    const body = { message, content: base64 };
     if (sha) body.sha = sha;
-    return gh(`/repos/${repo().nombre}/contents/${encPath(path)}`, { method: 'PUT', body: JSON.stringify(body) });
+    return gh(`/repos/${vrPrivName()}/contents/${encPath(path)}`, { method: 'PUT', body: JSON.stringify(body) });
   }
   async function vrPutPhoto(path, dataUrl) {
     const b64 = String(dataUrl).replace(/^data:[^,]*,/, '');
@@ -4255,9 +4285,12 @@
       if (manual) toast('Sin conexión: las verificaciones se enviarán al volver la señal.');
       return;
     }
-    if (!VR.loaded || VR.missing) await vrLoad();
-    if (VR.missing) {
-      if (manual) toast('El listado todavía no existe en GitHub: se crea en la próxima actualización del mapa. Las verificaciones quedan en este teléfono.');
+    if (!VR.loaded || VR.missing || VR.priv !== 'ok') await vrLoad();
+    if (VR.priv !== 'ok') {
+      // Nunca se escribe en un repositorio que no sea privado.
+      if (manual) toast(VR.priv === 'publico'
+        ? `El repositorio ${vrPrivName()} es público: no se envía nada ahí. Cámbielo a privado en GitHub. Las verificaciones quedan en este teléfono.`
+        : `No se encontró el repositorio privado ${vrPrivName()} o el token no lo incluye. Las verificaciones quedan en este teléfono.`);
       return;
     }
     if (VR.busy) return;
@@ -4287,8 +4320,10 @@
       toast(q.length === 1 ? `Verificación de ${names[0]} guardada en GitHub.` : `${q.length} verificaciones guardadas en GitHub.`);
     } catch (e) {
       const why = e.status === 404
-        ? 'el token no incluye este repositorio o el listado ya no existe en GitHub'
-        : e.message;
+        ? `el token no incluye el repositorio privado ${vrPrivName()}`
+        : e.status === 403
+          ? `el token no tiene permiso de escritura (Contents: Read and write) en ${vrPrivName()}`
+          : e.message;
       failed = true;
       toast(`No se pudo enviar: ${why}. Queda guardada en este teléfono.`);
     } finally {
@@ -4323,6 +4358,39 @@
   }
   const vrDataUrlKb = (d) => Math.round((String(d).length - String(d).indexOf(',') - 1) * 0.75 / 1024);
 
+  // Descarga una foto del repositorio privado (con el token) y la muestra en lugar del botón.
+  async function vrShowPhoto(btn) {
+    const path = btn.dataset.vrFoto;
+    if (!RQ || !path || !RQ.SAFE_PHOTO.test(path)) return;
+    const box = btn.parentNode;
+    const token = getToken();
+    if (!token) { askForToken('Para ver las fotos de las verificaciones escriba el token de GitHub.'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Descargando la foto…';
+    try {
+      const r = await fetch(`https://api.github.com/repos/${vrPrivName()}/contents/${encPath(path)}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', Authorization: 'Bearer ' + token },
+      });
+      if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      box.innerHTML = '';
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.className = 'v-obs-foto';
+      const img = document.createElement('img');
+      img.alt = 'Foto de la verificación';
+      img.src = url;
+      a.appendChild(img);
+      box.appendChild(a);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = `📷 No se pudo descargar (${e.message}). Tocar para reintentar`;
+    }
+  }
+
   // --- textos
   const VR_ICON = { incendio: '🔥', deforestacion: '🌳' };
   function vrBadge(st, queued) {
@@ -4352,9 +4420,10 @@
   function vrHistoryHtml(r, st, queued) {
     if (!st.historial.length) return '';
     const items = st.historial.slice().reverse().map((e) => {
+      // La foto está en el repositorio privado: se descarga con el token al tocar el botón.
       const foto = e.foto
         ? (queued.has(e.id) ? '<span class="muted">📷 foto sin enviar</span>'
-          : `<a class="v-obs-foto" href="${esc(vrRawUrl(e.foto))}" target="_blank" rel="noopener"><img loading="lazy" alt="Foto de la verificación" src="${esc(vrRawUrl(e.foto))}"></a>`)
+          : `<div class="vr-foto"><button type="button" data-vr-foto="${esc(e.foto)}">📷 Ver foto</button></div>`)
         : '';
       const marks = [e.no_accesible ? 'no accesible' : '', e.denuncia ? 'remitida a denuncia' : ''].filter(Boolean).join(', ');
       return `<li><b>${esc(fmtDayY(e.fecha))}</b> · ${esc(RQ.estadoLabel(e.estado))}${e.resultado ? ' · ' + esc(RQ.resultadoCorto(r.tipo, e.resultado)) : ''}
@@ -4431,9 +4500,16 @@
       b.textContent = VR.busy ? 'Enviando…' : 'Enviar ahora';
     }
     $('#vr-token-hint').hidden = !!getToken();
+    const privBox = $('#vr-priv');
+    privBox.hidden = true;
 
     if (!repo() || !repo().nombre) {
       summary.textContent = 'Esta publicación no indica su repositorio de GitHub: no se puede leer el listado de verificación.';
+      list.innerHTML = '';
+      return;
+    }
+    if (!getToken()) {
+      summary.textContent = 'El listado de verificación es privado: para verlo y registrar verificaciones escriba el token de GitHub en Ajustes.';
       list.innerHTML = '';
       return;
     }
@@ -4447,6 +4523,12 @@
       summary.textContent = 'El listado todavía no existe: se crea en la próxima actualización del mapa, con las alertas del área prioritaria.' + when;
       list.innerHTML = '';
       return;
+    }
+    if (VR.priv === 'falta' || VR.priv === 'publico') {
+      privBox.hidden = false;
+      privBox.textContent = VR.priv === 'publico'
+        ? `⚠️ El repositorio ${vrPrivName()} es público. Por seguridad no se lee ni se guarda nada ahí: cámbielo a privado en GitHub (Settings → Danger Zone → Change visibility). Lo que registre queda en este teléfono.`
+        : `⚠️ No se encontró el repositorio privado ${vrPrivName()}, o el token no lo incluye. Créelo como privado en GitHub y, si el token es de acceso por repositorio, agréguele ese repositorio con Contents: Read and write (README, «Verificación de alertas»). Lo que registre queda en este teléfono.`;
     }
     summary.textContent = `${cnt(c.abiertas, 'abierta', 'abiertas')} de ${c.total}: ${c.pendiente} pendientes, ${c.en_verificacion} en verificación`
       + `${c.espera ? ` (${c.espera} en espera)` : ''}, ${c.cerrada} cerradas${c.nuevas ? `; ${cnt(c.nuevas, 'cerrada con detecciones nuevas', 'cerradas con detecciones nuevas')}` : ''}.${when}`;
@@ -4516,7 +4598,7 @@
         <p class="hint">Se reduce en el teléfono a unos 200 KB y se le quitan los datos de la cámara (también la posición GPS).</p>
       </fieldset>
       <p class="hint">Cada guardado se suma al historial de esta alerta; nada se borra.${getToken() ? '' : ' Sin token de GitHub queda guardado en este teléfono hasta que lo escriba en Ajustes.'}</p>
-      <p class="hint vr-public">El repositorio es público: lo que guarde aquí (notas y fotos) lo puede ver cualquiera que lo abra.</p>
+      <p class="hint vr-private">Se guarda en el repositorio privado ${esc(vrPrivName())}: solo lo ven las cuentas con acceso a él.</p>
       <div class="v-actions"><button type="button" class="v-btn primary" id="vr-save">Guardar</button></div>
       <p id="vr-msg" class="v-msg" role="status" aria-live="polite"></p>`;
   }
@@ -4634,10 +4716,15 @@
       const open = e.target.closest('[data-vr-open]');
       if (open) { e.preventDefault(); vrOpenForm(open.dataset.vrOpen); return; }
       const go = e.target.closest('[data-vr-go]');
-      if (go) { e.preventDefault(); vrGo(go.dataset.vrGo); }
+      if (go) { e.preventDefault(); vrGo(go.dataset.vrGo); return; }
+      const foto = e.target.closest('[data-vr-foto]');
+      if (foto) { e.preventDefault(); vrShowPhoto(foto); }
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') vrCloseForm(); });
     window.addEventListener('online', () => setTimeout(() => vrFlush(false), 2500));
+    // Al escribir o borrar el token se vuelve a leer (sin token, el listado se oculta).
+    const tok = $('#gh-token');
+    if (tok) tok.addEventListener('change', () => { vrLoad().then(() => vrFlush(false)); });
     vrRender();
   }
 

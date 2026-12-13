@@ -228,8 +228,8 @@ Cada ejecución del workflow publica una página en GitHub Pages
   token con *Actions: Read and write*.
 - **Verificar** (pestaña nueva): cada foco de calor o alerta de deforestación dentro del área
   prioritaria entra solo a un listado de requerimientos de verificación, que se marca como
-  Pendiente, En verificación o Cerrada, con resultado, método, marcas, notas y foto. Funciona
-  con el *token* de Ajustes y sin señal. Detalle en [Verificación de alertas del área
+  Pendiente, En verificación o Cerrada, con resultado, método, marcas, notas y foto. Lo
+  registrado va a un repositorio privado aparte; se usa con el *token* de Ajustes y funciona sin señal. Detalle en [Verificación de alertas del área
   prioritaria](#verificación-de-alertas-del-área-prioritaria).
 - **Verificación en campo** (opcional): con una cuenta de Supabase, un coordinador asigna
   un foco de calor a un funcionario y este lo cierra como falsa alarma, otro fuego o
@@ -404,51 +404,67 @@ borra lo anterior) y el estado vigente es el de la última:
   *Remitida a denuncia*.
 - Fecha, responsable (el teléfono recuerda el último), notas (hasta 2000 caracteres) y una foto.
 
-**Dónde se guarda.** En la rama `verificaciones` del mismo repositorio, separada de `main`, para
-que el historial del código no se llene de datos y una verificación no dispare el workflow:
+**Dónde se guarda.** En dos lugares, para que lo que se registra al verificar no quede público:
 
-| Archivo | Lo escribe | Contenido |
-|---|---|---|
-| `requerimientos.json` | el workflow | los requerimientos y sus puntos |
-| `vistos.json` | el workflow | detecciones ya contadas (se olvidan a los 120 días) |
-| `verificaciones.json` | la página | el historial de verificación de cada requerimiento |
-| `fotos/<requerimiento>/<entrada>.jpg` | la página | una foto por entrada |
+| Dónde | Archivo | Lo escribe | Contenido |
+|---|---|---|---|
+| Rama `requerimientos` de este repositorio (público) | `requerimientos.json` | el workflow | los requerimientos y sus puntos, sacados de las alertas públicas del mapa |
+| ídem | `vistos.json` | el workflow | detecciones ya contadas (se olvidan a los 120 días) |
+| Repositorio **privado** de verificaciones | `verificaciones.json` | la página | estado, resultado, método, marcas, fecha, responsable y notas de cada verificación |
+| ídem | `fotos/<requerimiento>/<entrada>.jpg` | la página | una foto por entrada |
 
-La rama aparece sola en la primera ejecución después de fusionar. Esa primera ejecución agrega
-como Pendiente todas las alertas del área prioritaria que estén en la ventana del mapa en ese
-momento.
+La rama `requerimientos` aparece sola en la primera ejecución después de fusionar. Esa primera
+ejecución agrega como Pendiente todas las alertas del área prioritaria que estén en la ventana del
+mapa en ese momento. Ni la rama ni el sitio publicado llevan nada de lo que se registra al verificar.
 
-**Token.** Leer el listado no necesita *token*. Guardar sí: el mismo de Ajustes, con
-*Contents: Read and write*. Sin *token* guardado, la verificación queda en el teléfono y el
-botón *Enviar* lleva a Ajustes. Sin *token*, la página lee la rama por
-`raw.githubusercontent.com`, que puede mostrar lo guardado con unos minutos de atraso; con
-*token* lo lee al día por la API.
+El repositorio privado se llama, por omisión, como este con `-verificaciones` al final
+(`psforestal-rgb/ForestAlert-verificaciones`); otro nombre se pone en `config.yaml`
+(`verificaciones_repositorio`). La página escribe en su rama principal.
+
+### Crear el repositorio privado (una vez)
+
+1. En GitHub: **New repository**, nombre `ForestAlert-verificaciones`, **Private**, y marque
+   *Add a README file* (así el repositorio nace con su rama principal).
+2. El *token* de Ajustes tiene que poder escribir en él:
+   - *Fine-grained* con *Only select repositories*: edítelo (Settings → Developer settings →
+     Fine-grained tokens) y agregue `ForestAlert-verificaciones` con **Contents: Read and write**.
+     Si tiene *All repositories*, ya lo incluye.
+   - Clásico con permiso `repo`: ya lo incluye.
+3. Abra la pestaña Verificar y toque *Recargar*. Si falta algo, la pestaña lo dice.
+
+Si el repositorio existe pero es **público**, la página no lee ni escribe nada en él y avisa que lo
+cambie a privado.
+
+**Token.** Sin *token* la pestaña Verificar no lee ni muestra nada (tampoco la copia guardada en el
+teléfono) y las ventanas del mapa no muestran el estado de verificación. Con el *token* de Ajustes
+se lee el listado y lo registrado, todo por la API de GitHub y al día.
 
 **Fotos.** El teléfono reduce la foto a 1280 px de lado mayor en JPEG (unos 150–300 KB) y, al
-redibujarla, quita el EXIF con la posición GPS. Va a la rama `verificaciones`, no a `main`, así
-que no pesa en el código ni en la página publicada. Si con los años la rama crece mucho, se
-puede archivar y empezar otra sin tocar `main`.
+redibujarla, quita el EXIF con la posición GPS. Va al repositorio privado, así que no pesa en el
+código ni en la página publicada, y no tiene enlace público: la página la descarga con el *token*
+al tocar «Ver foto».
 
 **Sin señal.** Lo guardado sin conexión queda en una cola del teléfono (con la foto) y se
 envía al volver la conexión, al abrir la pestaña o con el botón *Enviar*. La pestaña muestra
 cuántas verificaciones esperan envío. Si el almacenamiento del navegador está lleno (fotos
 grandes en cola), la página lo avisa y no guarda; no se pierde en silencio. La última copia leída
-del listado queda en el teléfono para consultarla sin señal.
+queda en el teléfono para consultarla sin señal, pero solo se muestra con el *token* escrito.
 
 **Dos personas a la vez.** Si dos teléfonos guardan al mismo tiempo, GitHub rechaza el segundo
 (el archivo cambió); la página vuelve a leer, junta las dos entradas y guarda otra vez. El
-workflow y la página escriben archivos distintos, así que no chocan entre sí.
+workflow y la página escriben en repositorios distintos, así que no chocan entre sí.
 
 **Limitaciones (léalas):**
 
-- **El repositorio es público:** las notas, el responsable y las fotos de las verificaciones
-  también lo son. No escriba datos personales de terceros ni denuncias en las notas. Si eso no
-  sirve, la opción es mover el listado a un repositorio privado, y entonces leerlo también
-  necesitaría *token*.
-- Cualquiera con un *token* de escritura del repositorio puede agregar entradas; el historial
-  no se borra desde la página, pero sí desde GitHub.
-- Se borra la cola si se borran los datos del navegador antes de enviarla.
-- No se probó en un teléfono real, a 360 px de ancho ni en modo oscuro.
+- Quien tenga acceso al repositorio privado ve todo lo registrado. Para que otra persona
+  verifique, agréguela como colaboradora del repositorio privado y que use su propio *token*.
+- La lista de requerimientos (qué alertas hay que verificar, sin su estado) sí es pública, porque
+  sale de las alertas públicas del mapa.
+- La cola sin enviar y la última copia leída quedan en el almacenamiento del navegador del
+  teléfono; se borran si se borran los datos del navegador (también la cola sin enviar).
+- El historial no se borra desde la página, pero sí desde GitHub.
+- No se probó en un teléfono real, a 360 px de ancho, en modo oscuro ni contra GitHub real (solo
+  con un GitHub simulado en las pruebas).
 
 La **verificación en campo** con Supabase (más arriba) es otra función, que sigue sin
 configurar; esta no la usa ni la cambia.
@@ -1410,7 +1426,7 @@ config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
-scripts/listado-verificacion.sh  guarda el listado en la rama verificaciones (job verificacion)
+scripts/listado-verificacion.sh  guarda el listado en la rama requerimientos (job verificacion)
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píxel del sensor, zonas, orden)

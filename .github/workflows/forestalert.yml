@@ -196,9 +196,10 @@ jobs:
           key: forestalert-state-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Listado de verificación: suma cada foco de calor o píxel de deforestación del área
-  # prioritaria a requerimientos.json, en la rama «verificaciones» (la crea si no existe).
-  # La página guarda ahí mismo, en verificaciones.json y fotos/, lo que registra cada
-  # verificación con el token de Ajustes. Los requerimientos nunca se borran.
+  # prioritaria a requerimientos.json, en la rama «requerimientos» (la crea si no existe).
+  # Solo lleva datos de las alertas públicas; lo que registra cada verificación (notas,
+  # responsables, fotos) lo guarda la página en un repositorio PRIVADO aparte, con el token
+  # de Ajustes. Los requerimientos nunca se borran.
   # Los pasos están en scripts/listado-verificacion.sh (se prueban en tests/).
   verificacion:
     needs: run
@@ -218,7 +219,7 @@ jobs:
       - name: Actualizar el listado de requerimientos
         env:
           GH_TOKEN: ${{ github.token }}
-          RAMA: verificaciones
+          RAMA: requerimientos
           REMOTO: https://github.com/${{ github.repository }}.git
         run: bash codigo/scripts/listado-verificacion.sh "$GITHUB_WORKSPACE/codigo" "$GITHUB_WORKSPACE/entrada/alertas.json" "$GITHUB_WORKSPACE/registro"
 

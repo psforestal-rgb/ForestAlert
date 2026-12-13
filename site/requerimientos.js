@@ -1,10 +1,12 @@
 /* ForestAlert · listado de verificación de alertas del área prioritaria (funciones sin DOM, se
  * prueban en Node: tests/requerimientos.test.cjs).
  *
- * Datos, en la rama «verificaciones» del repositorio (ver README, «Verificación de alertas»):
- * - requerimientos.json: lo escribe el workflow (forestalert/requerimientos.py). Un requerimiento
+ * Datos (ver README, «Verificación de alertas»):
+ * - requerimientos.json, en la rama «requerimientos» de este repositorio (público): lo escribe el
+ *   workflow (forestalert/requerimientos.py), solo con datos de las alertas públicas. Un requerimiento
  *   por grupo de detecciones del área prioritaria: {id, tipo: incendio|deforestacion, lat, lon,
  *   primera, ultima, n, fuentes, conf, puntos, asp, crtm05, creado, actualizado, ...}.
+ * En el repositorio PRIVADO de verificaciones (repositorio.verificaciones de alertas.json):
  * - verificaciones.json: lo escribe la página. {version: 1, registros: {<id>: {entradas: [...]}}}.
  *   Cada guardado del formulario AÑADE una entrada completa (estado, resultado, método, marcas,
  *   fecha, responsable, notas, foto); el estado actual es la última. Añadir en vez de reescribir
@@ -49,6 +51,8 @@
   const MAX_NOTAS = 2000;
   const MAX_TEXTO = 80;
   const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  // Ruta de una foto tal como la escribe photoPath (lo único que la página descarga).
+  const SAFE_PHOTO = /^fotos\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}\.jpg$/;
 
   const labelOf = (list, id) => { const x = list.find((e) => e.id === id); return x ? x.label : ''; };
   const estadoLabel = (id) => labelOf(ESTADOS, id);
@@ -302,7 +306,7 @@
   }
 
   const api = {
-    VERSION, ESTADOS, RESULTADOS, METODOS, TIPOS, RADIO_KM, VENTANA_MS, MAX_NOTAS, MAX_TEXTO, SAFE_ID,
+    VERSION, ESTADOS, RESULTADOS, METODOS, TIPOS, RADIO_KM, VENTANA_MS, MAX_NOTAS, MAX_TEXTO, SAFE_ID, SAFE_PHOTO,
     estadoLabel, resultadoLabel, resultadoCorto, metodoLabel, emptyDoc, normalizeDoc, currentState,
     newAfterClose, isOpen, onHold, validDate, validateEntry, makeEntry, addEntry, applyQueue, queueAdd,
     queueRemove, isConflict, saveEntries, photoPath, fitSize, haversineKm, matchRequest, listFor, counts,

@@ -2,12 +2,13 @@
 
 Cada foco de calor o píxel de deforestación que cae dentro de un área de nivel PRIORITARIA
 entra a un listado persistente de «requerimientos de verificación». El listado vive en la
-rama `verificaciones` del propio repositorio (ver el job «verificacion» de
+rama `requerimientos` del propio repositorio (ver el job «verificacion» de
 .github/workflows/forestalert.yml) y lo lee la página del mapa (pestaña Verificar).
 
-Este módulo solo agrupa detecciones en requerimientos; el estado de cada verificación
-(Pendiente, En verificación, Cerrada, resultado, método, notas y foto) lo escribe la
-página en verificaciones.json, en la misma rama, con el token de GitHub del usuario.
+Este módulo solo agrupa detecciones en requerimientos, con datos de las alertas públicas.
+El estado de cada verificación (Pendiente, En verificación, Cerrada, resultado, método,
+notas, responsable y foto) lo escribe la página en un repositorio PRIVADO aparte
+(verificaciones.json y fotos/), con el token de GitHub del usuario; nunca en este.
 
 Reglas:
 - Un requerimiento nunca se borra, aunque sus detecciones salgan de la ventana del mapa.
@@ -325,7 +326,7 @@ def run(alertas: Path, directory: Path, now: datetime | None = None) -> dict[str
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--alertas", type=Path, required=True, help="alertas.json generado por el mapa")
-    ap.add_argument("--dir", type=Path, required=True, help="carpeta de la rama de verificaciones")
+    ap.add_argument("--dir", type=Path, required=True, help="carpeta de la rama de requerimientos")
     args = ap.parse_args(list(argv) if argv is not None else None)
     try:
         r = run(args.alertas, args.dir)

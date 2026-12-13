@@ -17,6 +17,7 @@ if (a < 0 || b < 0 || b < a) throw new Error('bloque no encontrado');
 const block = src.slice(a, b);
 
 const REPO = 'dueno/ForestAlert';
+const PRIV = 'dueno/ForestAlert-verificaciones';
 const REQS = {
   version: 1,
   requerimientos: [{
@@ -26,33 +27,50 @@ const REQS = {
   }],
 };
 
-// GitHub de mentira: archivos de la rama «verificaciones» con su sha.
+// GitHub de mentira. Repositorio público: requerimientos.json en la rama «requerimientos».
+// Repositorio privado: verificaciones.json y fotos/ en su rama principal (sin ref).
 function fakeGitHub(opts) {
   opts = opts || {};
-  const files = new Map();
+  const pub = new Map(); // archivos de la rama requerimientos del repositorio público
+  const files = new Map(); // archivos del repositorio privado
   let n = 0;
-  if (!opts.noBranch) files.set('requerimientos.json', { text: JSON.stringify(REQS), sha: 'r0' });
+  if (!opts.noBranch) pub.set('requerimientos.json', { text: JSON.stringify(REQS), sha: 'r0' });
   const log = [];
   const fail = Object.assign({}, opts.fail || {}); // {ruta: [status, ...]} para los PUT
   const err = (status) => { const e = new Error('GitHub ' + status); e.status = status; return e; };
+  const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
   async function gh(p, o) {
     o = o || {};
-    const m = /^\/repos\/([^/]+\/[^/]+)\/contents\/([^?]+)(?:\?ref=(.*))?$/.exec(p);
     if (p === '/user') return { login: 'guardaparques' };
-    if (!m || m[1] !== REPO) throw err(404);
-    const file = decodeURIComponent(m[2]);
     const method = o.method || 'GET';
+    if (p === `/repos/${PRIV}`) {
+      log.push(`${method} repo`);
+      if (opts.privMissing) throw err(404);
+      return { full_name: PRIV, private: !opts.privPublic };
+    }
+    const m = /^\/repos\/([^/]+\/[^/]+)\/contents\/([^?]+)(?:\?ref=(.*))?$/.exec(p);
+    if (!m) throw err(404);
+    const file = decodeURIComponent(m[2]);
+    if (method === 'GET') assert.equal(o.cache, 'no-store', 'las lecturas no pueden salir de la caché del navegador');
+    if (m[1] === REPO) {
+      log.push(`${method} pub:${file}`);
+      assert.equal(method, 'GET', 'la página nunca escribe en el repositorio público');
+      assert.equal(m[3], 'requerimientos');
+      if (!pub.has(file)) throw err(404);
+      const f = pub.get(file);
+      return { sha: f.sha, size: f.text.length, encoding: 'base64', content: b64(f.text) };
+    }
+    assert.equal(m[1], PRIV);
+    assert.equal(m[3], undefined, 'el repositorio privado se usa en su rama principal');
     log.push(`${method} ${file}`);
+    if (opts.privMissing) throw err(404);
     if (method === 'GET') {
-      assert.equal(o.cache, 'no-store', 'las lecturas no pueden salir de la caché del navegador');
-      assert.equal(m[3], 'verificaciones');
-      if (opts.noBranch || !files.has(file)) throw err(404);
+      if (!files.has(file)) throw err(404);
       const f = files.get(file);
-      return { sha: f.sha, size: f.text.length, encoding: 'base64', content: Buffer.from(f.text, 'utf8').toString('base64') };
+      return { sha: f.sha, size: f.text.length, encoding: 'base64', content: b64(f.text) };
     }
     const body = JSON.parse(o.body);
-    assert.equal(body.branch, 'verificaciones');
-    if (opts.noBranch) throw err(404);
+    assert.equal(body.branch, undefined);
     if (fail[file] && fail[file].length) {
       const st = fail[file].shift();
       if (opts.onFail) opts.onFail(file, files);
@@ -65,7 +83,7 @@ function fakeGitHub(opts) {
     files.set(file, { text: Buffer.from(body.content, 'base64').toString('utf8'), sha: 's' + n, message: body.message });
     return { content: { sha: 's' + n } };
   }
-  return { gh, files, log };
+  return { gh, files, pub, log };
 }
 
 function make(opts) {
@@ -82,14 +100,12 @@ function make(opts) {
       setItem: (k, v) => { if (opts.quota && v.length > opts.quota) { const e = new Error('QuotaExceededError'); throw e; } ls.set(k, String(v)); },
       removeItem: (k) => ls.delete(k),
     },
-    fetch: async (url) => {
-      log.fetched.push(url);
-      const m = /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/verificaciones\/([^?]+)\?t=\d+$/.exec(url);
-      assert.ok(m, url);
-      const f = gh.files.get(decodeURIComponent(m[2]));
-      if (!f || opts.github && opts.github.noBranch) return { ok: false, status: 404 };
-      return { ok: true, status: 200, json: async () => JSON.parse(f.text) };
+    fetch: async (url, o) => {
+      log.fetched.push({ url, opts: o });
+      if (opts.fetch) return opts.fetch(url, o);
+      throw new Error('fetch inesperado: ' + url);
     },
+    URL: { createObjectURL: () => 'blob:foto' },
     // Las esperas entre reintentos terminan enseguida; el envío diferido (vrFlush programado) no corre.
     setTimeout: (f, ms) => { log.timers = (log.timers || 0) + 1; if (ms !== undefined && ms <= 5000) Promise.resolve().then(f); return 0; },
     prefs: { vrEstado: 'abiertas', vrTipo: 'todos' },
@@ -99,7 +115,7 @@ function make(opts) {
     esc: (s) => String(s),
     cnt: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`,
     tz: () => 'America/Costa_Rica',
-    repo: () => (opts.noRepo ? null : { nombre: REPO, rama: 'main' }),
+    repo: () => (opts.noRepo ? null : Object.assign({ nombre: REPO, rama: 'main' }, opts.sinCampo ? {} : { verificaciones: PRIV })),
     getToken: () => (opts.token === undefined ? 'tok' : opts.token),
     gh: gh.gh,
     b64encode: (t) => Buffer.from(t, 'utf8').toString('base64'),
@@ -118,7 +134,7 @@ function make(opts) {
     del(k) { ctx.localStorage.removeItem(k); },
   };
   vm.createContext(ctx);
-  vm.runInContext(`${block}\nthis.T = { VR, vrLoad, vrFlush, vrQueue, vrSetQueue, vrDoc, vrSlot, vrNewId, VR_QUEUE_KEY };`, ctx);
+  vm.runInContext(`${block}\nthis.T = { VR, vrLoad, vrFlush, vrQueue, vrSetQueue, vrDoc, vrSlot, vrNewId, vrShowPhoto, vrPrivName, VR_QUEUE_KEY };`, ctx);
   return { T: ctx.T, gh, log, ls, ctx };
 }
 
@@ -127,40 +143,57 @@ const ENTRY = (id, extra) => Object.assign({
   denuncia: false, duplicado_de: null, fecha: '2026-12-13', responsable: 'Pablo', notas: 'nada', foto: null, autor: null,
 }, extra || {});
 
-test('lee el listado con token (API) y sin token (raw); sin rama queda «sin crear»', async () => {
+test('con token lee los requerimientos del repositorio público y lo registrado del privado', async () => {
+  const t = make();
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.loaded, true);
+  assert.equal(t.T.VR.missing, false);
+  assert.equal(t.T.VR.priv, 'ok');
+  deq(t.T.VR.reqs.map((r) => r.id), ['F-2026-0001']);
+  deq(t.gh.log.slice().sort(), ['GET pub:requerimientos.json', 'GET repo', 'GET verificaciones.json']);
+  assert.equal(t.log.fetched.length, 0, 'nada por raw.githubusercontent.com');
+});
+
+test('el nombre del repositorio privado sale de alertas.json o, si falta, de «<repo>-verificaciones»', () => {
+  assert.equal(make().T.vrPrivName(), PRIV);
+  assert.equal(make({ sinCampo: true }).T.vrPrivName(), `${REPO}-verificaciones`);
+  assert.equal(make({ noRepo: true }).T.vrPrivName(), '');
+});
+
+test('sin token no lee ni muestra nada, tampoco la copia guardada en el teléfono', async () => {
   const t1 = make();
   await t1.T.vrLoad();
-  assert.equal(t1.T.VR.loaded, true);
-  assert.equal(t1.T.VR.missing, false);
-  deq(t1.T.VR.reqs.map((r) => r.id), ['F-2026-0001']);
-  deq(t1.gh.log, ['GET requerimientos.json', 'GET verificaciones.json']);
-  assert.equal(t1.log.fetched.length, 0);
-
-  const t2 = make({ token: '' });
+  const copy = Object.fromEntries(t1.ls);
+  const t2 = make({ token: '', localStorage: copy });
   await t2.T.vrLoad();
-  assert.equal(t2.T.VR.reqs.length, 1);
-  assert.equal(t2.log.fetched.length, 2);
-  assert.equal(t2.gh.log.length, 0, 'sin token no usa la API');
-
-  const t3 = make({ github: { noBranch: true } });
+  assert.equal(t2.T.VR.loaded, false);
+  deq(t2.T.VR.reqs, []);
+  assert.equal(t2.gh.log.length, 0);
+  assert.equal(t2.log.fetched.length, 0);
+  assert.equal(t2.T.vrSlot('incendio', { area: 'x', lat: 9.7, lon: -83.78 }).includes('vr-slot'), true);
+  // Si el token se borra después de leer, el listado se oculta.
+  const t3 = make();
   await t3.T.vrLoad();
-  assert.equal(t3.T.VR.loaded, true);
-  assert.equal(t3.T.VR.missing, true);
+  assert.equal(t3.T.VR.reqs.length, 1);
+  t3.ctx.getToken = () => '';
+  await t3.T.vrLoad();
+  assert.equal(t3.T.VR.loaded, false);
   deq(t3.T.VR.reqs, []);
 });
 
-test('sin conexión usa la copia guardada de la última lectura', async () => {
+test('sin conexión (con token) usa la copia guardada de la última lectura', async () => {
   const t1 = make();
   await t1.T.vrLoad();
   const copy = Object.fromEntries(t1.ls);
   const t2 = make({ offline: true, localStorage: copy });
   await t2.T.vrLoad();
   assert.equal(t2.T.VR.copia, true);
+  assert.equal(t2.T.VR.priv, 'ok');
   deq(t2.T.VR.reqs.map((r) => r.id), ['F-2026-0001']);
   assert.equal(t2.gh.log.length, 0);
 });
 
-test('envía la cola: primero la foto, luego la entrada; la cola queda vacía', async () => {
+test('envía la cola al repositorio privado: primero la foto, luego la entrada', async () => {
   const t = make();
   await t.T.vrLoad();
   const e = ENTRY('e1', { foto: 'fotos/F-2026-0001/e1.jpg' });
@@ -174,6 +207,8 @@ test('envía la cola: primero la foto, luego la entrada; la cola queda vacía', 
   deq(t.T.vrQueue(), []);
   assert.match(t.log.toasts.at(-1), /guardada en GitHub/);
   assert.equal(RQ.currentState(t.T.vrDoc(), 'F-2026-0001').estado, 'cerrada');
+  // Nada de lo registrado llega al repositorio público.
+  deq([...t.gh.pub.keys()], ['requerimientos.json']);
 });
 
 test('si otra persona guardó a la vez, vuelve a leer y no pisa lo suyo', async () => {
@@ -224,17 +259,57 @@ test('sin token, sin señal o con error: la verificación queda en el teléfono'
   denied.T.vrSetQueue([item]);
   await denied.T.vrFlush(false);
   assert.equal(denied.T.vrQueue().length, 1);
-  assert.match(denied.log.toasts.at(-1), /No se pudo enviar: GitHub 403.*Queda guardada en este teléfono/);
+  assert.match(denied.log.toasts.at(-1), /No se pudo enviar: el token no tiene permiso de escritura.*Queda guardada en este teléfono/);
   assert.equal(denied.T.VR.busy, false);
 });
 
-test('si la rama aún no existe no intenta escribir', async () => {
-  const t = make({ github: { noBranch: true } });
+test('si el repositorio privado no existe o el token no lo incluye, no escribe en ningún lado', async () => {
+  const t = make({ github: { privMissing: true } });
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.priv, 'falta');
+  deq(t.T.VR.reqs.map((r) => r.id), ['F-2026-0001'], 'el listado (datos públicos) sí se ve');
   t.T.vrSetQueue([{ req: 'F-2026-0001', entrada: ENTRY('e1'), foto: null }]);
   await t.T.vrFlush(true);
   assert.equal(t.T.vrQueue().length, 1);
   assert.equal(t.gh.log.filter((x) => x.startsWith('PUT')).length, 0);
-  assert.match(t.log.toasts.at(-1), /todavía no existe/);
+  assert.match(t.log.toasts.at(-1), /No se encontró el repositorio privado dueno\/ForestAlert-verificaciones/);
+});
+
+test('si el repositorio de verificaciones es público, no lee ni escribe nada ahí', async () => {
+  const t = make({ github: { privPublic: true } });
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.priv, 'publico');
+  assert.equal(t.gh.log.includes('GET verificaciones.json'), false);
+  t.T.vrSetQueue([{ req: 'F-2026-0001', entrada: ENTRY('e1', { foto: 'fotos/F-2026-0001/e1.jpg' }), foto: 'data:image/jpeg;base64,QQ==' }]);
+  await t.T.vrFlush(true);
+  assert.equal(t.T.vrQueue().length, 1);
+  assert.equal(t.gh.log.filter((x) => x.startsWith('PUT')).length, 0);
+  assert.match(t.log.toasts.at(-1), /es público: no se envía nada/);
+});
+
+test('las fotos se descargan del repositorio privado con el token; rutas extrañas no', async () => {
+  const mkBtn = (path) => {
+    const box = { innerHTML: 'x', children: [], appendChild(c) { this.children.push(c); } };
+    return { dataset: { vrFoto: path }, parentNode: box, disabled: false, textContent: '' };
+  };
+  const t = make({ fetch: async () => ({ ok: true, status: 200, blob: async () => 'BLOB' }) });
+  t.ctx.document.createElement = (tag) => ({ tag, appendChild(c) { this.child = c; } });
+  const ok = mkBtn('fotos/F-2026-0001/e1.jpg');
+  await t.T.vrShowPhoto(ok);
+  assert.equal(t.log.fetched.length, 1);
+  assert.equal(t.log.fetched[0].url, `https://api.github.com/repos/${PRIV}/contents/fotos/F-2026-0001/e1.jpg`);
+  assert.equal(t.log.fetched[0].opts.headers.Authorization, 'Bearer tok');
+  assert.equal(ok.parentNode.children[0].child.src, 'blob:foto');
+
+  for (const bad of ['../secreto.jpg', 'fotos/F-2026-0001/e1.png', 'https://otro.sitio/x.jpg', 'fotos/a/b/c.jpg']) {
+    await t.T.vrShowPhoto(mkBtn(bad));
+  }
+  assert.equal(t.log.fetched.length, 1);
+
+  const noTok = make({ token: '' });
+  await noTok.T.vrShowPhoto(mkBtn('fotos/F-2026-0001/e1.jpg'));
+  assert.equal(noTok.log.fetched.length, 0);
+  assert.match(noTok.log.asked[0], /token/);
 });
 
 test('cola llena: vrSetQueue avisa en vez de perder la verificación en silencio', () => {

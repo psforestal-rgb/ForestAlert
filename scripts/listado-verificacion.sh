@@ -6,18 +6,19 @@
 #
 # CODIGO: copia del repositorio (para forestalert/requerimientos.py); ALERTAS: el
 # data/alertas.json recién generado; CARPETA: carpeta nueva donde se trabaja la rama.
-# Variables: REMOTO (URL del repositorio), RAMA (por omisión «verificaciones»), GH_TOKEN
+# Variables: REMOTO (URL del repositorio), RAMA (por omisión «requerimientos»), GH_TOKEN
 # (token con permiso de escritura, para github.com) y GITHUB_STEP_SUMMARY (opcional).
 #
-# Si la rama no existe la crea vacía, sin el código. La página escribe en la misma rama
-# (verificaciones.json y fotos/), así que si el envío choca con un cambio suyo se vuelve a
-# aplicar encima, hasta 5 veces.
+# Si la rama no existe la crea vacía, sin el código. La rama solo tiene datos sacados de las
+# alertas públicas del mapa: lo que se registra en cada verificación (notas, responsables,
+# fotos) lo guarda la página en un repositorio PRIVADO aparte, nunca aquí. Si el envío choca
+# con otro (dos ejecuciones seguidas), se vuelve a aplicar encima, hasta 5 veces.
 set -euo pipefail
 
 CODIGO=$1
 ALERTAS=$2
 DIR=$3
-RAMA=${RAMA:-verificaciones}
+RAMA=${RAMA:-requerimientos}
 : "${REMOTO:?falta REMOTO}"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 
@@ -38,12 +39,12 @@ else
   echo "La rama $RAMA no existe: se crea vacía (sin el código del repositorio)."
   git checkout -q --orphan "$RAMA"
   printf '%s\n' \
-    "# Verificaciones de ForestAlert" "" \
-    "Rama de datos, no de código. La escriben el workflow ForestAlert y la pestaña Verificar del mapa." "" \
-    "- requerimientos.json: alertas del área prioritaria que piden verificación (las agrega el workflow)." \
-    "- vistos.json: detecciones ya contadas (uso interno del workflow)." \
-    "- verificaciones.json: lo que se registra en cada verificación (lo escribe la página)." \
-    "- fotos/: fotos de las verificaciones, reducidas a unos 200 KB." > README.md
+    "# Requerimientos de verificación de ForestAlert" "" \
+    "Rama de datos, no de código. La escribe el workflow ForestAlert con las alertas públicas del mapa." "" \
+    "- requerimientos.json: alertas del área prioritaria que piden verificación." \
+    "- vistos.json: detecciones ya contadas (uso interno del workflow)." "" \
+    "Lo que se registra en cada verificación (estado, notas, responsables, fotos) no está aquí:" \
+    "la pestaña Verificar del mapa lo guarda en un repositorio privado aparte." > README.md
   git add README.md
 fi
 
