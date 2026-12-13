@@ -93,6 +93,20 @@
     return prefs;
   }
 
+  // Alertas dentro del área prioritaria (nivel PRIORITARIA): la tarjeta de las listas y la ficha
+  // del punto llevan una franja roja con texto, un borde grueso y un fondo tenue. El texto hace que
+  // se distingan sin depender del color (al sol, en blanco y negro o sin ver bien los colores).
+  const PRIORITY_LEVEL = 'PRIORITARIA';
+  const PRIORITY_FLAG = '<div class="prio-flag"><span aria-hidden="true">⚑</span> Dentro del área prioritaria</div>';
+  const isPriority = (nivel) => nivel === PRIORITY_LEVEL;
+  // Franja para el comienzo de una tarjeta o ficha; vacía fuera del área prioritaria.
+  const priorityFlag = (nivel) => (isPriority(nivel) ? PRIORITY_FLAG : '');
+  // Clases de una tarjeta de lista: «prio-card» dentro del área prioritaria y «no-notify» si la
+  // alerta no envía mensajes según los ajustes (borde discontinuo).
+  function cardClass(nivel, noNotify) {
+    return 'card' + (isPriority(nivel) ? ' prio-card' : '') + (noNotify ? ' no-notify' : '');
+  }
+
   // Estado conjunto de las fuentes para el botón único de la hoja del teléfono. Antes había un
   // botón redondo por fuente; con siete fuentes ocupaban tres filas y la hoja cerrada tapaba un
   // cuarto de la pantalla. fuentes: el objeto DATA.fuentes ({clave: {estado}}); orden: las
@@ -163,7 +177,7 @@
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
     compareActive, SORTS, sheetSummary, applyStartPrefs, sourcesSummary,
-    latestDay, withinDays, periodStart,
+    latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertMapa = api;

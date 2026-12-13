@@ -22,6 +22,9 @@
   --map-agua: #cfe0e8;
   --map-tierra: #f2efe9;
   --map-costa: #9aa5ab;
+  /* Área prioritaria: borde (4,9:1 sobre blanco) y fondo tenue de tarjetas y fichas. */
+  --prio: #c62828;
+  --prio-bg: #fdeeee;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -40,6 +43,8 @@
     --map-agua: #1c272c;
     --map-tierra: #2b302d;
     --map-costa: #5b6660;
+    --prio: #ef5350; /* 4,6:1 sobre el panel oscuro; el #c62828 quedaba en 2,8:1 */
+    --prio-bg: #2e1d1d;
     color-scheme: dark;
   }
 }
@@ -209,6 +214,25 @@ label.compact select { width: auto; margin: 0; }
 .act-summary { font-size: 15px; font-weight: 600; margin: 12px 0 6px; }
 .card .type { font-size: 16px; }
 .card.no-notify { border-style: dashed; }
+/* Alertas dentro del área prioritaria (fuegos, deforestación y riesgo): franja roja con texto
+   blanco (5,6:1) arriba, borde grueso con barra izquierda y fondo tenue. La franja dice con
+   palabras «Dentro del área prioritaria», así que no depende de distinguir el rojo. */
+.prio-flag {
+  display: block; margin: 0 0 6px; padding: 4px 10px; border-radius: 4px;
+  background: #c62828; color: #fff; font-weight: 700; font-size: 13px; line-height: 1.35;
+}
+.card.prio-card {
+  border: 2px solid var(--prio); border-left-width: 6px; background: var(--prio-bg);
+  padding-left: 8px;
+}
+/* Una alerta que no avisa conserva el borde discontinuo, pero la barra izquierda sigue continua. */
+.card.prio-card.no-notify { border-style: dashed; border-left-style: solid; }
+.detail.prio .detail-body {
+  border-left: 6px solid var(--prio); background: var(--prio-bg);
+  border-radius: 6px; padding: 8px 10px;
+}
+.detail-body .prio-flag { font-size: 15px; padding: 6px 10px; }
+.leaflet-popup-content-wrapper:has(.prio-flag) { box-shadow: 0 0 0 3px var(--prio), 0 3px 14px rgba(0, 0, 0, .4); }
 .risk-pin-wrap { background: transparent !important; border: 0 !important; }
 /* Aviso de riesgo: rombo (cuadro girado) con ⚠, para no confundirlo por la forma con los focos de
    calor (círculos) ni con la deforestación (cuadros). La zona para tocar es el icono de 44 px. */

@@ -189,6 +189,15 @@ Cada ejecución del workflow publica una página en GitHub Pages
   brújula y GPS Garmin*.
 - **GPX (Garmin)**: descarga el foco o la zona como punto GPX para cargarlo en un GPS Garmin
   (por Garmin Explore o por cable) o en Avenza.
+- **Alertas dentro del área prioritaria destacadas**: los focos de calor, las zonas de
+  deforestación y los avisos de riesgo del área de nivel PRIORITARIA llevan arriba una franja
+  roja con el texto «⚑ Dentro del área prioritaria», borde grueso con barra izquierda y fondo
+  tenue, tanto en las tarjetas de las listas (*Activas*, *Incendios*, *Deforestación*, *Riesgo*)
+  como en la ficha del punto (la hoja inferior del teléfono o la ventana emergente del mapa en
+  computadora, que además lleva un contorno rojo). La franja dice con palabras dónde está la alerta,
+  para que se distinga sin depender del color (al sol o sin distinguir bien el rojo). Las de nivel
+  INTERMEDIA y BAJA se ven como antes. La lógica está en `site/mapa.js` (`priorityFlag`,
+  `cardClass`, con pruebas en `tests/mapa.test.cjs`).
 - **Recuadro del área prioritaria** (arriba a la derecha del mapa): cuántos puntos de calor
   activos hay en las áreas de mayor prioridad y en cuántos focos, la fecha y hora del más
   reciente (con «Ver» para abrirlo) y la hora de la última actualización correcta de FIRMS.

@@ -212,3 +212,22 @@ test('periodos de deforestación contados desde la alerta más reciente', () => 
   assert.equal(M.withinDays('2026-12-26', '2027-01-01', 7), true);
   assert.equal(M.withinDays('2026-12-25', '2027-01-01', 7), false);
 });
+
+test('alertas dentro del área prioritaria destacadas con texto, no solo color', () => {
+  assert.equal(M.isPriority('PRIORITARIA'), true);
+  for (const n of ['INTERMEDIA', 'BAJA', undefined, null, '', 'prioritaria']) assert.equal(M.isPriority(n), false);
+  const flag = M.priorityFlag('PRIORITARIA');
+  assert.match(flag, /class="prio-flag"/);
+  assert.match(flag, /Dentro del área prioritaria/);
+  // El símbolo es decorativo: el lector de pantalla lee solo el texto.
+  assert.match(flag, /<span aria-hidden="true">⚑<\/span>/);
+  assert.equal(M.priorityFlag('INTERMEDIA'), '');
+  assert.equal(M.priorityFlag('BAJA'), '');
+  assert.equal(M.priorityFlag(undefined), '');
+  // Clases de la tarjeta, con y sin la marca de «no avisa».
+  assert.equal(M.cardClass('PRIORITARIA'), 'card prio-card');
+  assert.equal(M.cardClass('PRIORITARIA', true), 'card prio-card no-notify');
+  assert.equal(M.cardClass('INTERMEDIA'), 'card');
+  assert.equal(M.cardClass('BAJA', true), 'card no-notify');
+  assert.equal(M.cardClass(undefined, false), 'card');
+});
