@@ -668,3 +668,25 @@ body.v-lock { overflow: hidden; }
 @media (min-width: 861px) { .nav-chip { top: auto; bottom: 24px; } }
 .nav-actions { flex-direction: row; flex-wrap: wrap; }
 .nav-actions .v-btn { flex: 1 1 140px; }
+
+/* ---------------------------------------------------- pestaña Verificar (listado de verificación) */
+.nav-ico { position: relative; }
+.nav-badge {
+  position: absolute; top: -4px; left: calc(100% - 4px);
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: #c62828; color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center;
+}
+.nav-badge:empty { display: none; }
+.v-badge.en_verificacion { background: #1565c0; color: #fff; }
+.v-badge.cerrada { background: #1b6e45; color: #fff; }
+.vr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }
+.vr-line .v-touch { min-height: 40px; padding: 6px 12px; font-size: 15px; }
+.vr-alert { background: var(--banner-bg); border-left: 4px solid #f9a825; padding: 6px 8px; border-radius: 4px; }
+.vr-notas { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.vr-hist summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; color: var(--accent); font-size: 14px; }
+.card .actions button.vr-main {
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text);
+  padding: 8px 14px; border-radius: 8px; min-height: 44px; text-decoration: none; font-weight: 600;
+}
+.vr-filters { flex-wrap: wrap; justify-content: flex-start; }
+#vr-token-hint .btn { min-height: 36px; padding: 4px 10px; }

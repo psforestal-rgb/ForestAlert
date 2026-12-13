@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v12'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v13'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -183,6 +183,8 @@
     panelHidden: false,
     reincM: 200, // radio de la reincidencia de focos de calor, en metros (Ajustes)
     prioBoxOpen: false, // teléfono: recuadro del área prioritaria desplegado
+    vrEstado: 'abiertas', // pestaña Verificar: filtro de estado (ver VR_ESTADO_FILTROS)
+    vrTipo: 'todos', // pestaña Verificar: 'todos', 'incendio' o 'deforestacion'
   };
   const M = window.ForestAlertMapa; // site/mapa.js
   const storedPrefs = storage.get(PREFS_KEY);
@@ -934,6 +936,7 @@
       ${f.lluvia ? `<p>🌧️ ${esc(lluviaText(f.lluvia))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(f.crtm05))}</p>
       ${f.asp ? `<p>${esc(f.asp)}</p>` : ''}
+      ${vrSlot('incendio', f)}
       ${focoReincHtml(f)}
       <p class="links"><a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(f.lat, f.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
@@ -1075,6 +1078,7 @@
         <p>${esc(f.asp || areaName(f.area))}</p>
         ${reincCardHtml(f)}
         <p class="muted">CRTM05 ${esc(crtm(f.crtm05))}</p>
+        ${vrSlot('incendio', f)}
         ${focoVerifyHtml(f, (p) => firePass(p) && fireOnMain(p))}
         <div class="actions"><button type="button" data-go="${f.id}">Ver en el mapa</button>
           <a href="${gmaps(f.lat, f.lon)}" target="_blank" rel="noopener">Google Maps</a>
@@ -1094,6 +1098,7 @@
       frag.appendChild(li);
     }
     list.appendChild(frag);
+    vrFillSlots(list);
   }
 
   // ---------------------------------------------------------- deforestación
@@ -1105,6 +1110,7 @@
       ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(z.crtm05))}</p>
       ${z.asp ? `<p>${esc(z.asp)}</p>` : ''}
+      ${vrSlot('deforestacion', z)}
       <p class="links"><a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="https://www.globalforestwatch.org/map/" target="_blank" rel="noopener">Mapa GFW</a>
       ${navButtons('z:' + z.id)}</p>
@@ -1237,6 +1243,7 @@
         <p>${esc(z.asp || areaName(z.area))}</p>
         ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
         <p class="muted">CRTM05 ${esc(crtm(z.crtm05))} · ${esc((z.fuentes || []).join(', '))}</p>
+        ${vrSlot('deforestacion', z)}
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
           <a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
           ${navButtons('z:' + z.id)}</div>`;
@@ -1250,7 +1257,7 @@
       li.textContent = `Se muestran ${MAX_CARDS} zonas; use los filtros para acotar.`;
       frag.appendChild(li);
     }
-    list.appendChild(frag);
+    list.appendChild(frag);    vrFillSlots(list);
   }
 
   // ------------------------------------------------------------------ riesgo
@@ -2877,6 +2884,7 @@
     bindVerifyRoot(body);
     bindShare(body);
     bindNav(body);
+    vrFillSlots(body);
     const detail = $('#detail');
     detail.hidden = false;
     detail.scrollTop = 0;
@@ -3428,6 +3436,7 @@
     for (const p of $$('.tabpanel')) p.hidden = p.dataset.panel !== name;
     if (changed) closeDetail();
     if (name === 'ajustes' && !ajLoadedFrom) loadAjustesFromGitHub(true);
+    if (name === 'verificar' && changed) vrLoad().then(() => vrFlush(false));
     closeMenu();
     if (isPhone() && opts.expand && sheetSnap === 'collapsed') setSheet('half');
     if (changed) $('#sheet-scroll').scrollTop = 0;
@@ -3692,7 +3701,9 @@
       409: 'conflicto: el archivo cambió mientras se guardaba; recargue e intente de nuevo',
       422: 'GitHub rechazó la petición',
     }[r.status] || 'error';
-    throw new Error(`GitHub ${r.status}: ${why}${detail ? ' (' + detail + ')' : ''}`);
+    const err = new Error(`GitHub ${r.status}: ${why}${detail ? ' (' + detail + ')' : ''}`);
+    err.status = r.status;
+    throw err;
   }
   function b64encode(text) {
     const bytes = new TextEncoder().encode(text);
@@ -4084,6 +4095,552 @@
       }[err.code] || 'No se pudo obtener la ubicación.');
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   }
+  // ---------------------------------------------- verificación de alertas
+  // Pestaña Verificar. Cada foco de calor o zona de deforestación del área prioritaria tiene un
+  // requerimiento de verificación (lo agrega el workflow en requerimientos.json, rama
+  // «verificaciones»). Aquí se ve el listado y se registra cada verificación: la página añade una
+  // entrada a verificaciones.json de esa rama, con el token de Ajustes (la foto va aparte, en
+  // fotos/). Sin token o sin señal, lo registrado queda en una cola en este teléfono y se envía
+  // después. La lógica sin DOM está en requerimientos.js (con pruebas).
+  const RQ = window.ForestAlertRequerimientos;
+  const VR_BRANCH = 'verificaciones';
+  const VR_REQ_FILE = 'requerimientos.json';
+  const VR_DOC_FILE = 'verificaciones.json';
+  const VR_QUEUE_KEY = 'forestalert.verif.cola.v1';
+  const VR_COPY_KEY = 'forestalert.verif.copia.v1';
+  const VR_WHO_KEY = 'forestalert.verif.responsable.v1';
+  const VR_FOTO_MAX = 1280; // px del lado mayor: unos 150-300 KB en JPEG
+  const VR_FOTO_Q = 0.7;
+  const VR_ESTADO_FILTROS = [
+    ['abiertas', 'Abiertas'], ['pendiente', 'Pendientes'], ['en_verificacion', 'En verificación'],
+    ['cerrada', 'Cerradas'], ['espera', 'En espera (no accesible)'], ['todas', 'Todas'],
+  ];
+  const VR = {
+    reqs: [], doc: RQ ? RQ.emptyDoc() : null, loaded: false, missing: false, error: '', leido: null,
+    copia: false, busy: false, loading: null, login: null, loginFor: '', form: null,
+  };
+
+  function vrQueue() {
+    const q = storage.get(VR_QUEUE_KEY);
+    return Array.isArray(q) ? q : [];
+  }
+  // Devuelve false si el navegador no tiene espacio (las fotos sin enviar ocupan bastante).
+  function vrSetQueue(q) {
+    try {
+      if (q.length) localStorage.setItem(VR_QUEUE_KEY, JSON.stringify(q));
+      else localStorage.removeItem(VR_QUEUE_KEY);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  // Lo leído de GitHub más lo que está en la cola de este teléfono.
+  const vrDoc = () => (RQ ? RQ.applyQueue(VR.doc, vrQueue()).doc : null);
+  const vrQueuedIds = () => new Set(vrQueue().map((x) => x.entrada && x.entrada.id));
+  const vrReq = (id) => VR.reqs.find((r) => r.id === id) || null;
+  const vrRawUrl = (path) => `https://raw.githubusercontent.com/${repo().nombre}/${VR_BRANCH}/${encPath(path)}`;
+  const vrSleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  const vrToday = () => {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz() }).format(new Date()); } catch (e) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  };
+  function vrNewId() {
+    const b = new Uint8Array(6);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(b);
+    else for (let k = 0; k < b.length; k += 1) b[k] = Math.floor(Math.random() * 256);
+    return Date.now().toString(36) + '-' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Lee un archivo de la rama: {data, sha} o null si la rama o el archivo aún no existen. Con
+  // token, por la API (al día y con el sha para guardar encima); sin token, por
+  // raw.githubusercontent.com (el repositorio es público; puede llegar con unos minutos de atraso).
+  async function vrRead(path) {
+    const rp = repo();
+    if (getToken()) {
+      const url = `/repos/${rp.nombre}/contents/${encPath(path)}?ref=${encodeURIComponent(VR_BRANCH)}`;
+      let res;
+      try {
+        res = await gh(url, { cache: 'no-store' });
+      } catch (e) {
+        if (e.status === 404) return null;
+        throw e;
+      }
+      // Más de 1 MB: la API no manda el contenido en la misma respuesta.
+      const data = res.encoding === 'none' || (res.size && !res.content)
+        ? await gh(url, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })
+        : JSON.parse(b64decode(res.content || '') || 'null');
+      return { data, sha: res.sha };
+    }
+    const r = await fetch(`${vrRawUrl(path)}?t=${Date.now()}`, { cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
+    return { data: await r.json(), sha: null };
+  }
+
+  async function vrLoad() {
+    if (!RQ || !repo() || !repo().nombre) return null;
+    if (VR.loading) return VR.loading;
+    VR.loading = (async () => {
+      try {
+        if (navigator.onLine === false) throw new Error('sin conexión');
+        const [reqs, doc] = await Promise.all([vrRead(VR_REQ_FILE), vrRead(VR_DOC_FILE)]);
+        VR.missing = reqs === null;
+        VR.reqs = RQ.normalizeRequests(reqs && reqs.data);
+        VR.doc = RQ.normalizeDoc(doc && doc.data);
+        VR.loaded = true;
+        VR.copia = false;
+        VR.error = '';
+        VR.leido = new Date().toISOString();
+        vrLoadLogin();
+        storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: VR.leido, missing: VR.missing });
+      } catch (e) {
+        VR.error = e.message || String(e);
+        const copy = storage.get(VR_COPY_KEY);
+        if (!VR.loaded && copy) {
+          VR.reqs = RQ.normalizeRequests({ requerimientos: copy.reqs });
+          VR.doc = RQ.normalizeDoc(copy.doc);
+          VR.leido = copy.leido || null;
+          VR.missing = !!copy.missing;
+          VR.loaded = true;
+          VR.copia = true;
+        }
+      } finally {
+        VR.loading = null;
+      }
+      vrRender();
+      return VR;
+    })();
+    return VR.loading;
+  }
+
+  async function vrLoadLogin() {
+    const token = getToken();
+    if (!token || VR.loginFor === token) return VR.login;
+    VR.loginFor = token;
+    try { VR.login = (await gh('/user')).login || null; } catch (e) { VR.login = null; }
+    return VR.login;
+  }
+
+  // --- envío a GitHub
+  async function vrLoadDoc() {
+    const res = await vrRead(VR_DOC_FILE);
+    return { doc: RQ.normalizeDoc(res && res.data), sha: res ? res.sha : null };
+  }
+  async function vrPut(path, base64, message, sha) {
+    const body = { message, content: base64, branch: VR_BRANCH };
+    if (sha) body.sha = sha;
+    return gh(`/repos/${repo().nombre}/contents/${encPath(path)}`, { method: 'PUT', body: JSON.stringify(body) });
+  }
+  async function vrPutPhoto(path, dataUrl) {
+    const b64 = String(dataUrl).replace(/^data:[^,]*,/, '');
+    try {
+      await vrPut(path, b64, `Foto de verificación ${path.split('/')[1]}`);
+    } catch (e) {
+      // Ya existe: la subió un envío anterior que se cortó antes de guardar la entrada.
+      if (e.status !== 422) throw e;
+    }
+  }
+  // Envía la cola. manual: la persona pulsó «Enviar» (avisa de lo que falta).
+  async function vrFlush(manual) {
+    if (!RQ || VR.busy) return;
+    let q = vrQueue();
+    if (!q.length) return;
+    if (!repo() || !repo().nombre) return;
+    if (!getToken()) {
+      if (manual) askForToken('Para enviar las verificaciones escriba el token de GitHub (Ajustes → Guardar en GitHub).');
+      return;
+    }
+    if (navigator.onLine === false) {
+      if (manual) toast('Sin conexión: las verificaciones se enviarán al volver la señal.');
+      return;
+    }
+    if (!VR.loaded || VR.missing) await vrLoad();
+    if (VR.missing) {
+      if (manual) toast('El listado todavía no existe en GitHub: se crea en la próxima actualización del mapa. Las verificaciones quedan en este teléfono.');
+      return;
+    }
+    if (VR.busy) return;
+    VR.busy = true;
+    vrRender();
+    let failed = false;
+    const names = q.map((x) => x.req).filter((v, i, a) => a.indexOf(v) === i);
+    try {
+      vrLoadLogin();
+      for (const it of q) {
+        if (!it.foto) continue;
+        await vrPutPhoto(it.entrada.foto, it.foto);
+        // La foto ya está en GitHub: se quita de la cola para liberar espacio.
+        q = vrQueue().map((x) => (x.entrada.id === it.entrada.id ? Object.assign({}, x, { foto: null }) : x));
+        vrSetQueue(q);
+      }
+      q = vrQueue();
+      const res = await RQ.saveEntries({
+        load: vrLoadDoc,
+        put: (doc, sha) => vrPut(VR_DOC_FILE, b64encode(JSON.stringify(doc, null, 1) + '\n'),
+          `Verificación ${names.join(', ')}`, sha),
+        wait: (i) => vrSleep(600 * (i + 1)),
+      }, q);
+      VR.doc = res.doc;
+      vrSetQueue(RQ.queueRemove(vrQueue(), q.map((x) => x.entrada.id)));
+      storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: new Date().toISOString(), missing: VR.missing });
+      toast(q.length === 1 ? `Verificación de ${names[0]} guardada en GitHub.` : `${q.length} verificaciones guardadas en GitHub.`);
+    } catch (e) {
+      const why = e.status === 404
+        ? 'el token no incluye este repositorio o el listado ya no existe en GitHub'
+        : e.message;
+      failed = true;
+      toast(`No se pudo enviar: ${why}. Queda guardada en este teléfono.`);
+    } finally {
+      VR.busy = false;
+      vrRender();
+      // Lo guardado mientras se enviaba sale en otra vuelta.
+      if (!failed && vrQueue().length) setTimeout(() => vrFlush(false), 500);
+    }
+  }
+
+  // --- foto: se reduce en el teléfono (lado mayor VR_FOTO_MAX, JPEG). Al redibujarla se pierden
+  // los datos EXIF, también la posición GPS de la cámara.
+  async function vrShrinkPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('no se pudo leer la imagen'));
+        i.src = url;
+      });
+      const sz = RQ.fitSize(img.naturalWidth, img.naturalHeight, VR_FOTO_MAX);
+      if (!sz) throw new Error('imagen vacía');
+      const c = document.createElement('canvas');
+      c.width = sz.w;
+      c.height = sz.h;
+      c.getContext('2d').drawImage(img, 0, 0, sz.w, sz.h);
+      return c.toDataURL('image/jpeg', VR_FOTO_Q);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const vrDataUrlKb = (d) => Math.round((String(d).length - String(d).indexOf(',') - 1) * 0.75 / 1024);
+
+  // --- textos
+  const VR_ICON = { incendio: '🔥', deforestacion: '🌳' };
+  function vrBadge(st, queued) {
+    return `<span class="v-badge ${esc(st.estado)}">${esc(RQ.estadoLabel(st.estado))}</span>`
+      + (queued ? ' <span class="v-badge sin-enviar">sin enviar</span>' : '');
+  }
+  function vrPeriod(r) {
+    if (r.tipo === 'deforestacion') {
+      const a = String(r.primera || '').slice(0, 10);
+      const b = String(r.ultima || '').slice(0, 10);
+      return `${fmtDayY(a)}${b && b !== a ? ' a ' + fmtDayY(b) : ''}`;
+    }
+    return `${fmtDateTime(r.primera)}${r.ultima !== r.primera ? ' a ' + fmtDateTime(r.ultima) : ''} (${ago(r.ultima)})`;
+  }
+  function vrFlags(r, st, nueva) {
+    const out = [];
+    if (nueva) out.push('<p class="vr-alert">🔔 Hay detecciones nuevas después del cierre: revise y vuelva a guardar.</p>');
+    if (RQ.onHold(st)) out.push('<p class="vr-hold">⏸️ En espera: no accesible.</p>');
+    if (st.denuncia) out.push('<p>⚖️ Remitida a denuncia.</p>');
+    if (st.resultado) {
+      const dup = st.resultado === 'duplicado' && st.duplicado_de ? ` de ${esc(st.duplicado_de)}` : '';
+      out.push(`<p>Resultado: <b>${esc(RQ.resultadoCorto(r.tipo, st.resultado))}</b>${dup}</p>`);
+    }
+    if (st.metodo.length) out.push(`<p class="muted">Método: ${esc(st.metodo.map(RQ.metodoLabel).join(', '))}</p>`);
+    return out.join('');
+  }
+  function vrHistoryHtml(r, st, queued) {
+    if (!st.historial.length) return '';
+    const items = st.historial.slice().reverse().map((e) => {
+      const foto = e.foto
+        ? (queued.has(e.id) ? '<span class="muted">📷 foto sin enviar</span>'
+          : `<a class="v-obs-foto" href="${esc(vrRawUrl(e.foto))}" target="_blank" rel="noopener"><img loading="lazy" alt="Foto de la verificación" src="${esc(vrRawUrl(e.foto))}"></a>`)
+        : '';
+      const marks = [e.no_accesible ? 'no accesible' : '', e.denuncia ? 'remitida a denuncia' : ''].filter(Boolean).join(', ');
+      return `<li><b>${esc(fmtDayY(e.fecha))}</b> · ${esc(RQ.estadoLabel(e.estado))}${e.resultado ? ' · ' + esc(RQ.resultadoCorto(r.tipo, e.resultado)) : ''}
+        ${queued.has(e.id) ? '<span class="v-badge sin-enviar">sin enviar</span>' : ''}<br>
+        <span class="muted">${esc(e.responsable || '')}${e.autor ? ` (GitHub: ${esc(e.autor)})` : ''}${(e.metodo || []).length ? ' · ' + esc(e.metodo.map(RQ.metodoLabel).join(', ')) : ''}${marks ? ' · ' + esc(marks) : ''}</span>
+        ${e.duplicado_de ? `<br><span class="muted">Duplicado de ${esc(e.duplicado_de)}</span>` : ''}
+        ${e.notas ? `<p class="vr-notas">${esc(e.notas)}</p>` : ''}${foto}</li>`;
+    }).join('');
+    return `<details class="vr-hist"><summary>Historial (${st.historial.length})</summary><ul class="v-obs">${items}</ul></details>`;
+  }
+  function vrPopupHtml(r) {
+    const st = RQ.currentState(vrDoc(), r.id);
+    return `${prioFlag(r.area)}<h4>${VR_ICON[r.tipo] || ''} ${esc(r.id)} ${vrBadge(st, false)}</h4>
+      <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}</p>
+      <p>${esc(vrPeriod(r))}</p>
+      ${r.asp ? `<p>${esc(r.asp)}</p>` : ''}
+      <p>Punto central CRTM05: ${esc(crtm(r.crtm05))}</p>
+      <p class="links"><button type="button" class="v-touch" data-vr-open="${esc(r.id)}">Registrar verificación</button>
+      <a href="${gmaps(r.lat, r.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+  }
+
+  // --- línea de verificación en las ventanas y tarjetas de focos y zonas del área prioritaria.
+  // Se deja un hueco (.vr-slot) que se llena al abrir la ventana o al leer el listado.
+  function vrSlot(tipo, x) {
+    if (!RQ || !M.isPriority(levelOf(x.area))) return '';
+    return `<div class="vr-slot" data-vr-tipo="${tipo}" data-vr-lat="${x.lat}" data-vr-lon="${x.lon}" data-vr-when="${esc(x.ultima || '')}"></div>`;
+  }
+  function vrFillSlots(root) {
+    if (!RQ || !root) return;
+    const slots = root.querySelectorAll ? root.querySelectorAll('.vr-slot') : [];
+    if (!slots.length) return;
+    const doc = vrDoc();
+    const queued = vrQueuedIds();
+    for (const s of slots) {
+      if (!VR.loaded) { s.innerHTML = ''; continue; }
+      const r = RQ.matchRequest(VR.reqs, s.dataset.vrTipo, Number(s.dataset.vrLat), Number(s.dataset.vrLon), s.dataset.vrWhen);
+      if (!r) {
+        s.innerHTML = '<p class="vr-line muted">✅ Verificación: entra al listado en la próxima actualización del mapa.</p>';
+        continue;
+      }
+      const st = RQ.currentState(doc, r.id);
+      const q = st.historial.some((e) => queued.has(e.id));
+      const res = st.resultado ? ` · ${esc(RQ.resultadoCorto(r.tipo, st.resultado))}` : '';
+      s.innerHTML = `<p class="vr-line">✅ ${esc(r.id)}: ${vrBadge(st, q)}${res}
+        <button type="button" class="v-touch" data-vr-open="${esc(r.id)}">Verificar</button></p>`;
+    }
+  }
+
+  // --- pestaña Verificar
+  function vrRender() {
+    vrRenderPanel();
+    vrFillSlots(document);
+  }
+  function vrRenderPanel() {
+    const panel = $('[data-panel="verificar"]');
+    if (!panel || !RQ) return;
+    const summary = $('#vr-summary');
+    const list = $('#vr-list');
+    const queue = vrQueue();
+    const doc = vrDoc();
+    const c = RQ.counts(VR.reqs, doc);
+    const navCount = $('#nn-verificar');
+    const tabCount = $('#n-verificar');
+    const open = VR.loaded && c.abiertas ? String(c.abiertas) : '';
+    if (tabCount) tabCount.textContent = open;
+    if (navCount) navCount.textContent = open;
+
+    const qbox = $('#vr-queue');
+    qbox.hidden = !queue.length;
+    if (queue.length) {
+      $('#vr-queue-text').textContent = `📤 ${cnt(queue.length, 'verificación guardada', 'verificaciones guardadas')} en este teléfono, sin enviar a GitHub${queue.some((x) => x.foto) ? ' (con fotos)' : ''}.`;
+      const b = $('#vr-send');
+      b.disabled = VR.busy;
+      b.textContent = VR.busy ? 'Enviando…' : 'Enviar ahora';
+    }
+    $('#vr-token-hint').hidden = !!getToken();
+
+    if (!repo() || !repo().nombre) {
+      summary.textContent = 'Esta publicación no indica su repositorio de GitHub: no se puede leer el listado de verificación.';
+      list.innerHTML = '';
+      return;
+    }
+    if (!VR.loaded) {
+      summary.textContent = VR.error ? `No se pudo leer el listado: ${VR.error}.` : 'Leyendo el listado de verificación…';
+      list.innerHTML = '';
+      return;
+    }
+    const when = VR.leido ? ` Leído ${fmtDateTime(VR.leido)}${VR.copia ? ' (copia guardada en este teléfono: sin conexión)' : ''}.` : '';
+    if (VR.missing) {
+      summary.textContent = 'El listado todavía no existe: se crea en la próxima actualización del mapa, con las alertas del área prioritaria.' + when;
+      list.innerHTML = '';
+      return;
+    }
+    summary.textContent = `${cnt(c.abiertas, 'abierta', 'abiertas')} de ${c.total}: ${c.pendiente} pendientes, ${c.en_verificacion} en verificación`
+      + `${c.espera ? ` (${c.espera} en espera)` : ''}, ${c.cerrada} cerradas${c.nuevas ? `; ${cnt(c.nuevas, 'cerrada con detecciones nuevas', 'cerradas con detecciones nuevas')}` : ''}.${when}`;
+
+    const rows = RQ.listFor(VR.reqs, doc, { estado: prefs.vrEstado, tipo: prefs.vrTipo });
+    list.innerHTML = '';
+    if (!rows.length) {
+      list.innerHTML = `<li class="empty">${VR.reqs.length ? 'No hay alertas con este filtro.' : 'Todavía no hay alertas del área prioritaria en el listado.'}</li>`;
+      return;
+    }
+    const queued = vrQueuedIds();
+    const frag = document.createDocumentFragment();
+    for (const { req: r, st, nueva } of rows.slice(0, MAX_CARDS)) {
+      const li = document.createElement('li');
+      li.className = cardClass(r.area) + ' vr-card';
+      const q = st.historial.some((e) => queued.has(e.id));
+      const last = st.historial.length ? `<p class="muted">Última verificación: ${esc(fmtDayY(st.fecha))}${st.responsable ? ' · ' + esc(st.responsable) : ''}</p>` : '';
+      li.innerHTML = `<h3>${VR_ICON[r.tipo] || ''} ${esc(r.id)} ${vrBadge(st, q)}</h3>
+        ${vrFlags(r, st, nueva)}
+        <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}${r.tipo === 'incendio' && r.frp_max != null ? ` · FRP máx. ${esc(num(r.frp_max))} MW` : ''}${r.fuego ? ' · con foco de calor previo cerca' : ''}</p>
+        <p>${esc(vrPeriod(r))}</p>
+        <p class="muted">${esc(r.asp || areaName(r.area))}</p>
+        <p class="muted">CRTM05 ${esc(crtm(r.crtm05))}</p>
+        ${last}
+        ${vrHistoryHtml(r, st, queued)}
+        <div class="actions"><button type="button" class="v-touch vr-main" data-vr-open="${esc(r.id)}">Registrar verificación</button>
+          <button type="button" data-vr-go="${esc(r.id)}">Ver en el mapa</button>
+          <a href="${gmaps(r.lat, r.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
+      frag.appendChild(li);
+    }
+    if (rows.length > MAX_CARDS) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = `Se muestran ${MAX_CARDS} de ${rows.length}; use los filtros para acotar.`;
+      frag.appendChild(li);
+    }
+    list.appendChild(frag);
+  }
+
+  // --- formulario
+  function vrFormHtml(r, st) {
+    const tipo = r.tipo;
+    const radios = RQ.ESTADOS.map((s) => `<label class="v-choice"><input type="radio" name="vr-estado" value="${s.id}"${st.estado === s.id ? ' checked' : ''}> ${esc(s.label)}</label>`).join('');
+    const results = [`<option value="">— todavía sin resultado —</option>`]
+      .concat(RQ.RESULTADOS[tipo].map((x) => `<option value="${x.id}"${st.resultado === x.id ? ' selected' : ''}>${esc(x.label)}</option>`)).join('');
+    const others = VR.reqs.filter((x) => x.tipo === tipo && x.id !== r.id)
+      .sort((a, b) => String(b.ultima).localeCompare(String(a.ultima)) || String(b.id).localeCompare(String(a.id)))
+      .map((x) => `<option value="${esc(x.id)}"${st.duplicado_de === x.id ? ' selected' : ''}>${esc(x.id)} · ${esc(vrPeriod(x))}</option>`).join('');
+    const metodos = RQ.METODOS.map((m) => `<label class="v-choice"><input type="checkbox" name="vr-metodo" value="${m.id}"${st.metodo.includes(m.id) ? ' checked' : ''}> ${esc(m.label)}</label>`).join('');
+    const who = st.responsable || storage.get(VR_WHO_KEY) || VR.login || '';
+    return `<p class="muted">${esc(RQ.TIPOS[tipo])}: ${cnt(r.n, tipo === 'incendio' ? 'detección' : 'píxel', tipo === 'incendio' ? 'detecciones' : 'píxeles')} · ${esc(vrPeriod(r))}${r.asp ? '<br>' + esc(r.asp) : ''}</p>
+      <fieldset class="v-evid"><legend>Estado</legend>${radios}</fieldset>
+      <label class="v-field">Resultado<select id="vr-resultado">${results}</select></label>
+      <label class="v-field" id="vr-dup-row"${st.resultado === 'duplicado' ? '' : ' hidden'}>Alerta principal (de la que es duplicado)
+        <select id="vr-dup"><option value="">— elija —</option>${others}</select></label>
+      <fieldset class="v-evid"><legend>Método</legend>${metodos}</fieldset>
+      <fieldset class="v-evid"><legend>Marcas</legend>
+        <label class="v-choice"><input type="checkbox" id="vr-noacc"${st.no_accesible ? ' checked' : ''}> No accesible (queda en espera)</label>
+        <label class="v-choice"><input type="checkbox" id="vr-denuncia"${st.denuncia ? ' checked' : ''}> Remitida a denuncia</label>
+      </fieldset>
+      <label class="v-field">Fecha de la verificación<input type="date" id="vr-fecha" value="${esc(vrToday())}" max="${esc(vrToday())}"></label>
+      <label class="v-field">Responsable<input type="text" id="vr-resp" maxlength="${RQ.MAX_TEXTO}" autocomplete="name" value="${esc(who)}"></label>
+      <label class="v-field">Notas<textarea id="vr-notas" maxlength="${RQ.MAX_NOTAS}" rows="4" placeholder="Qué se encontró, acceso, coordenadas tomadas en campo…"></textarea></label>
+      <fieldset class="v-evid"><legend>Foto (opcional)</legend>
+        <label class="v-btn v-file">📷 Tomar o elegir foto<input type="file" id="vr-foto-in" accept="image/*" class="v-sr"></label>
+        <div id="vr-foto-prev" class="v-foto-prev" hidden></div>
+        <p class="hint">Se reduce en el teléfono a unos 200 KB y se le quitan los datos de la cámara (también la posición GPS).</p>
+      </fieldset>
+      <p class="hint">Cada guardado se suma al historial de esta alerta; nada se borra.${getToken() ? '' : ' Sin token de GitHub queda guardado en este teléfono hasta que lo escriba en Ajustes.'}</p>
+      <p class="hint vr-public">El repositorio es público: lo que guarde aquí (notas y fotos) lo puede ver cualquiera que lo abra.</p>
+      <div class="v-actions"><button type="button" class="v-btn primary" id="vr-save">Guardar</button></div>
+      <p id="vr-msg" class="v-msg" role="status" aria-live="polite"></p>`;
+  }
+  function vrOpenForm(id) {
+    const r = vrReq(id);
+    if (!r) { toast('Esa alerta no está en el listado de verificación.'); return; }
+    const st = RQ.currentState(vrDoc(), r.id);
+    VR.form = { id: r.id, foto: null };
+    $('#vr-title').textContent = `Verificar ${r.id}`;
+    const body = $('#vr-body');
+    body.innerHTML = vrFormHtml(r, st);
+    $('#vr-resultado').addEventListener('change', () => {
+      $('#vr-dup-row').hidden = $('#vr-resultado').value !== 'duplicado';
+    });
+    $('#vr-foto-in').addEventListener('change', async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      const prev = $('#vr-foto-prev');
+      prev.hidden = false;
+      prev.textContent = 'Preparando la foto…';
+      try {
+        VR.form.foto = await vrShrinkPhoto(file);
+        prev.innerHTML = `<img alt="Foto elegida" src="${VR.form.foto}"><p class="hint">${vrDataUrlKb(VR.form.foto)} KB</p>
+          <button type="button" class="v-btn" id="vr-foto-del">Quitar la foto</button>`;
+        $('#vr-foto-del').addEventListener('click', () => { VR.form.foto = null; prev.hidden = true; prev.innerHTML = ''; });
+      } catch (e) {
+        VR.form.foto = null;
+        prev.textContent = `No se pudo usar esa foto: ${e.message}.`;
+      }
+    });
+    $('#vr-save').addEventListener('click', vrSubmit);
+    $('#vr-modal').hidden = false;
+    document.body.classList.add('v-lock');
+    const checked = body.querySelector('input[name="vr-estado"]:checked');
+    if (checked) checked.focus();
+  }
+  function vrCloseForm() {
+    const modal = $('#vr-modal');
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    document.body.classList.remove('v-lock');
+    VR.form = null;
+  }
+  function vrReadForm() {
+    const val = (sel) => { const e = $(sel); return e ? e.value : ''; };
+    const est = $('#vr-body input[name="vr-estado"]:checked');
+    return {
+      estado: est ? est.value : '',
+      resultado: val('#vr-resultado'),
+      duplicado_de: val('#vr-dup'),
+      metodo: $$('#vr-body input[name="vr-metodo"]:checked').map((e) => e.value),
+      no_accesible: $('#vr-noacc').checked,
+      denuncia: $('#vr-denuncia').checked,
+      fecha: val('#vr-fecha'),
+      responsable: val('#vr-resp'),
+      notas: val('#vr-notas'),
+    };
+  }
+  async function vrSubmit() {
+    if (!VR.form) return;
+    const r = vrReq(VR.form.id);
+    const msg = $('#vr-msg');
+    if (!r) { vrCloseForm(); return; }
+    const id = vrNewId();
+    const form = vrReadForm();
+    if (VR.form.foto) form.foto = RQ.photoPath(r.id, id);
+    const entry = RQ.makeEntry(form, { id, guardado: new Date().toISOString(), autor: VR.login });
+    const errs = RQ.validateEntry(entry, r, VR.reqs);
+    if (errs.length) {
+      msg.className = 'v-msg err';
+      msg.textContent = errs.join(' ');
+      return;
+    }
+    if (!vrSetQueue(RQ.queueAdd(vrQueue(), { req: r.id, entrada: entry, foto: VR.form.foto }))) {
+      msg.className = 'v-msg err';
+      msg.textContent = VR.form.foto
+        ? 'El teléfono no tiene espacio para guardar la foto sin conexión. Quítela o envíe primero lo pendiente.'
+        : 'El navegador no deja guardar en este teléfono (almacenamiento lleno o modo privado).';
+      return;
+    }
+    storage.set(VR_WHO_KEY, entry.responsable);
+    vrCloseForm();
+    vrRender();
+    vrFillSlots(document);
+    if (getToken() && navigator.onLine !== false) await vrFlush(false);
+    else toast(getToken() ? 'Guardada en este teléfono: se enviará al volver la señal.'
+      : 'Guardada en este teléfono. Para enviarla a GitHub escriba el token en Ajustes.');
+    vrFillSlots(document);
+  }
+
+  function vrGo(id) {
+    const r = vrReq(id);
+    if (!r) return;
+    flyTo(r.lat, r.lon, vrPopupHtml(r), r.tipo === 'incendio' ? 14 : 13);
+  }
+
+  function bindVerifEvents() {
+    if (!RQ) return;
+    const est = $('#vr-estado');
+    const tipo = $('#vr-tipo');
+    est.innerHTML = VR_ESTADO_FILTROS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+    if (!VR_ESTADO_FILTROS.some(([v]) => v === prefs.vrEstado)) prefs.vrEstado = 'abiertas';
+    if (!['todos', 'incendio', 'deforestacion'].includes(prefs.vrTipo)) prefs.vrTipo = 'todos';
+    est.value = prefs.vrEstado;
+    tipo.value = prefs.vrTipo;
+    est.addEventListener('change', () => { prefs.vrEstado = est.value; savePrefs(); vrRender(); });
+    tipo.addEventListener('change', () => { prefs.vrTipo = tipo.value; savePrefs(); vrRender(); });
+    $('#vr-send').addEventListener('click', () => vrFlush(true));
+    $('#vr-reload').addEventListener('click', async () => { await vrLoad(); await vrFlush(false); });
+    $('#vr-token-go').addEventListener('click', () => askForToken('Escriba el token de GitHub para guardar las verificaciones.'));
+    $('#vr-modal').addEventListener('click', (e) => { if (e.target.closest('[data-vr-close]')) vrCloseForm(); });
+    // Botones de las tarjetas, las ventanas del mapa y la ficha del teléfono.
+    document.addEventListener('click', (e) => {
+      const open = e.target.closest('[data-vr-open]');
+      if (open) { e.preventDefault(); vrOpenForm(open.dataset.vrOpen); return; }
+      const go = e.target.closest('[data-vr-go]');
+      if (go) { e.preventDefault(); vrGo(go.dataset.vrGo); }
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') vrCloseForm(); });
+    window.addEventListener('online', () => setTimeout(() => vrFlush(false), 2500));
+    vrRender();
+  }
+
   // ------------------------------------------------- zoom al área prioritaria
   // Recuadro de las áreas de mayor prioridad: de los datos (DATA.areas, con su bbox) o, si aún no
   // hay datos, de la capa de áreas ya cargada. Devuelve un L.LatLngBounds o null.
@@ -4156,10 +4713,12 @@
     bindFilterEvents();
     bindAjustesEvents();
     bindReincEvents();
+    bindVerifEvents();
     map.on('popupopen', (ev) => {
       bindVerifyRoot(ev.popup.getElement());
       bindShare(ev.popup.getElement());
       bindNav(ev.popup.getElement());
+      vrFillSlots(ev.popup.getElement());
     });
     for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => selectTab(b.dataset.tab));
     for (const b of $$('.bottom-nav [data-tab]')) {
@@ -4253,7 +4812,9 @@
     await loadHistIndex();
     loadRegistro(); // no se espera: los focos se muestran ya y la reincidencia aparece al llegar
     await handleSharedFoco();
-    setInterval(() => loadData(false), REFRESH_MS);
+    // Listado de verificación: no se espera (el mapa ya se ve); al llegar se envía lo pendiente.
+    vrLoad().then(() => vrFlush(false));
+    setInterval(() => { loadData(false).then(() => vrLoad()); }, REFRESH_MS);
     // Con señal intermitente llegan varios «online» seguidos: una sola carga tras 2 s.
     let onlineTimer = null;
     window.addEventListener('online', () => {
@@ -4272,6 +4833,7 @@
     // para pruebas automáticas
     distanceKm, bearingDeg, compass, shareUrl, parseShareHash, indexValue, setHistDay, leaveHist, decodeRows, expandData,
     navDest, startNav, stopNav, downloadGpx, navState: () => NAV,
+    verif: () => VR, vrLoad, vrFlush, vrOpenForm,
     state: () => ({ histDay, userPos, riskIndex: currentIndex() }),
   };
   init();
