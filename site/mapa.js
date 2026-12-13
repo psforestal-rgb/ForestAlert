@@ -63,17 +63,6 @@
     return (a, b) => typeOf(a) - typeOf(b) || prioOf(a) - prioOf(b) || byTime(a, b);
   }
 
-  // Resumen corto de la hoja inferior del teléfono: primero los incendios, sin los tipos en cero.
-  // counts: { fire: focos, defo: zonas, risk: avisos }.
-  function sheetSummary(counts) {
-    if (!counts) return 'Sin datos';
-    const parts = [];
-    if (counts.fire) parts.push(`🔥 ${counts.fire} ${counts.fire === 1 ? 'foco' : 'focos'}`);
-    if (counts.risk) parts.push(`⚠️ ${counts.risk} ${counts.risk === 1 ? 'aviso' : 'avisos'}`);
-    if (counts.defo) parts.push(`🌳 ${counts.defo} ${counts.defo === 1 ? 'zona' : 'zonas'}`);
-    return parts.length ? parts.join(' · ') : 'Sin alertas';
-  }
-
   // Valores de inicio para preferencias guardadas antes de estos cambios. stored: lo que había
   // guardado en el equipo (o null); prefs: preferencias ya mezcladas con los valores por defecto
   // (se cambian aquí); phone: si la pantalla es de teléfono; phoneDefoDays: días de deforestación
@@ -200,7 +189,7 @@
 
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
-    compareActive, SORTS, sheetSummary, applyStartPrefs, sourcesSummary,
+    compareActive, SORTS, applyStartPrefs, sourcesSummary,
     latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass, priorityBounds,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
