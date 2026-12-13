@@ -226,6 +226,11 @@ Cada ejecución del workflow publica una página en GitHub Pages
   actualiza solo al llegar la publicación nueva (lo vuelve a comprobar cada 30 s, hasta 15
   minutos). Sin token lleva a Ajustes para escribirlo. Para usar solo este botón basta un
   token con *Actions: Read and write*.
+- **Verificar** (pestaña nueva): cada foco de calor o alerta de deforestación dentro del área
+  prioritaria entra solo a un listado de requerimientos de verificación, que se marca como
+  Pendiente, En verificación o Cerrada, con resultado, método, marcas, notas y foto. Lo
+  registrado va a un repositorio privado aparte; se usa con el *token* de Ajustes y funciona sin señal. Detalle en [Verificación de alertas del área
+  prioritaria](#verificación-de-alertas-del-área-prioritaria).
 - **Verificación en campo** (opcional): con una cuenta de Supabase, un coordinador asigna
   un foco de calor a un funcionario y este lo cierra como falsa alarma, otro fuego o
   incendio forestal, con **foto** (reducida y sin EXIF) y **posición GPS** con su precisión
@@ -237,7 +242,7 @@ Cada ejecución del workflow publica una página en GitHub Pages
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
 En el teléfono el mapa ocupa toda la pantalla. Las listas van en una hoja inferior que, cerrada,
-no ocupa espacio: la abre la barra de abajo (Alertas, Incendios, Deforestación y Riesgo; tocar
+no ocupa espacio: la abre la barra de abajo (Alertas, Incendios, Deforestación, Riesgo y Verificar; tocar
 otra vez la sección abierta la agranda o la cierra) y se cierra tocando o arrastrando su asa.
 Mapa y Ajustes están en el menú (botón ☰). En la cabecera, junto a 🔄, el botón 📡 resume el estado de
 todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número de fuentes
@@ -363,6 +368,106 @@ publicada bajo el mismo `<usuario>.github.io`: no lo marque en equipos compartid
 
 Verla en su ordenador sin publicar: `python -m forestalert site --out _site` y
 `python -m http.server -d _site 8000` (abrir <http://localhost:8000>).
+
+## Verificación de alertas del área prioritaria
+
+Cada foco de calor o píxel de deforestación que cae dentro del área prioritaria (nivel
+`PRIORITARIA`, hoy Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas con su franja de 2 km)
+entra a un **listado de requerimientos de verificación**. Se ve en la pestaña **Verificar**
+(en el teléfono, el botón ✅ de la barra de abajo, con el número de requerimientos abiertos) y en
+el detalle de cada foco o zona del área prioritaria, con el botón *Verificar*.
+
+**Cómo se forma el listado.** Después de cada ejecución que publica el mapa, el job
+`verificacion` de `forestalert.yml` (módulo `forestalert/requerimientos.py`) suma las
+detecciones nuevas del área prioritaria:
+
+- Una detección se une a un requerimiento del mismo tipo si está a menos de 2 km de alguno de sus
+  puntos y dentro de su ventana de tiempo: 48 h desde la última detección para incendios, 30
+  días para deforestación (GFW publica con retraso). Si no, abre uno nuevo, numerado por tipo y
+  año: `F-2026-0001` (incendio) o `D-2026-0001` (deforestación).
+- Un requerimiento **no se borra nunca**, aunque sus detecciones salgan de la ventana del mapa.
+- Si llegan detecciones nuevas a un requerimiento ya cerrado, aparece arriba con el aviso
+  «Hay detecciones nuevas después del cierre».
+
+**Cómo se verifica.** Cada guardado agrega una entrada al historial del requerimiento (no se
+borra lo anterior) y el estado vigente es el de la última:
+
+- **Estado:** Pendiente → En verificación → Cerrada.
+- **Resultado** (obligatorio al cerrar). Focos de calor: Incendio forestal activo; Incendio
+  forestal no activo (extinguido o huella reciente); Fuego no forestal (quema agrícola, pastos o
+  basura); Sin fuego (falso positivo); Duplicado (se elige el requerimiento principal).
+  Deforestación: Pérdida de cobertura sin permiso; Pérdida con permiso o autorizada; Causa
+  natural (derrumbe, vendaval, caída de árboles); Sin cambio real (nubes, sombra, cosecha).
+- **Método** (obligatorio al cerrar, puede ser más de uno): SIG o imágenes; Visita de campo;
+  Dron; Reporte de terceros (bomberos, vecinos, SATIF).
+- **Marcas:** *No accesible* (el requerimiento queda en espera, al final de la lista) y
+  *Remitida a denuncia*.
+- Fecha, responsable (el teléfono recuerda el último), notas (hasta 2000 caracteres) y una foto.
+
+**Dónde se guarda.** En dos lugares, para que lo que se registra al verificar no quede público:
+
+| Dónde | Archivo | Lo escribe | Contenido |
+|---|---|---|---|
+| Rama `requerimientos` de este repositorio (público) | `requerimientos.json` | el workflow | los requerimientos y sus puntos, sacados de las alertas públicas del mapa |
+| ídem | `vistos.json` | el workflow | detecciones ya contadas (se olvidan a los 120 días) |
+| Repositorio **privado** de verificaciones | `verificaciones.json` | la página | estado, resultado, método, marcas, fecha, responsable y notas de cada verificación |
+| ídem | `fotos/<requerimiento>/<entrada>.jpg` | la página | una foto por entrada |
+
+La rama `requerimientos` aparece sola en la primera ejecución después de fusionar. Esa primera
+ejecución agrega como Pendiente todas las alertas del área prioritaria que estén en la ventana del
+mapa en ese momento. Ni la rama ni el sitio publicado llevan nada de lo que se registra al verificar.
+
+El repositorio privado se llama, por omisión, como este con `-verificaciones` al final
+(`psforestal-rgb/ForestAlert-verificaciones`); otro nombre se pone en `config.yaml`
+(`verificaciones_repositorio`). La página escribe en su rama principal.
+
+### Crear el repositorio privado (una vez)
+
+1. En GitHub: **New repository**, nombre `ForestAlert-verificaciones`, **Private**, y marque
+   *Add a README file* (así el repositorio nace con su rama principal).
+2. El *token* de Ajustes tiene que poder escribir en él:
+   - *Fine-grained* con *Only select repositories*: edítelo (Settings → Developer settings →
+     Fine-grained tokens) y agregue `ForestAlert-verificaciones` con **Contents: Read and write**.
+     Si tiene *All repositories*, ya lo incluye.
+   - Clásico con permiso `repo`: ya lo incluye.
+3. Abra la pestaña Verificar y toque *Recargar*. Si falta algo, la pestaña lo dice.
+
+Si el repositorio existe pero es **público**, la página no lee ni escribe nada en él y avisa que lo
+cambie a privado.
+
+**Token.** Sin *token* la pestaña Verificar no lee ni muestra nada (tampoco la copia guardada en el
+teléfono) y las ventanas del mapa no muestran el estado de verificación. Con el *token* de Ajustes
+se lee el listado y lo registrado, todo por la API de GitHub y al día.
+
+**Fotos.** El teléfono reduce la foto a 1280 px de lado mayor en JPEG (unos 150–300 KB) y, al
+redibujarla, quita el EXIF con la posición GPS. Va al repositorio privado, así que no pesa en el
+código ni en la página publicada, y no tiene enlace público: la página la descarga con el *token*
+al tocar «Ver foto».
+
+**Sin señal.** Lo guardado sin conexión queda en una cola del teléfono (con la foto) y se
+envía al volver la conexión, al abrir la pestaña o con el botón *Enviar*. La pestaña muestra
+cuántas verificaciones esperan envío. Si el almacenamiento del navegador está lleno (fotos
+grandes en cola), la página lo avisa y no guarda; no se pierde en silencio. La última copia leída
+queda en el teléfono para consultarla sin señal, pero solo se muestra con el *token* escrito.
+
+**Dos personas a la vez.** Si dos teléfonos guardan al mismo tiempo, GitHub rechaza el segundo
+(el archivo cambió); la página vuelve a leer, junta las dos entradas y guarda otra vez. El
+workflow y la página escriben en repositorios distintos, así que no chocan entre sí.
+
+**Limitaciones (léalas):**
+
+- Quien tenga acceso al repositorio privado ve todo lo registrado. Para que otra persona
+  verifique, agréguela como colaboradora del repositorio privado y que use su propio *token*.
+- La lista de requerimientos (qué alertas hay que verificar, sin su estado) sí es pública, porque
+  sale de las alertas públicas del mapa.
+- La cola sin enviar y la última copia leída quedan en el almacenamiento del navegador del
+  teléfono; se borran si se borran los datos del navegador (también la cola sin enviar).
+- El historial no se borra desde la página, pero sí desde GitHub.
+- No se probó en un teléfono real, a 360 px de ancho, en modo oscuro ni contra GitHub real (solo
+  con un GitHub simulado en las pruebas).
+
+La **verificación en campo** con Supabase (más arriba) es otra función, que sigue sin
+configurar; esta no la usa ni la cambia.
 
 ## Ajustes sencillos (`ajustes.yaml`)
 
@@ -1313,6 +1418,7 @@ forestalert/
   protected.py            ASP que contiene el punto o la más cercana y su distancia
   grouping.py             agrupación de detecciones en focos
   cruce.py                cruce de las alertas de GFW con los focos de calor previos
+  requerimientos.py       listado de requerimientos de verificación del área prioritaria
   geo.py, state.py, config.py, cli.py
 .github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
                           respaldo-horario.yml (horario de GitHub como respaldo)
@@ -1320,11 +1426,13 @@ config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
+scripts/listado-verificacion.sh  guarda el listado en la rama requerimientos (job verificacion)
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píxel del sensor, zonas, orden)
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
 site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
+site/requerimientos.js    listado de verificación del área prioritaria: estados, resultados, cola y guardado
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)

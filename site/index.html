@@ -70,6 +70,7 @@
         <button role="tab" data-tab="incendios" type="button">Incendios <span class="count" id="n-incendios"></span></button>
         <button role="tab" data-tab="deforestacion" type="button">Deforestación <span class="count" id="n-deforestacion"></span></button>
         <button role="tab" data-tab="riesgo" type="button">Riesgo</button>
+        <button role="tab" data-tab="verificar" type="button">Verificar <span class="count" id="n-verificar"></span></button>
         <button role="tab" data-tab="ajustes" type="button">Ajustes</button>
       </nav>
 
@@ -214,6 +215,30 @@
           </label>
         </div>
         <ol id="defo-list" class="cards"></ol>
+      </section>
+
+      <!-- VERIFICAR: alertas del área prioritaria que piden verificación (requerimientos.js) -->
+      <section class="tabpanel" data-panel="verificar" role="tabpanel" hidden>
+        <p id="vr-summary" class="muted"></p>
+        <div id="vr-queue" class="v-queue" hidden>
+          <span id="vr-queue-text"></span>
+          <div class="v-queue-btns"><button id="vr-send" type="button" class="v-btn primary">Enviar ahora</button></div>
+        </div>
+        <p id="vr-token-hint" class="hint" hidden>Las verificaciones se guardan en un repositorio privado de GitHub: para verlas y registrarlas
+          hace falta el token de Ajustes. <button id="vr-token-go" type="button" class="btn ghost">Ir a Ajustes</button></p>
+        <p id="vr-priv" class="v-queue" role="alert" hidden></p>
+        <div class="list-head vr-filters">
+          <label class="compact">Estado <select id="vr-estado" aria-label="Filtrar por estado"></select></label>
+          <label class="compact">Tipo
+            <select id="vr-tipo" aria-label="Filtrar por tipo">
+              <option value="todos">todos</option>
+              <option value="incendio">focos de calor</option>
+              <option value="deforestacion">deforestación</option>
+            </select>
+          </label>
+          <button id="vr-reload" type="button" class="btn ghost">Recargar</button>
+        </div>
+        <ol id="vr-list" class="cards"></ol>
       </section>
 
       <!-- RIESGO -->
@@ -368,11 +393,15 @@
     </button>
     <button type="button" data-tab="deforestacion">
       <span class="nav-ico" aria-hidden="true">🌳</span>
-      <span class="nav-label">Deforestación</span>
+      <span class="nav-label">Defores&shy;tación</span>
     </button>
     <button type="button" data-tab="riesgo">
       <span class="nav-ico" aria-hidden="true">⚠️</span>
       <span class="nav-label">Riesgo</span>
+    </button>
+    <button type="button" data-tab="verificar">
+      <span class="nav-ico" aria-hidden="true">✅<span class="nav-badge" id="nn-verificar"></span></span>
+      <span class="nav-label">Verificar</span>
     </button>
   </nav>
 
@@ -439,6 +468,17 @@
     </div>
   </div>
 
+  <div id="vr-modal" class="v-modal" hidden>
+    <div class="v-backdrop" data-vr-close></div>
+    <div class="v-dialog" role="dialog" aria-modal="true" aria-labelledby="vr-title">
+      <div class="v-head">
+        <h2 id="vr-title">Verificar</h2>
+        <button type="button" class="v-btn ghost" data-vr-close>Cerrar</button>
+      </div>
+      <div id="vr-body"></div>
+    </div>
+  </div>
+
   <script src="supabase-config.js"></script>
   <script src="verificacion.js"></script>
   <script src="vendor/leaflet.js"></script>
@@ -447,6 +487,7 @@
   <script src="mapa.js"></script>
   <script src="cercano.js"></script>
   <script src="reincidencia.js"></script>
+  <script src="requerimientos.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

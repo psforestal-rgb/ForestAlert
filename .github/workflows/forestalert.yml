@@ -179,12 +179,49 @@ jobs:
         with:
           path: _site
 
+      # El job «verificacion» lo usa para sumar las alertas del área prioritaria al listado.
+      - name: Guardar alertas para el listado de verificación
+        if: always() && steps.site.outputs.ok == 'true' && inputs.dry_run != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: alertas
+          path: _site/data/alertas.json
+          retention-days: 1
+
       - name: Guardar estado
         if: always() && inputs.dry_run != true
         uses: actions/cache/save@v4
         with:
           path: state
           key: forestalert-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Listado de verificación: suma cada foco de calor o píxel de deforestación del área
+  # prioritaria a requerimientos.json, en la rama «requerimientos» (la crea si no existe).
+  # Solo lleva datos de las alertas públicas; lo que registra cada verificación (notas,
+  # responsables, fotos) lo guarda la página en un repositorio PRIVADO aparte, con el token
+  # de Ajustes. Los requerimientos nunca se borran.
+  # Los pasos están en scripts/listado-verificacion.sh (se prueban en tests/).
+  verificacion:
+    needs: run
+    if: ${{ !cancelled() && needs.run.outputs.site == 'true' && inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: codigo
+      - uses: actions/download-artifact@v4
+        with:
+          name: alertas
+          path: entrada
+      - name: Actualizar el listado de requerimientos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAMA: requerimientos
+          REMOTO: https://github.com/${{ github.repository }}.git
+        run: bash codigo/scripts/listado-verificacion.sh "$GITHUB_WORKSPACE/codigo" "$GITHUB_WORKSPACE/entrada/alertas.json" "$GITHUB_WORKSPACE/registro"
 
   # Publica el mapa en GitHub Pages. Requiere una vez: Settings → Pages → Source: "GitHub Actions".
   deploy:
