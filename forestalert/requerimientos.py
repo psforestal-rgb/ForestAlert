@@ -18,6 +18,11 @@ Reglas:
   deforestación, que GFW publica con retraso). Si no, abre un requerimiento nuevo.
 - `vistos` (archivo aparte) guarda la clave de cada detección ya contada, para no contarla
   dos veces en la ejecución siguiente; se olvidan las de más de VISTOS_DIAS días.
+- Deforestación: cada requerimiento guarda sus píxeles («pixeles»: índices de fila y columna en
+  la cuadrícula de 10 m o de 30 m de GFW) y su superficie aproximada («area_ha», sin contar dos
+  veces el terreno que marcan las dos fuentes; ver superficie.py). Los requerimientos anteriores
+  a este cálculo la obtienen de sus «puntos». «area_minima» indica que faltan píxeles (más de
+  MAX_PIXELES, o puntos sin cuadrícula reconocible): la superficie real es al menos esa.
 
 Solo usa la biblioteca estándar: el job lo ejecuta sin instalar dependencias.
 
@@ -35,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import superficie as sup
 from .crtm05 import to_crtm05
 
 VERSION = 1
@@ -44,6 +50,7 @@ VENTANA_HORAS_INCENDIO = 48
 VENTANA_DIAS_DEFORESTACION = 30
 VISTOS_DIAS = 120  # más que la ventana de GFW (45 días) y que la del mapa de incendios
 MAX_PUNTOS = 200  # posiciones distintas guardadas por requerimiento (para el mapa y la agrupación)
+MAX_PIXELES = 20000  # píxeles guardados por requerimiento de deforestación (para su superficie)
 ARCHIVO = "requerimientos.json"
 ARCHIVO_VISTOS = "vistos.json"
 PREFIJO = {"incendio": "F", "deforestacion": "D"}
@@ -142,6 +149,7 @@ def detections(data: dict[str, Any], areas: dict[str, str]) -> list[dict[str, An
     if not puntos and isinstance(de.get("filas"), dict):
         puntos = decode_rows(de.get("filas"))
     zonas = {z.get("id"): z for z in de.get("zonas") or [] if isinstance(z, dict)}
+    pixel_m = de.get("pixel_m") if isinstance(de.get("pixel_m"), dict) else None
     for p in puntos:
         if not isinstance(p, dict) or p.get("area") not in areas:
             continue
@@ -156,6 +164,7 @@ def detections(data: dict[str, Any], areas: dict[str, str]) -> list[dict[str, An
             "lat": lat, "lon": lon, "cuando": when, "area": p["area"],
             "fuente": src, "conf": p.get("conf"), "frp": None,
             "fuego": bool(p.get("fuego")) or None, "asp": zona.get("asp"),
+            "metros": sup.metros_del_punto(lat, lon, p.get("fuente"), pixel_m),
         })
     out.sort(key=lambda d: (d["cuando"], d["clave"]))
     return out
@@ -222,11 +231,74 @@ def _add(req: dict[str, Any], d: dict[str, Any]) -> None:
     if pts:
         req["lat"] = round(sum(q[0] for q in pts) / len(pts), 5)
         req["lon"] = round(sum(q[1] for q in pts) / len(pts), 5)
+    if d["tipo"] == "deforestacion":
+        _add_pixel(req, d["lat"], d["lon"], d.get("metros"))
     try:
         e, n = to_crtm05(req["lat"], req["lon"])
         req["crtm05"] = [round(e), round(n)]
     except Exception:  # noqa: BLE001 - la coordenada CRTM05 es solo referencia
         req["crtm05"] = None
+
+
+# ------------------------------------------------------------------- superficie
+def _add_pixel(req: dict[str, Any], lat: float, lon: float, metros: int | None) -> None:
+    """Suma el píxel de una detección de deforestación a req["pixeles"] (sin repetir)."""
+    if metros not in sup.GRADOS:
+        req["area_minima"] = True
+        return
+    pix = req.setdefault("pixeles", {})
+    # Índice temporal para no buscar en las listas (se quita antes de guardar: _drop_index).
+    seen = req.get("_pixset")
+    if seen is None:
+        seen = {(k, int(ij[0]), int(ij[1])) for k, lista in pix.items() for ij in lista or [] if len(ij) >= 2}
+        req["_pixset"] = seen
+    i, j = sup.pixel(lat, lon, metros)
+    key = (str(metros), i, j)
+    if key in seen:
+        return
+    if len(seen) >= MAX_PIXELES:
+        req["area_minima"] = True
+        return
+    seen.add(key)
+    pix.setdefault(str(metros), []).append([i, j])
+
+
+def _backfill_pixels(req: dict[str, Any]) -> bool:
+    """Requerimiento de deforestación anterior al cálculo de superficie: píxeles desde sus puntos.
+
+    La cuadrícula de cada punto se reconoce por su coordenada (superficie.inferir_metros). Si el
+    requerimiento contó más detecciones que puntos guardados, la superficie queda como mínima.
+    Devuelve True si cambió algo.
+    """
+    if req.get("tipo") != "deforestacion" or isinstance(req.get("pixeles"), dict):
+        return False
+    req["pixeles"] = {}
+    pts = [q for q in req.get("puntos") or [] if isinstance(q, (list, tuple)) and len(q) >= 2]
+    for q in pts:
+        lat, lon = _num(q[0]), _num(q[1])
+        if lat is None or lon is None:
+            req["area_minima"] = True
+            continue
+        _add_pixel(req, lat, lon, sup.inferir_metros(lat, lon))
+    if int(req.get("n") or 0) > len(pts):
+        req["area_minima"] = True
+    return True
+
+
+def _set_area(req: dict[str, Any]) -> None:
+    pix = req.get("pixeles") or {}
+    cells = []
+    for key, lista in pix.items():
+        try:
+            m = int(key)
+        except (TypeError, ValueError):
+            continue
+        for ij in lista or []:
+            if isinstance(ij, (list, tuple)) and len(ij) >= 2:
+                cells.append((m, int(ij[0]), int(ij[1])))
+    for key in list(pix):
+        pix[key] = sorted(pix[key])
+    req["area_ha"] = round(sup.superficie(cells)["ha"], 4)
 
 
 def update(
@@ -245,6 +317,9 @@ def update(
     seen = dict((vistos or {}).get("claves") or {}) if isinstance(vistos, dict) else {}
     state.setdefault("version", VERSION)
     reqs: list[dict[str, Any]] = [r for r in state.get("requerimientos") or [] if isinstance(r, dict) and r.get("id")]
+    # Antes de sumar detecciones: los requerimientos de deforestación sin píxeles (anteriores al
+    # cálculo de superficie) los toman de sus puntos.
+    rellenados = {r["id"] for r in reqs if _backfill_pixels(r)}
     areas = priority_areas(data)
     names = dict(state.get("areas") or {})
     names.update(areas)
@@ -282,6 +357,10 @@ def update(
         tocados.add(req["id"])
         seen[d["clave"]] = req["id"]
         count += 1
+    for req in reqs:
+        if req.get("tipo") == "deforestacion" and (req["id"] in rellenados or req["id"] in tocados or "area_ha" not in req):
+            _set_area(req)
+        req.pop("_pixset", None)  # índice temporal de _add_pixel
     limit = now - timedelta(days=VISTOS_DIAS)
     seen = {k: v for k, v in seen.items() if (_clave_fecha(k) or now) >= limit}
     state["requerimientos"] = reqs

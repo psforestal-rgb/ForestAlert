@@ -130,6 +130,8 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     de = expand_payload(data)["deforestacion"]
     assert [z["area"] for z in de["zonas"]] == ["pais", "zona"]  # más reciente primero
     assert de["puntos"][0]["fecha"] == "2026-11-25"
+    # Tamaño del píxel de cada fuente, para la superficie en hectáreas (site/superficie.js).
+    assert de["pixel_m"] == {"Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)": 10}
     assert data["fuentes"]["firms"]["estado"] == "ok"
     assert data["fuentes"]["gfw"]["estado"] == "error" and data["fuentes"]["gfw"]["errores"] == ["GFW x: HTTP 503"]
     assert data["fuentes"]["riesgo"]["estado"] == "desactivada" and data["riesgo"] is None

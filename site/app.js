@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v14'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v15'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -189,6 +189,7 @@
     vrTipo: 'todos', // pestaña Verificar: 'todos', 'incendio' o 'deforestacion'
   };
   const M = window.ForestAlertMapa; // site/mapa.js
+  const SUP = window.ForestAlertSuperficie; // site/superficie.js
   const storedPrefs = storage.get(PREFS_KEY);
   const prefs = Object.assign({}, defaultPrefs, storedPrefs || {});
   prefs.capas = Object.assign({}, defaultPrefs.capas, prefs.capas || {});
@@ -1104,8 +1105,31 @@
   }
 
   // ---------------------------------------------------------- deforestación
-  function zonaPopup(z, nShown) {
-    return `${prioFlag(z.area)}<h4>🌳 Zona: ${nShown !== undefined && nShown !== z.n ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
+  // Superficie aproximada en hectáreas (site/superficie.js) de una lista de píxeles de deforestación.
+  const defoPixelM = () => (DATA && DATA.deforestacion && DATA.deforestacion.pixel_m) || null;
+  function defoArea(pts) {
+    return SUP.superficieDePuntos(pts || [], defoPixelM());
+  }
+  // Píxeles de cada zona (todos, sin filtros), para la superficie de la zona entera.
+  let defoByZoneData = null;
+  let defoByZone = {};
+  function zoneAllPts(zid) {
+    if (defoByZoneData !== DATA) {
+      defoByZoneData = DATA;
+      defoByZone = {};
+      for (const p of (DATA && DATA.deforestacion ? DATA.deforestacion.puntos : [])) (defoByZone[p.zona] || (defoByZone[p.zona] = [])).push(p);
+    }
+    return defoByZone[zid] || [];
+  }
+  const haShort = (res) => SUP.corto(res);
+  const haSuffix = (res) => { const t = SUP.corto(res); return t ? ` · ${t}` : ''; };
+  // area: superficie de los píxeles que se cuentan en nShown (o de toda la zona si no se da).
+  function zonaPopup(z, nShown, area) {
+    const res = area || defoArea(zoneAllPts(z.id));
+    const sup = SUP.texto(res);
+    const partial = nShown !== undefined && nShown !== z.n;
+    return `${prioFlag(z.area)}<h4>🌳 Zona: ${partial ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
+      ${sup ? `<p>Superficie aproximada${partial ? ' de los mostrados' : ''}: <b>${esc(sup)}</b></p>` : ''}
       <p>${levelBadge(z.area)} ${esc(areaName(z.area))}</p>
       <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
       <p>${esc((z.fuentes || []).join(', '))}</p>
@@ -1116,7 +1140,7 @@
       <p class="links"><a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="https://www.globalforestwatch.org/map/" target="_blank" rel="noopener">Mapa GFW</a>
       ${navButtons('z:' + z.id)}</p>
-      <p class="hint">Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.</p>
+      <p class="hint">${sup ? esc(SUP.nota(res)) : 'Cada píxel mide ~10-30 m: el número de píxeles orienta sobre el tamaño, no es una superficie exacta.'}</p>
       ${z.fuego ? '<p class="hint">Un foco de calor cercano no prueba que el fuego causara la alerta (puede ser una quema vecina), y su ausencia no la descarta (nubes, humo o un fuego que el satélite no vio).</p>' : ''}`;
   }
   // Tamaño de los cuadros de cada píxel de deforestación según el zoom (solo se dibujan píxel a
@@ -1139,6 +1163,7 @@
   let defoMode = null;
   let defoShownPts = []; // píxeles que pasan los filtros
   let defoShownZones = {}; // id de zona -> píxeles que pasan los filtros
+  let defoShownByZone = {}; // id de zona -> lista de esos píxeles (para su superficie)
   function applyDefoZoom() {
     if (defoModeFor(map.getZoom()) !== defoMode) { drawDefo(); return; }
     if (defoMode !== 'pixel' || !defoDots.length) return;
@@ -1151,15 +1176,18 @@
     const de = DATA ? DATA.deforestacion : null;
     const shown = {};
     const pts = [];
+    const byZone = {};
     if (de) {
       for (const p of de.puntos) {
         if (!defoPass(p)) continue;
         pts.push(p);
         shown[p.zona] = (shown[p.zona] || 0) + 1;
+        (byZone[p.zona] || (byZone[p.zona] = [])).push(p);
       }
     }
     defoShownPts = pts;
     defoShownZones = shown;
+    defoShownByZone = byZone;
     drawDefo();
     $('#n-deforestacion').textContent = de ? String(Object.keys(shown).length) : '';
     renderDefoList(shown, pts.length);
@@ -1178,7 +1206,7 @@
         defoDots.push(addPointAlert(groups.deforestacion, [z.lat, z.lon], {
           radius: defoZoneRadius(nPix), color: z.fuego ? PRIOR_FIRE_COLOR : DEFO_EDGE, weight: z.fuego ? 2.5 : 1.5,
           fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
-        }, () => zonaPopup(z, nPix), 'square'));
+        }, () => zonaPopup(z, nPix, defoArea(defoShownByZone[z.id])), 'square'));
       }
       // Píxeles sin zona conocida (no debería pasar): se dibujan solos para no perderlos.
       for (const p of defoShownPts) if (!zonaById[p.zona]) defoDots.push(drawDefoPixel(p, defoDotStyle(map.getZoom())));
@@ -1198,10 +1226,11 @@
       return `${prioFlag(p.area)}<h4>🌳 Alerta de deforestación</h4>
         <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
         <p>${esc(p.fuente)}</p>
+        ${SUP.textoPixel(p, defoPixelM()) ? `<p>Superficie del píxel: ${esc(SUP.textoPixel(p, defoPixelM()))}</p>` : ''}
         ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
         <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
         <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
-        ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
+        ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}${esc(haSuffix(defoArea(zoneAllPts(z.id))))}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
         <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
         ${navButtonsFor({
           kind: 'defo', lat: p.lat, lon: p.lon, when: p.fecha, productos: [],
@@ -1229,7 +1258,8 @@
     else zonas.sort((a, b) => last(b) - last(a));
     const cf = de.cruce_fuego;
     const nFire = zonas.filter((z) => z.fuego).length;
-    summary.textContent = `${cnt(zonas.length, 'zona', 'zonas')}, ${cnt(nPoints, 'píxel', 'píxeles')} con los filtros actuales` +
+    const totalHa = haShort(defoArea(defoShownPts));
+    summary.textContent = `${cnt(zonas.length, 'zona', 'zonas')}, ${cnt(nPoints, 'píxel', 'píxeles')}${totalHa ? ` (${totalHa})` : ''} con los filtros actuales` +
       ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')})${de.truncado ? ' · lista recortada' : ''}.` +
       (cf && cf.activo ? ` ${cnt(nFire, 'zona', 'zonas')} con focos de calor previos cerca` +
         (cf.historial_desde ? ` (focos guardados desde el ${fmtDay(cf.historial_desde)})` : '') + '.' : '');
@@ -1240,7 +1270,8 @@
     for (const z of zonas) {
       const li = document.createElement('li');
       li.className = cardClass(z.area);
-      li.innerHTML = `${prioFlag(z.area)}<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}</h3>
+      const zArea = defoArea(defoShownByZone[z.id]);
+      li.innerHTML = `${prioFlag(z.area)}<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}${esc(haSuffix(zArea))}</h3>
         <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
         <p>${esc(z.asp || areaName(z.area))}</p>
         ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
@@ -1249,7 +1280,7 @@
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
           <a href="${gmaps(z.lat, z.lon)}" target="_blank" rel="noopener">Google Maps</a>
           ${navButtons('z:' + z.id)}</div>`;
-      li.querySelector('[data-go]').addEventListener('click', () => flyTo(z.lat, z.lon, zonaPopup(z, shown[z.id])));
+      li.querySelector('[data-go]').addEventListener('click', () => flyTo(z.lat, z.lon, zonaPopup(z, shown[z.id], zArea)));
       bindNav(li);
       frag.appendChild(li);
     }
@@ -1597,15 +1628,21 @@
       });
     }
     const defoShown = {};
-    for (const p of DATA.deforestacion.puntos) if (levelOn(p.area)) defoShown[p.zona] = (defoShown[p.zona] || 0) + 1;
+    const defoShownPtsByZone = {};
+    for (const p of DATA.deforestacion.puntos) {
+      if (!levelOn(p.area)) continue;
+      defoShown[p.zona] = (defoShown[p.zona] || 0) + 1;
+      (defoShownPtsByZone[p.zona] || (defoShownPtsByZone[p.zona] = [])).push(p);
+    }
     for (const z of DATA.deforestacion.zonas) {
       if (!defoShown[z.id]) continue;
+      const zArea = defoArea(defoShownPtsByZone[z.id]);
       counts.defo += 1;
       activeItems.push({
         type: 'defo', area: z.area, prio: prio(z.area), t: Date.parse((z.ultima || '1970-01-01') + 'T12:00:00Z'), lat: z.lat, lon: z.lon, nav: 'z:' + z.id,
         noNotify: !areaNotifies(z.area, 'gfw'),
-        popup: () => zonaPopup(z, defoShown[z.id]),
-        html: `${prioFlag(z.area)}<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}</h3>
+        popup: () => zonaPopup(z, defoShown[z.id], zArea),
+        html: `${prioFlag(z.area)}<h3><span class="type">🌳</span> ${levelBadge(z.area)} Deforestación: ${cnt(defoShown[z.id], 'píxel', 'píxeles')}${esc(haSuffix(zArea))}</h3>
           <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
           <p>${esc(z.asp || areaName(z.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(z.crtm05))}${areaNotifies(z.area, 'gfw') ? '' : NO_MSG}</p>`,
@@ -1865,7 +1902,7 @@
       const z = zonaById[id];
       return {
         key, kind: 'defo', lat: z.lat, lon: z.lon, when: z.ultima, productos: [],
-        titulo: `Deforestación: ${cnt(z.n, 'píxel', 'píxeles')}`,
+        titulo: `Deforestación: ${cnt(z.n, 'píxel', 'píxeles')}${haSuffix(defoArea(zoneAllPts(z.id)))}`,
         lugar: z.asp || areaName(z.area),
         detalle: `Detección: ${fmtDay(z.primera)}${z.ultima !== z.primera ? ' a ' + fmtDay(z.ultima) : ''} · conf. ${confList(z.conf)}`,
         crtm: z.crtm05 ? crtm(z.crtm05) : '',
@@ -4782,10 +4819,16 @@
     }).join('');
     return `<details class="vr-hist"><summary>Historial (${st.historial.length})</summary><ul class="v-obs">${items}</ul></details>`;
   }
+  // Superficie aproximada de un requerimiento de deforestación (site/superficie.js): « · ≈ 0,22 ha
+  // (6 píxeles de 10 m y 2 de 30 m)»; vacío para incendios o sin píxeles con tamaño conocido.
+  function vrAreaText(r) {
+    const t = SUP.texto(SUP.superficieDeRequerimiento(r));
+    return t ? ` · ${t}` : '';
+  }
   function vrPopupHtml(r) {
     const st = RQ.currentState(vrDoc(), r.id);
     return `${prioFlag(r.area)}<h4>${VR_ICON[r.tipo] || ''} ${esc(r.id)} ${vrBadge(st, false)}</h4>
-      <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}</p>
+      <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}${esc(vrAreaText(r))}</p>
       <p>${esc(vrPeriod(r))}</p>
       ${r.asp ? `<p>${esc(r.asp)}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(r.crtm05))}</p>
@@ -4900,7 +4943,7 @@
       const last = st.historial.length ? `<p class="muted">Última verificación: ${esc(fmtDayY(st.fecha))}${st.responsable ? ' · ' + esc(st.responsable) : ''}</p>` : '';
       li.innerHTML = `<h3>${VR_ICON[r.tipo] || ''} ${esc(r.id)} ${vrBadge(st, q)}</h3>
         ${vrFlags(r, st, nueva)}
-        <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}${r.tipo === 'incendio' && r.frp_max != null ? ` · FRP máx. ${esc(num(r.frp_max))} MW` : ''}${r.fuego ? ' · con foco de calor previo cerca' : ''}</p>
+        <p>${esc(RQ.TIPOS[r.tipo])}: ${cnt(r.n, r.tipo === 'incendio' ? 'detección' : 'píxel', r.tipo === 'incendio' ? 'detecciones' : 'píxeles')}${esc(vrAreaText(r))}${r.tipo === 'incendio' && r.frp_max != null ? ` · FRP máx. ${esc(num(r.frp_max))} MW` : ''}${r.fuego ? ' · con foco de calor previo cerca' : ''}</p>
         <p>${esc(vrPeriod(r))}</p>
         <p class="muted">${esc(r.asp || areaName(r.area))}</p>
         <p class="muted">CRTM05 ${esc(crtm(r.crtm05))}</p>
@@ -4931,7 +4974,7 @@
       .map((x) => `<option value="${esc(x.id)}"${st.duplicado_de === x.id ? ' selected' : ''}>${esc(x.id)} · ${esc(vrPeriod(x))}</option>`).join('');
     const metodos = RQ.METODOS.map((m) => `<label class="v-choice"><input type="checkbox" name="vr-metodo" value="${m.id}"${st.metodo.includes(m.id) ? ' checked' : ''}> ${esc(m.label)}</label>`).join('');
     const who = st.responsable || storage.get(VR_WHO_KEY) || VR.login || '';
-    return `<p class="muted">${esc(RQ.TIPOS[tipo])}: ${cnt(r.n, tipo === 'incendio' ? 'detección' : 'píxel', tipo === 'incendio' ? 'detecciones' : 'píxeles')} · ${esc(vrPeriod(r))}${r.asp ? '<br>' + esc(r.asp) : ''}</p>
+    return `<p class="muted">${esc(RQ.TIPOS[tipo])}: ${cnt(r.n, tipo === 'incendio' ? 'detección' : 'píxel', tipo === 'incendio' ? 'detecciones' : 'píxeles')}${esc(vrAreaText(r))} · ${esc(vrPeriod(r))}${r.asp ? '<br>' + esc(r.asp) : ''}</p>
       <fieldset class="v-evid"><legend>Estado</legend>${radios}</fieldset>
       <label class="v-field">Resultado<select id="vr-resultado">${results}</select></label>
       <label class="v-field" id="vr-dup-row"${st.resultado === 'duplicado' ? '' : ' hidden'}>Alerta principal (de la que es duplicado)

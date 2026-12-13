@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import __version__
 from . import ajustes as ajustes_mod
+from . import superficie
 from .crtm05 import to_crtm05
 from .cruce import annotate_deforestation
 from .exports import write_downloads
@@ -35,6 +36,7 @@ from .geo import Area, polygons_from_geojson
 from .grouping import cluster_events
 from .models import Event
 from .protected import feature_label
+from .sources.gfw import DATASET_LABELS
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import App
@@ -372,6 +374,10 @@ class DashboardBuilder:
             "zonas": zonas,
             "puntos": points,
             "truncado": truncated,
+            # Metros del píxel de cada fuente (su «fuente» en los puntos), para la superficie
+            # aproximada en hectáreas que calcula la página (site/superficie.js).
+            "pixel_m": superficie.pixel_m_de_datasets(
+                [d.get("id") for d in getattr(gfw, "datasets", None) or [] if isinstance(d, dict)], DATASET_LABELS),
         }
         out["cruce_fuego"] = self._fire_crossing(out)
         return out
