@@ -5,7 +5,8 @@
  * - Deforestación: un cuadro por zona al alejar y uno por píxel al acercar, y el tamaño del de zona.
  * - Nombre del producto MODIS según la fecha (Terra dejó de dar datos el 1-12-2026).
  * - Orden de la lista Activas y su resumen.
- * - Valores de inicio de las preferencias guardadas en el teléfono. */
+ * - Valores de inicio de las preferencias guardadas en el teléfono.
+ * - Recuadro del área prioritaria (vista inicial y botón para volver a ella). */
 (function (root) {
   'use strict';
 
@@ -174,10 +175,33 @@
     return new Date(b - (days - 1) * 86400000).toISOString().slice(0, 10);
   }
 
+  // Recuadro del área prioritaria para la vista inicial del mapa y el botón «Ir al área
+  // prioritaria». areas: la lista DATA.areas ({prioridad, bbox: [oeste, sur, este, norte]}). Toma las
+  // áreas de mayor prioridad (número más bajo; sin número cuenta como 99) que tengan un recuadro
+  // válido y devuelve el recuadro que las cubre a todas, [oeste, sur, este, norte], o null si
+  // ninguna lo tiene (entonces la página usa la vista general).
+  function validBbox(b) {
+    if (!Array.isArray(b) || b.length !== 4) return false;
+    const [w, s, e, n] = b;
+    return [w, s, e, n].every(Number.isFinite) && w < e && s < n
+      && w >= -180 && e <= 180 && s >= -90 && n <= 90;
+  }
+  function priorityBounds(areas) {
+    const prioOf = (a) => (Number.isFinite(a.prioridad) ? a.prioridad : 99);
+    const withBox = (areas || []).filter((a) => a && validBbox(a.bbox));
+    if (!withBox.length) return null;
+    const top = Math.min(...withBox.map(prioOf));
+    const sel = withBox.filter((a) => prioOf(a) === top);
+    return [
+      Math.min(...sel.map((a) => a.bbox[0])), Math.min(...sel.map((a) => a.bbox[1])),
+      Math.max(...sel.map((a) => a.bbox[2])), Math.max(...sel.map((a) => a.bbox[3])),
+    ];
+  }
+
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
     compareActive, SORTS, sheetSummary, applyStartPrefs, sourcesSummary,
-    latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass,
+    latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass, priorityBounds,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertMapa = api;

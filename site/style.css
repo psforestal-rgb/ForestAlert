@@ -399,6 +399,8 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   border: 0; background: #fff; color: #1d2420; cursor: pointer; padding: 0;
 }
 .locate-btn.is-busy { opacity: .55; }
+.locate-btn svg { width: 18px; height: 18px; }
+.prio-zoom-btn { color: #b71c1c; }
 .locate-control { margin-top: 8px !important; }
 
 @media (max-width: 860px) {
@@ -495,11 +497,17 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .leaflet-top { top: calc(var(--chrome-top, 64px) + 8px) !important; }
   .leaflet-bottom { bottom: var(--sheet-offset, 138px) !important; }
   .leaflet-left { left: max(0px, env(safe-area-inset-left)); }
+  /* Botones de navegación del mapa (zoom, área prioritaria, ubicación, capas): 36 px. Antes 44 px;
+     tapaban mucho mapa. 36 px sigue por encima del mínimo de 24 px de WCAG 2.2 (2.5.8). */
   .leaflet-container .leaflet-control-zoom a,
   .leaflet-touch .leaflet-control-zoom a,
   .locate-btn {
-    width: 44px !important; height: 44px !important; line-height: 44px !important; font-size: 22px;
+    width: 36px !important; height: 36px !important; line-height: 36px !important; font-size: 20px;
   }
+  .locate-btn svg { width: 20px; height: 20px; }
+  .leaflet-touch .leaflet-bar { border-width: 1px; }
+  .leaflet-top .leaflet-control { margin-top: 8px; }
+  .leaflet-left .leaflet-control { margin-left: 8px; }
   /* Con la ficha de un punto abierta, el recuadro del área prioritaria tapaba el punto elegido. */
   body.detail-open .prio-box { display: none !important; }
   .prio-box { max-width: min(72vw, 300px); }
