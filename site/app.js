@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v7'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v8'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -2843,10 +2843,25 @@
     const btn = $('#more-btn');
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
+  // Los botones de estado por fuente viven en la cabecera de la computadora. En el teléfono la
+  // hoja muestra un solo botón (#src-btn) con el estado conjunto: siete botones redondos ocupaban
+  // tres filas y la hoja cerrada tapaba un cuarto de la pantalla.
   function placeChips() {
     const chips = $('#chips');
-    const anchor = isPhone() ? $('#sheet-chips') : $('#chips-anchor');
+    const anchor = $('#chips-anchor');
     if (chips && anchor && chips.parentElement !== anchor) anchor.appendChild(chips);
+  }
+  const SOURCE_ORDER = ['firms', 'goes', 'sentinel3', 'glm', 'imerg', 'gfw', 'riesgo'];
+  function renderSourceButton() {
+    const btn = $('#src-btn');
+    const badge = $('#src-badge');
+    if (!btn || !badge) return;
+    const sum = M.sourcesSummary(DATA && DATA.fuentes, SOURCE_ORDER, SOURCE_NAMES, STATUS_ES);
+    btn.className = 'src-btn ' + sum.estado;
+    // Un número en el distintivo cuando hay fuentes con problemas: el color solo no basta.
+    badge.textContent = sum.problemas ? String(sum.problemas) : '';
+    btn.title = sum.texto;
+    btn.setAttribute('aria-label', sum.texto + ' Ver el detalle.');
   }
   let toastTimer = 0;
   function toast(msg) {
@@ -2870,7 +2885,7 @@
     if (!grab) return;
     grab.addEventListener('pointerdown', (e) => {
       if (!isPhone() || e.button > 0) return;
-      if (e.target.closest('.chip')) return;
+      if (e.target.closest('.chip, .src-btn')) return;
       drag = { id: e.pointerId, y: e.clientY, h: $('#panel').offsetHeight };
       dragMoved = false;
       $('#panel').classList.remove('sheet-anim');
@@ -2905,9 +2920,19 @@
     grab.addEventListener('pointercancel', endDrag);
     grab.addEventListener('click', (e) => {
       if (dragMoved) { dragMoved = false; return; }
-      if (!isPhone() || e.target.closest('.chip')) return;
+      if (!isPhone() || e.target.closest('.chip, .src-btn')) return;
       setSheet(sheetSnap === 'collapsed' ? 'half' : 'collapsed');
     });
+    const srcBtn = $('#src-btn');
+    if (srcBtn) {
+      // Lleva al estado detallado de cada fuente (pestaña Mapa), como los botones de la computadora.
+      srcBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectTab('mapa', { expand: true });
+        const list = $('#status-list');
+        if (list) requestAnimationFrame(() => list.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      });
+    }
     $('#detail-back').addEventListener('click', closeDetail);
     map.on('click', () => {
       if (isPhone() && !$('#detail').hidden) closeDetail();
@@ -3179,7 +3204,8 @@
     const st = DATA.fuentes || {};
     const list = $('#status-list');
     list.innerHTML = '';
-    for (const key of ['firms', 'goes', 'sentinel3', 'glm', 'imerg', 'gfw', 'riesgo']) {
+    renderSourceButton();
+    for (const key of SOURCE_ORDER) {
       const s = st[key];
       if (!s) continue;
       const chip = document.createElement('button');
