@@ -93,9 +93,45 @@
     return prefs;
   }
 
+  // Estado conjunto de las fuentes para el botón único de la hoja del teléfono. Antes había un
+  // botón redondo por fuente; con siete fuentes ocupaban tres filas y la hoja cerrada tapaba un
+  // cuarto de la pantalla. fuentes: el objeto DATA.fuentes ({clave: {estado}}); orden: las
+  // claves en el orden en que se muestran; nombres: {clave: nombre legible}; estados: {estado:
+  // texto}. Devuelve {estado, problemas, activas, total, texto}: «estado» es el peor estado entre
+  // las fuentes (error > sin datos recientes > pronóstico anterior > correcto > sin comprobar >
+  // desactivada), «problemas» cuántas fuentes tienen error o retraso y «texto» la descripción
+  // completa para lectores de pantalla.
+  const SOURCE_RANK = { error: 5, atrasado: 4, antiguo: 3, ok: 2, desconocido: 1, desactivada: 0 };
+  function sourcesSummary(fuentes, orden, nombres, estados) {
+    const f = fuentes || {};
+    const keys = (orden || Object.keys(f)).filter((k) => f[k]);
+    let worst = null;
+    let problemas = 0;
+    let activas = 0;
+    const partes = [];
+    for (const k of keys) {
+      const est = f[k].estado in SOURCE_RANK ? f[k].estado : 'desconocido';
+      if (worst === null || SOURCE_RANK[est] > SOURCE_RANK[worst]) worst = est;
+      if (est === 'error' || est === 'atrasado' || est === 'antiguo') problemas += 1;
+      if (est !== 'desactivada') activas += 1;
+      const nombre = (nombres && nombres[k]) || k;
+      partes.push(`${nombre}: ${(estados && estados[est]) || est}`);
+    }
+    if (worst === null) {
+      return { estado: 'desconocido', problemas: 0, activas: 0, total: 0, texto: 'Estado de las fuentes: sin datos.' };
+    }
+    const cabeza = problemas
+      ? `${problemas} ${problemas === 1 ? 'fuente con problemas' : 'fuentes con problemas'}`
+      : (activas ? 'fuentes al día' : 'todas las fuentes desactivadas');
+    return {
+      estado: worst, problemas, activas, total: keys.length,
+      texto: `Estado de las fuentes: ${cabeza}. ${partes.join('; ')}.`,
+    };
+  }
+
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
-    compareActive, SORTS, sheetSummary, applyStartPrefs,
+    compareActive, SORTS, sheetSummary, applyStartPrefs, sourcesSummary,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertMapa = api;

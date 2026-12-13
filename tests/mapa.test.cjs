@@ -152,3 +152,38 @@ test('texto de aviso (--chip-warn) y secundario legibles en tema claro y oscuro'
     }
   }
 });
+
+test('estado conjunto de las fuentes: el peor estado y cuántas tienen problemas', () => {
+  const nombres = { firms: 'Incendios (FIRMS)', goes: 'Incendios (GOES-19)', imerg: 'Lluvia (NASA IMERG)', riesgo: 'Riesgo' };
+  const estados = { ok: 'correcto', atrasado: 'sin datos recientes', error: 'error', desactivada: 'desactivada', antiguo: 'pronóstico anterior', desconocido: 'sin comprobar' };
+  const orden = ['firms', 'goes', 'sentinel3', 'imerg', 'riesgo'];
+  // Todo bien, con fuentes desactivadas: verde, sin número.
+  let s = M.sourcesSummary({ firms: { estado: 'ok' }, goes: { estado: 'ok' }, imerg: { estado: 'desactivada' } }, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'ok');
+  assert.strictEqual(s.problemas, 0);
+  assert.strictEqual(s.activas, 2);
+  assert.strictEqual(s.total, 2 + 1);
+  assert.match(s.texto, /^Estado de las fuentes: fuentes al día\. Incendios \(FIRMS\): correcto; Incendios \(GOES-19\): correcto; Lluvia \(NASA IMERG\): desactivada\.$/);
+  // Un retraso y un error: manda el error y cuenta los dos.
+  s = M.sourcesSummary({ firms: { estado: 'atrasado' }, goes: { estado: 'ok' }, riesgo: { estado: 'error' } }, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'error');
+  assert.strictEqual(s.problemas, 2);
+  assert.match(s.texto, /2 fuentes con problemas/);
+  // Solo un retraso: ámbar.
+  s = M.sourcesSummary({ firms: { estado: 'ok' }, riesgo: { estado: 'antiguo' } }, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'antiguo');
+  assert.match(s.texto, /1 fuente con problemas/);
+  // Un estado desconocido no gana a uno correcto; uno no previsto cuenta como sin comprobar.
+  s = M.sourcesSummary({ firms: { estado: 'ok' }, goes: { estado: 'raro' } }, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'ok');
+  assert.match(s.texto, /Incendios \(GOES-19\): sin comprobar/);
+  // Todas desactivadas, y sin datos.
+  s = M.sourcesSummary({ imerg: { estado: 'desactivada' } }, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'desactivada');
+  assert.match(s.texto, /todas las fuentes desactivadas/);
+  s = M.sourcesSummary(null, orden, nombres, estados);
+  assert.strictEqual(s.estado, 'desconocido');
+  assert.strictEqual(s.total, 0);
+  // Sin orden, se usan las claves del objeto.
+  assert.strictEqual(M.sourcesSummary({ gfw: { estado: 'ok' } }).total, 1);
+});

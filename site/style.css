@@ -271,6 +271,22 @@ pre { white-space: pre-wrap; }
   width: 40px; height: 5px; border-radius: 99px; background: var(--border); margin: 6px auto 6px;
 }
 .sheet-peek { display: flex; align-items: center; gap: 6px; }
+/* Teléfono: un solo botón con el estado conjunto de las fuentes (el detalle está en Mapa). */
+.src-btn {
+  position: relative; flex: 0 0 44px; width: 44px; height: 44px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: 50%; background: var(--panel); color: var(--text); cursor: pointer;
+}
+.src-ico { font-size: 18px; line-height: 1; }
+.src-badge {
+  position: absolute; top: 4px; right: 4px; min-width: 9px; height: 9px; border-radius: 99px;
+  background: var(--chip-off); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center;
+}
+.src-badge:not(:empty) { top: -2px; right: -2px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 4px; border: 2px solid var(--panel); box-sizing: content-box; }
+.src-btn.ok .src-badge { background: var(--chip-ok); }
+/* Texto del número: blanco sobre el ámbar claro (5,4:1) y oscuro sobre el ámbar del tema oscuro. */
+.src-btn.antiguo .src-badge, .src-btn.atrasado .src-badge { background: var(--chip-warn); color: var(--panel); }
+.src-btn.error .src-badge { background: var(--chip-err); color: #fff; }
 .chips-anchor { display: flex; min-width: 0; }
 .sheet-summary {
   flex: 1 1 auto; min-width: 0; min-height: 44px;
@@ -361,7 +377,7 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
 .locate-control { margin-top: 8px !important; }
 
 @media (max-width: 860px) {
-  :root { --sheet-offset: 158px; --chrome-top: 64px; --topbar-h: 56px; --nav-h: 62px; }
+  :root { --sheet-offset: 138px; --chrome-top: 64px; --topbar-h: 56px; --nav-h: 62px; }
   body { font-size: 16px; }
   .topbar {
     position: fixed; top: 0; left: 0; right: 0; z-index: 1400;
@@ -395,7 +411,7 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .panel {
     position: fixed; z-index: 1450; left: 0; right: 0; width: auto; max-width: none;
     bottom: calc(62px + env(safe-area-inset-bottom));
-    height: 96px;
+    height: 76px; /* hoja cerrada: asa y una fila (el JS la mide al cargar) */
     border-left: 0; border-radius: 18px 18px 0 0;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, .18);
     padding-left: env(safe-area-inset-left);
@@ -447,12 +463,12 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   .legend {
     max-width: min(260px, calc(100vw - 24px)); overflow: auto; font-size: 14px;
     /* Nunca más alta que la franja visible del mapa: el título queda a la vista para cerrarla. */
-    max-height: min(42vh, calc(100vh - var(--chrome-top, 64px) - var(--sheet-offset, 158px) - 24px));
-    max-height: min(42vh, calc(100dvh - var(--chrome-top, 64px) - var(--sheet-offset, 158px) - 24px));
+    max-height: min(42vh, calc(100vh - var(--chrome-top, 64px) - var(--sheet-offset, 138px) - 24px));
+    max-height: min(42vh, calc(100dvh - var(--chrome-top, 64px) - var(--sheet-offset, 138px) - 24px));
   }
   .legend summary { min-height: 44px; display: flex; align-items: center; position: sticky; top: -6px; background: var(--panel); z-index: 1; }
   .leaflet-top { top: calc(var(--chrome-top, 64px) + 8px) !important; }
-  .leaflet-bottom { bottom: var(--sheet-offset, 158px) !important; }
+  .leaflet-bottom { bottom: var(--sheet-offset, 138px) !important; }
   .leaflet-left { left: max(0px, env(safe-area-inset-left)); }
   .leaflet-container .leaflet-control-zoom a,
   .leaflet-touch .leaflet-control-zoom a,

@@ -222,7 +222,11 @@ Cada ejecución del workflow publica una página en GitHub Pages
   de 3 h. Las preferencias del mapa se recuerdan en el navegador.
 
 En el teléfono el mapa ocupa toda la pantalla. Una hoja en la parte inferior empieza
-recogida («14 alertas») y se arrastra para ver las listas. La barra de abajo lleva a
+recogida, en una sola fila («🔥 3 focos · 🌳 12 zonas») con un botón 📡 que resume el
+estado de todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número
+de fuentes atrasadas o con error, y al tocarlo se abre el detalle de cada una en Mapa (en
+la computadora siguen los botones por fuente en la cabecera). La hoja se arrastra para ver
+las listas. La barra de abajo lleva a
 Alertas, Incendios, Deforestación y Riesgo; Mapa y Ajustes están en el menú. Al tocar
 una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
 La cabecera cabe en una línea («🔥 09:26 · ⚠️ 12:10 · act. hace 5 min»; el texto completo
