@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("archivo", ["requerimientos.test.cjs", "verificar_app.test.cjs"])
+@pytest.mark.parametrize("archivo", ["requerimientos.test.cjs", "verificar_app.test.cjs", "acceso.test.cjs"])
 def test_verificacion_en_js(archivo):
     node = shutil.which("node")
     if node is None:

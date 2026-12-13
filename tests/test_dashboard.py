@@ -115,7 +115,7 @@ def test_run_once_writes_site(tmp_path, monkeypatch):
     data = json.loads((out / "data" / "alertas.json").read_text(encoding="utf-8"))
     assert data["repositorio"] == {"nombre": "dueno/repo", "rama": "rama", "ajustes": "ajustes.yaml",
                                    "workflow": "forestalert.yml",
-                                   "verificaciones": "dueno/repo-verificaciones"}
+                                   "verificaciones": "dueno/repo-verificaciones", "intermediario": None}
     assert data["zona_horaria"] == "America/Costa_Rica"
     inc = data["incendios"]
     assert len(inc["puntos"]) == 3 and len(inc["focos"]) == 2  # f4 fuera de las áreas
@@ -610,3 +610,25 @@ def test_fire_window_published_in_site(tmp_path):
     data = json.loads((tmp_path / "_site" / "data" / "alertas.json").read_text(encoding="utf-8"))
     assert data["incendios"]["dias"] == 2
     assert [p["fecha"] for p in data["incendios"]["puntos"]] == ["2026-12-03T19:00Z"]
+
+
+def test_intermediario_url_solo_https(tmp_path, monkeypatch):
+    """La dirección del intermediario para guardaparques llega a la página solo si es https."""
+    from types import SimpleNamespace
+
+    from forestalert.dashboard import DashboardBuilder
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "dueno/repo")
+    cfg = make_cfg(tmp_path)
+    casos = {
+        "https://forestalert-intermediario.dueno.workers.dev/": "https://forestalert-intermediario.dueno.workers.dev",
+        "https://x.example/api": "https://x.example/api",
+        "http://x.example": None,
+        "javascript:alert(1)": None,
+        "https://x.example/a b": None,
+        "": None,
+    }
+    for url, esperado in casos.items():
+        cfg.raw["intermediario_url"] = url
+        b = DashboardBuilder(SimpleNamespace(cfg=cfg, sources=[]))
+        assert b._repo()["intermediario"] == esperado, url

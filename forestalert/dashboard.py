@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -649,12 +650,18 @@ class DashboardBuilder:
         # Repositorio PRIVADO donde la página guarda las verificaciones del área prioritaria
         # (notas, responsables, fotos). Por omisión «<este repositorio>-verificaciones».
         verif = str(self.cfg.raw.get("verificaciones_repositorio") or "").strip() or f"{repo}-verificaciones"
+        # Intermediario para guardaparques (worker/, Cloudflare Workers): la página lo usa con un
+        # código de acceso cuando no hay token de GitHub. Solo una dirección https sin espacios.
+        inter = str(self.cfg.raw.get("intermediario_url") or "").strip().rstrip("/")
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?", inter):
+            inter = ""
         return {
             "nombre": repo,
             "rama": os.environ.get("GITHUB_REF_NAME") or None,
             "ajustes": aj_path,
             "workflow": os.environ.get("FORESTALERT_WORKFLOW", "forestalert.yml"),
             "verificaciones": verif,
+            "intermediario": inter or None,
         }
 
     def build(self) -> dict[str, Any]:

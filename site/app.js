@@ -29,11 +29,12 @@
 
   const PREFS_KEY = 'forestalert.prefs.v1';
   const TOKEN_KEY = 'forestalert.token.v1';
+  const ACC_KEY = 'forestalert.acceso.v1'; // código de acceso al intermediario (si se pide recordarlo)
   const REFRESH_MS = 10 * 60 * 1000;
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v13'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v14'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -144,6 +145,7 @@
   let riskLevels = []; // [[nombre, umbral], ...] de menor a mayor
   let ajLoadedFrom = null;
   let memoryToken = '';
+  let memoryCode = '';
   let LIVE = null; // datos en vivo (alertas.json); DATA puede ser un día del historial
   // El último alertas.json llegó de la copia guardada: '1' sin red, 'lento' con señal débil.
   let offlineData = '';
@@ -3502,6 +3504,19 @@
     }
     toast(msg);
   }
+  // Lleva a Ajustes para escribir el código de acceso (o, si esta publicación no tiene
+  // intermediario, el token de GitHub).
+  function askForAccess(msg) {
+    if (!interUrl()) { askForToken(msg); return; }
+    selectTab('ajustes', { expand: true });
+    const box = $('#acc-box');
+    if (box && !box.hidden) {
+      box.open = true;
+      const input = $('#acc-code');
+      if (input) input.focus({ preventScroll: false });
+    }
+    toast(msg);
+  }
   async function refreshNow() {
     const btn = $('#refresh-btn');
     if (!btn || btn.disabled) return;
@@ -3526,9 +3541,27 @@
       toast('Datos recargados. Esta publicación no indica su repositorio de GitHub, así que no se puede pedir una ejecución desde aquí.');
       return;
     }
-    if (!getToken()) {
+    if (!getToken() && !getCode()) {
       setRefreshBusy(false);
-      askForToken('Para pedir datos nuevos a GitHub, escriba su token (Actions: Read and write) en «Guardar en GitHub» y marque «Recordar en este navegador».');
+      if (interUrl()) askForAccess('Para pedir datos nuevos escriba su código de acceso en Ajustes («Acceso con código»).');
+      else askForToken('Para pedir datos nuevos a GitHub, escriba su token (Actions: Read and write) en «Guardar en GitHub» y marque «Recordar en este navegador».');
+      return;
+    }
+    if (!getToken()) {
+      // Por el intermediario: pide una ejecución salvo que haya una en curso o reciente.
+      let res;
+      try {
+        res = await inter('/api/actualizar', { method: 'POST' });
+      } catch (e) {
+        setRefreshBusy(false);
+        if (e.status === 401) askForAccess(`No se pudo pedir la ejecución: ${e.message}`);
+        else toast(`No se pudo pedir la ejecución: ${e.message}.`);
+        return;
+      }
+      toast(res && res.pedida ? 'Ejecución pedida. El mapa se actualizará solo en unos minutos.'
+        : res && res.en_curso ? 'Ya hay una actualización en curso: el mapa se actualizará solo en unos minutos.'
+          : 'Alguien pidió una actualización hace menos de 10 minutos: el mapa se actualizará solo.');
+      watchNewData(before);
       return;
     }
     try {
@@ -3680,6 +3713,53 @@
   function getToken() {
     const t = $('#gh-token').value.trim();
     return t || memoryToken || '';
+  }
+  // --- acceso con código (intermediario para guardaparques, worker/ del repositorio). Sin token
+  // de GitHub, la pestaña Verificar, sus fotos y el botón 🔄 van por el intermediario con el
+  // código de acceso de cada persona; el token de GitHub queda guardado solo en el intermediario.
+  // Si hay token escrito en Ajustes, se usa el token (GitHub directo) y no el código.
+  const interUrl = () => {
+    const rp = repo();
+    const u = rp && typeof rp.intermediario === 'string' ? rp.intermediario.trim().replace(/\/+$/, '') : '';
+    return /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~/-]*)?$/.test(u) ? u : '';
+  };
+  function getCode() {
+    if (!interUrl()) return '';
+    const el = $('#acc-code');
+    const c = el ? el.value.trim() : '';
+    return c || memoryCode || '';
+  }
+  // 'token' (GitHub directo), 'codigo' (intermediario) o '' (ninguno de los dos).
+  const accessMode = () => (getToken() ? 'token' : getCode() ? 'codigo' : '');
+  // Llama al intermediario. opts.raw: devuelve la respuesta (para las fotos) en vez del JSON.
+  async function inter(path, opts) {
+    opts = opts || {};
+    const base = interUrl();
+    const code = getCode();
+    if (!base || !code) {
+      const e = new Error('Escriba su código de acceso en Ajustes.');
+      e.status = 401;
+      throw e;
+    }
+    let r;
+    try {
+      r = await fetch(base + path, {
+        method: opts.method || 'GET',
+        body: opts.body,
+        cache: 'no-store',
+        headers: Object.assign({ Authorization: 'Bearer ' + code }, opts.body ? { 'Content-Type': 'application/json' } : {}),
+      });
+    } catch (e) {
+      throw new Error('el intermediario no responde (sin señal, o todavía no está instalado)');
+    }
+    if (r.ok && opts.raw) return r;
+    let data = null;
+    try { data = await r.json(); } catch (e) { /* sin cuerpo JSON */ }
+    if (r.ok) return data;
+    const err = new Error((data && data.error) || (r.status === 401 ? 'Código de acceso no válido o anulado.' : `el intermediario respondió ${r.status}`));
+    err.status = r.status;
+    if (data && data.privado) err.privado = data.privado;
+    throw err;
   }
   async function gh(path, opts) {
     const token = getToken();
@@ -4037,6 +4117,7 @@
     renderFilterControls();
     renderData();
     renderAjustes();
+    accOnData();
   }
   function rerender() {
     renderFires();
@@ -4095,13 +4176,229 @@
       }[err.code] || 'No se pudo obtener la ubicación.');
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   }
+  // ------------------------------------------------ acceso con código (Ajustes)
+  // Caja «Acceso con código» de Ajustes: entrar y salir con el código del intermediario y, con un
+  // código de administrador, la sección Guardaparques (crear y anular códigos). Los códigos los
+  // guarda el intermediario como huellas; aquí se muestran una sola vez, al crearlos.
+  const ACC = { sesion: null, lista: [], anular: '', anularTimer: null, nuevo: '', comprobado: '' };
+  const ACC_AVISO_DIAS = 30; // aviso al administrador antes de que caduque el token del intermediario
+  function accMsg(sel, text, kind) {
+    const m = $(sel);
+    if (!m) return;
+    m.className = 'msg' + (kind ? ' ' + kind : '');
+    m.textContent = text;
+  }
+  function accRememberCode() {
+    const el = $('#acc-code');
+    const c = el ? el.value.trim() : '';
+    memoryCode = c;
+    if ($('#acc-remember').checked && c) storage.set(ACC_KEY, c);
+    else storage.del(ACC_KEY);
+  }
+  // GitHub da la caducidad como «2027-06-01 00:00:00 -0600» (o «... UTC»). -> Date o null.
+  function accParseCaduca(s) {
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*(UTC|[+-]\d{2}:?\d{2})?$/.exec(String(s || '').trim());
+    if (!m) return null;
+    const off = !m[3] || m[3] === 'UTC' ? 'Z' : m[3].replace(/^([+-]\d{2}):?(\d{2})$/, '$1:$2');
+    const d = new Date(`${m[1]}T${m[2]}${off}`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  function accCaducaText(s) {
+    const d = accParseCaduca(s);
+    if (!d) return { text: 'No se sabe cuándo caduca el token de GitHub del intermediario (no tiene fecha o aún no se leyó).', aviso: false };
+    const dias = Math.ceil((d.getTime() - Date.now()) / 86400000);
+    const fecha = fmtDayY(d.toISOString().slice(0, 10));
+    if (dias <= 0) return { text: `⚠️ El token de GitHub del intermediario caducó el ${fecha}: cree otro y actualice el secreto INTERMEDIARIO_GH_TOKEN (README, «Intermediario para guardaparques»).`, aviso: true };
+    const aviso = dias <= ACC_AVISO_DIAS;
+    return {
+      text: `${aviso ? '⚠️ ' : ''}El token de GitHub del intermediario caduca el ${fecha} (${cnt(dias, 'día', 'días')}).`
+        + (aviso ? ' Antes de esa fecha cree otro y actualice el secreto INTERMEDIARIO_GH_TOKEN; si no, todos los códigos dejan de funcionar.' : ''),
+      aviso,
+    };
+  }
+  function accRender() {
+    const box = $('#acc-box');
+    if (!box) return;
+    box.hidden = !interUrl();
+    if (box.hidden) return;
+    const ses = ACC.sesion;
+    const admin = !!(ses && ses.rol === 'admin');
+    $('#acc-exit').hidden = !getCode() && !ses;
+    $('#acc-admin').hidden = !admin;
+    if (ses) {
+      accMsg('#acc-status', `Conectado como ${ses.nombre} (${admin ? 'administrador' : 'guardaparque'}).`
+        + (getToken() ? ' Como hay un token de GitHub escrito en «Guardar en GitHub», la página usa el token.' : ''), 'ok');
+    }
+    if (!admin) return;
+    const cad = accCaducaText(ses.token_caduca);
+    const pc = $('#acc-caduca');
+    pc.textContent = cad.text;
+    pc.className = cad.aviso ? 'error' : 'hint';
+    $('#acc-nuevo').hidden = !ACC.nuevo;
+    accListRender();
+  }
+  function accListRender() {
+    const ul = $('#acc-lista');
+    if (!ul) return;
+    ul.innerHTML = '';
+    if (!ACC.lista.length) {
+      ul.innerHTML = '<li class="muted">Todavía no hay códigos creados.</li>';
+      return;
+    }
+    for (const a of ACC.lista) {
+      const li = document.createElement('li');
+      if (a.revocado) li.className = 'anulado';
+      const rol = a.rol === 'admin' ? 'administrador' : 'guardaparque';
+      const info = document.createElement('span');
+      info.innerHTML = `<b>${esc(a.nombre)}</b> · ${esc(rol)}<br><span class="muted">`
+        + `${a.revocado ? `anulado el ${esc(fmtDayY(String(a.revocado).slice(0, 10)))}` : `creado el ${esc(fmtDayY(String(a.creado || '').slice(0, 10)))}`}`
+        + `${a.creado_por ? ` por ${esc(a.creado_por)}` : ''}</span>`;
+      li.appendChild(info);
+      if (!a.revocado) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn ghost';
+        b.dataset.accAnular = a.id;
+        b.textContent = ACC.anular === a.id ? '¿Anular? Tocar otra vez' : 'Anular';
+        li.appendChild(b);
+      }
+      ul.appendChild(li);
+    }
+  }
+  async function accLoadList() {
+    try {
+      const res = await inter('/api/accesos');
+      ACC.lista = (res && Array.isArray(res.accesos) ? res.accesos : []).slice()
+        .sort((x, y) => (!!x.revocado - !!y.revocado) || String(y.creado || '').localeCompare(String(x.creado || '')));
+      if (ACC.sesion && res && res.token_caduca) ACC.sesion.token_caduca = res.token_caduca;
+      accRender();
+    } catch (e) {
+      accMsg('#acc-admin-msg', `No se pudo leer la lista de códigos: ${e.message}`, 'err');
+    }
+  }
+  // silent: al abrir la página con un código recordado (sin mensajes ni recarga del listado).
+  async function accEnter(silent) {
+    accRememberCode();
+    const code = getCode();
+    ACC.comprobado = code;
+    if (!code) {
+      ACC.sesion = null;
+      accRender();
+      if (!silent) accMsg('#acc-status', 'Escriba el código de acceso.', 'err');
+      return;
+    }
+    if (!silent) accMsg('#acc-status', 'Comprobando el código…');
+    try {
+      ACC.sesion = await inter('/api/sesion');
+      accRender();
+      if (ACC.sesion && ACC.sesion.rol === 'admin') {
+        await accLoadList();
+        const cad = accCaducaText(ACC.sesion.token_caduca);
+        if (cad.aviso) toast(cad.text);
+      }
+    } catch (e) {
+      ACC.sesion = null;
+      accRender();
+      accMsg('#acc-status', e.status === 401 ? 'Código de acceso no válido o anulado.' : `No se pudo comprobar el código: ${e.message}.`, 'err');
+    }
+    if (!silent) vrLoad().then(() => vrFlush(false));
+  }
+  function accExit() {
+    $('#acc-code').value = '';
+    memoryCode = '';
+    storage.del(ACC_KEY);
+    Object.assign(ACC, { sesion: null, lista: [], anular: '', nuevo: '', comprobado: '' });
+    $('#acc-nuevo-cod').textContent = '';
+    accRender();
+    accMsg('#acc-status', 'Salió: el código se borró de este teléfono.', 'ok');
+    vrLoad();
+  }
+  async function accCreate() {
+    const nombre = $('#acc-nombre').value.trim();
+    if (!nombre) { accMsg('#acc-admin-msg', 'Escriba el nombre de la persona.', 'err'); return; }
+    const btn = $('#acc-crear');
+    btn.disabled = true;
+    accMsg('#acc-admin-msg', 'Creando el código…');
+    try {
+      const res = await inter('/api/accesos', { method: 'POST', body: JSON.stringify({ nombre, rol: $('#acc-rol').value }) });
+      ACC.nuevo = String(res.codigo || '');
+      $('#acc-nuevo-cod').textContent = ACC.nuevo;
+      $('#acc-nuevo-nombre').textContent = res.acceso ? res.acceso.nombre : nombre;
+      $('#acc-nombre').value = '';
+      accMsg('#acc-admin-msg', '');
+      await accLoadList();
+    } catch (e) {
+      accMsg('#acc-admin-msg', `No se pudo crear el código: ${e.message}`, 'err');
+    } finally {
+      btn.disabled = false;
+      accRender();
+    }
+  }
+  async function accRevoke(id) {
+    if (ACC.anular !== id) {
+      // Primer toque: pide confirmar con un segundo toque en los 5 s siguientes.
+      ACC.anular = id;
+      clearTimeout(ACC.anularTimer);
+      ACC.anularTimer = setTimeout(() => { ACC.anular = ''; accListRender(); }, 5000);
+      accListRender();
+      return;
+    }
+    ACC.anular = '';
+    clearTimeout(ACC.anularTimer);
+    try {
+      const res = await inter('/api/accesos/' + encodeURIComponent(id), { method: 'DELETE' });
+      accMsg('#acc-admin-msg', `Código de ${res && res.nombre ? res.nombre : 'esa persona'} anulado: deja de servir en menos de un minuto.`, 'ok');
+    } catch (e) {
+      accMsg('#acc-admin-msg', `No se pudo anular: ${e.message}`, 'err');
+    }
+    await accLoadList();
+  }
+  function bindAccesoEvents() {
+    const saved = storage.get(ACC_KEY);
+    if (typeof saved === 'string' && saved) {
+      memoryCode = saved;
+      $('#acc-code').value = saved;
+      $('#acc-remember').checked = true;
+    }
+    $('#acc-enter').addEventListener('click', () => accEnter(false));
+    $('#acc-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); accEnter(false); } });
+    $('#acc-remember').addEventListener('change', accRememberCode);
+    $('#acc-exit').addEventListener('click', accExit);
+    $('#acc-crear').addEventListener('click', accCreate);
+    $('#acc-copiar').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(ACC.nuevo);
+        toast('Código copiado.');
+      } catch (e) {
+        toast('No se pudo copiar: mantenga el dedo sobre el código para seleccionarlo.');
+      }
+    });
+    $('#acc-nuevo-ok').addEventListener('click', () => {
+      ACC.nuevo = '';
+      $('#acc-nuevo-cod').textContent = '';
+      accRender();
+    });
+    $('#acc-lista').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-acc-anular]');
+      if (b) accRevoke(b.dataset.accAnular);
+    });
+    accRender();
+  }
+  // Al llegar los datos (que traen la dirección del intermediario): muestra la caja y comprueba
+  // una vez el código recordado.
+  function accOnData() {
+    accRender();
+    if (interUrl() && getCode() && ACC.comprobado !== getCode()) accEnter(true);
+  }
+
   // ---------------------------------------------- verificación de alertas
   // Pestaña Verificar. Cada foco de calor o zona de deforestación del área prioritaria tiene un
   // requerimiento de verificación (lo agrega el workflow en requerimientos.json, rama
   // «requerimientos» de este repositorio, solo con datos de las alertas públicas). Lo que se
   // registra en cada verificación (estado, notas, responsable, foto) va a un repositorio PRIVADO
-  // aparte (repo().verificaciones): verificaciones.json y fotos/, con el token de Ajustes. Sin
-  // token no se lee ni se muestra nada. Sin señal, lo registrado queda en una cola en este
+  // aparte (repo().verificaciones): verificaciones.json y fotos/, con el token de Ajustes o, sin
+  // token, por el intermediario con el código de acceso de la persona (accessMode). Sin ninguno de
+  // los dos no se lee ni se muestra nada. Sin señal, lo registrado queda en una cola en este
   // teléfono y se envía después. La lógica sin DOM está en requerimientos.js (con pruebas).
   const RQ = window.ForestAlertRequerimientos;
   const VR_REQ_BRANCH = 'requerimientos';
@@ -4112,6 +4409,7 @@
   const VR_WHO_KEY = 'forestalert.verif.responsable.v1';
   const VR_FOTO_MAX = 1280; // px del lado mayor: unos 150-300 KB en JPEG
   const VR_FOTO_Q = 0.7;
+  const VR_INTER_LOTE = 50; // verificaciones por envío al intermediario (su máximo)
   const VR_ESTADO_FILTROS = [
     ['abiertas', 'Abiertas'], ['pendiente', 'Pendientes'], ['en_verificacion', 'En verificación'],
     ['cerrada', 'Cerradas'], ['espera', 'En espera (no accesible)'], ['todas', 'Todas'],
@@ -4203,15 +4501,29 @@
     if (VR.loading) return VR.loading;
     VR.loading = (async () => {
       try {
-        // Sin token no se lee ni se muestra nada (tampoco la copia guardada en el teléfono).
-        if (!getToken()) {
+        // Sin token ni código no se lee ni se muestra nada (tampoco la copia guardada).
+        const mode = accessMode();
+        if (!mode) {
           vrReset();
           return VR;
         }
         if (navigator.onLine === false) throw new Error('sin conexión');
-        const [reqs, priv] = await Promise.all([vrRead(repo().nombre, VR_REQ_FILE, VR_REQ_BRANCH), vrCheckPriv()]);
-        // Solo se lee lo registrado si el repositorio es privado.
-        const doc = priv === 'ok' ? await vrRead(vrPrivName(), VR_DOC_FILE) : null;
+        let reqs;
+        let priv;
+        let doc;
+        if (mode === 'token') {
+          [reqs, priv] = await Promise.all([vrRead(repo().nombre, VR_REQ_FILE, VR_REQ_BRANCH), vrCheckPriv()]);
+          // Solo se lee lo registrado si el repositorio es privado.
+          doc = priv === 'ok' ? await vrRead(vrPrivName(), VR_DOC_FILE) : null;
+        } else {
+          // Por el intermediario (él tampoco lee el repositorio si no es privado).
+          const [ses, rq] = await Promise.all([inter('/api/sesion'), inter('/api/requerimientos')]);
+          priv = ses && ['ok', 'falta', 'publico'].includes(ses.privado) ? ses.privado : 'falta';
+          reqs = rq && rq.existe ? { data: rq.datos } : null;
+          doc = priv === 'ok' ? { data: (await inter('/api/verificaciones')).doc } : null;
+          VR.login = ses && ses.nombre ? String(ses.nombre) : null;
+          VR.loginFor = '';
+        }
         VR.missing = reqs === null;
         VR.reqs = RQ.normalizeRequests(reqs && reqs.data);
         VR.doc = RQ.normalizeDoc(doc && doc.data);
@@ -4220,12 +4532,14 @@
         VR.copia = false;
         VR.error = '';
         VR.leido = new Date().toISOString();
-        vrLoadLogin();
+        if (mode === 'token') vrLoadLogin();
         storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: VR.leido, missing: VR.missing, priv: VR.priv, repo: vrPrivName() });
       } catch (e) {
+        // Token o código rechazado (no válido, caducado o anulado): no se muestra nada.
+        if (e.status === 401) vrReset();
         VR.error = e.message || String(e);
         const copy = storage.get(VR_COPY_KEY);
-        if (!VR.loaded && copy && copy.repo === vrPrivName()) {
+        if (e.status !== 401 && !VR.loaded && copy && copy.repo === vrPrivName()) {
           VR.reqs = RQ.normalizeRequests({ requerimientos: copy.reqs });
           VR.doc = RQ.normalizeDoc(copy.doc);
           VR.leido = copy.leido || null;
@@ -4271,14 +4585,23 @@
       if (e.status !== 422) throw e;
     }
   }
+  // La misma foto por el intermediario (solo JPEG; si ya estaba, no se reemplaza).
+  async function vrInterPhoto(path, dataUrl) {
+    if (!RQ.SAFE_PHOTO.test(path)) throw new Error('ruta de foto no válida');
+    await inter('/api/' + encPath(path), {
+      method: 'PUT',
+      body: JSON.stringify({ contenido: String(dataUrl).replace(/^data:[^,]*,/, '') }),
+    });
+  }
   // Envía la cola. manual: la persona pulsó «Enviar» (avisa de lo que falta).
   async function vrFlush(manual) {
     if (!RQ || VR.busy) return;
     let q = vrQueue();
     if (!q.length) return;
     if (!repo() || !repo().nombre) return;
-    if (!getToken()) {
-      if (manual) askForToken('Para enviar las verificaciones escriba el token de GitHub (Ajustes → Guardar en GitHub).');
+    if (!accessMode()) {
+      if (manual) askForAccess(interUrl() ? 'Para enviar las verificaciones escriba su código de acceso en Ajustes.'
+        : 'Para enviar las verificaciones escriba el token de GitHub (Ajustes → Guardar en GitHub).');
       return;
     }
     if (navigator.onLine === false) {
@@ -4290,40 +4613,58 @@
       // Nunca se escribe en un repositorio que no sea privado.
       if (manual) toast(VR.priv === 'publico'
         ? `El repositorio ${vrPrivName()} es público: no se envía nada ahí. Cámbielo a privado en GitHub. Las verificaciones quedan en este teléfono.`
-        : `No se encontró el repositorio privado ${vrPrivName()} o el token no lo incluye. Las verificaciones quedan en este teléfono.`);
+        : getToken() ? `No se encontró el repositorio privado ${vrPrivName()} o el token no lo incluye. Las verificaciones quedan en este teléfono.`
+          : `El intermediario no encuentra el repositorio privado ${vrPrivName()}: avise al administrador. Las verificaciones quedan en este teléfono.`);
       return;
     }
+    const mode = accessMode();
     if (VR.busy) return;
     VR.busy = true;
     vrRender();
     let failed = false;
     const names = q.map((x) => x.req).filter((v, i, a) => a.indexOf(v) === i);
     try {
-      vrLoadLogin();
+      if (mode === 'token') vrLoadLogin();
       for (const it of q) {
         if (!it.foto) continue;
-        await vrPutPhoto(it.entrada.foto, it.foto);
+        if (mode === 'token') await vrPutPhoto(it.entrada.foto, it.foto);
+        else await vrInterPhoto(it.entrada.foto, it.foto);
         // La foto ya está en GitHub: se quita de la cola para liberar espacio.
         q = vrQueue().map((x) => (x.entrada.id === it.entrada.id ? Object.assign({}, x, { foto: null }) : x));
         vrSetQueue(q);
       }
       q = vrQueue();
-      const res = await RQ.saveEntries({
-        load: vrLoadDoc,
-        put: (doc, sha) => vrPut(VR_DOC_FILE, b64encode(JSON.stringify(doc, null, 1) + '\n'),
-          `Verificación ${names.join(', ')}`, sha),
-        wait: (i) => vrSleep(600 * (i + 1)),
-      }, q);
-      VR.doc = res.doc;
-      vrSetQueue(RQ.queueRemove(vrQueue(), q.map((x) => x.entrada.id)));
-      storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: new Date().toISOString(), missing: VR.missing });
+      if (mode === 'token') {
+        const res = await RQ.saveEntries({
+          load: vrLoadDoc,
+          put: (doc, sha) => vrPut(VR_DOC_FILE, b64encode(JSON.stringify(doc, null, 1) + '\n'),
+            `Verificación ${names.join(', ')}`, sha),
+          wait: (i) => vrSleep(600 * (i + 1)),
+        }, q);
+        VR.doc = res.doc;
+        vrSetQueue(RQ.queueRemove(vrQueue(), q.map((x) => x.entrada.id)));
+      } else {
+        // El intermediario recibe hasta VR_INTER_LOTE por envío, las valida y las firma.
+        for (let k = 0; k < q.length; k += VR_INTER_LOTE) {
+          const lote = q.slice(k, k + VR_INTER_LOTE);
+          const res = await inter('/api/verificaciones', {
+            method: 'POST',
+            body: JSON.stringify({ items: lote.map((x) => ({ req: x.req, entrada: x.entrada })) }),
+          });
+          VR.doc = RQ.normalizeDoc(res && res.doc);
+          vrSetQueue(RQ.queueRemove(vrQueue(), lote.map((x) => x.entrada.id)));
+        }
+      }
+      storage.set(VR_COPY_KEY, { reqs: VR.reqs, doc: VR.doc, leido: new Date().toISOString(), missing: VR.missing, priv: VR.priv, repo: vrPrivName() });
       toast(q.length === 1 ? `Verificación de ${names[0]} guardada en GitHub.` : `${q.length} verificaciones guardadas en GitHub.`);
     } catch (e) {
-      const why = e.status === 404
-        ? `el token no incluye el repositorio privado ${vrPrivName()}`
-        : e.status === 403
-          ? `el token no tiene permiso de escritura (Contents: Read and write) en ${vrPrivName()}`
-          : e.message;
+      const why = mode !== 'token'
+        ? (e.status === 401 ? 'su código de acceso no es válido o fue anulado' : String(e.message || e).replace(/\.$/, ''))
+        : e.status === 404
+          ? `el token no incluye el repositorio privado ${vrPrivName()}`
+          : e.status === 403
+            ? `el token no tiene permiso de escritura (Contents: Read and write) en ${vrPrivName()}`
+            : e.message;
       failed = true;
       toast(`No se pudo enviar: ${why}. Queda guardada en este teléfono.`);
     } finally {
@@ -4364,14 +4705,21 @@
     if (!RQ || !path || !RQ.SAFE_PHOTO.test(path)) return;
     const box = btn.parentNode;
     const token = getToken();
-    if (!token) { askForToken('Para ver las fotos de las verificaciones escriba el token de GitHub.'); return; }
+    const mode = accessMode();
+    if (!mode) {
+      askForAccess(interUrl() ? 'Para ver las fotos de las verificaciones escriba su código de acceso en Ajustes.'
+        : 'Para ver las fotos de las verificaciones escriba el token de GitHub.');
+      return;
+    }
     btn.disabled = true;
     btn.textContent = 'Descargando la foto…';
     try {
-      const r = await fetch(`https://api.github.com/repos/${vrPrivName()}/contents/${encPath(path)}`, {
-        cache: 'no-store',
-        headers: { Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', Authorization: 'Bearer ' + token },
-      });
+      const r = mode === 'token'
+        ? await fetch(`https://api.github.com/repos/${vrPrivName()}/contents/${encPath(path)}`, {
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', Authorization: 'Bearer ' + token },
+        })
+        : await inter('/api/' + encPath(path), { raw: true });
       if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
       const url = URL.createObjectURL(await r.blob());
       box.innerHTML = '';
@@ -4420,7 +4768,7 @@
   function vrHistoryHtml(r, st, queued) {
     if (!st.historial.length) return '';
     const items = st.historial.slice().reverse().map((e) => {
-      // La foto está en el repositorio privado: se descarga con el token al tocar el botón.
+      // La foto está en el repositorio privado: se descarga (con el token o el código) al tocar el botón.
       const foto = e.foto
         ? (queued.has(e.id) ? '<span class="muted">📷 foto sin enviar</span>'
           : `<div class="vr-foto"><button type="button" data-vr-foto="${esc(e.foto)}">📷 Ver foto</button></div>`)
@@ -4428,7 +4776,7 @@
       const marks = [e.no_accesible ? 'no accesible' : '', e.denuncia ? 'remitida a denuncia' : ''].filter(Boolean).join(', ');
       return `<li><b>${esc(fmtDayY(e.fecha))}</b> · ${esc(RQ.estadoLabel(e.estado))}${e.resultado ? ' · ' + esc(RQ.resultadoCorto(r.tipo, e.resultado)) : ''}
         ${queued.has(e.id) ? '<span class="v-badge sin-enviar">sin enviar</span>' : ''}<br>
-        <span class="muted">${esc(e.responsable || '')}${e.autor ? ` (GitHub: ${esc(e.autor)})` : ''}${(e.metodo || []).length ? ' · ' + esc(e.metodo.map(RQ.metodoLabel).join(', ')) : ''}${marks ? ' · ' + esc(marks) : ''}</span>
+        <span class="muted">${esc(e.responsable || '')}${e.firmado_por ? ` (firmado: ${esc(e.firmado_por)})` : e.autor ? ` (GitHub: ${esc(e.autor)})` : ''}${(e.metodo || []).length ? ' · ' + esc(e.metodo.map(RQ.metodoLabel).join(', ')) : ''}${marks ? ' · ' + esc(marks) : ''}</span>
         ${e.duplicado_de ? `<br><span class="muted">Duplicado de ${esc(e.duplicado_de)}</span>` : ''}
         ${e.notas ? `<p class="vr-notas">${esc(e.notas)}</p>` : ''}${foto}</li>`;
     }).join('');
@@ -4499,7 +4847,7 @@
       b.disabled = VR.busy;
       b.textContent = VR.busy ? 'Enviando…' : 'Enviar ahora';
     }
-    $('#vr-token-hint').hidden = !!getToken();
+    $('#vr-token-hint').hidden = !!accessMode();
     const privBox = $('#vr-priv');
     privBox.hidden = true;
 
@@ -4508,8 +4856,10 @@
       list.innerHTML = '';
       return;
     }
-    if (!getToken()) {
-      summary.textContent = 'El listado de verificación es privado: para verlo y registrar verificaciones escriba el token de GitHub en Ajustes.';
+    if (!accessMode()) {
+      summary.textContent = interUrl()
+        ? 'El listado de verificación es privado: para verlo y registrar verificaciones escriba su código de acceso (o el token de GitHub) en Ajustes.'
+        : 'El listado de verificación es privado: para verlo y registrar verificaciones escriba el token de GitHub en Ajustes.';
       list.innerHTML = '';
       return;
     }
@@ -4528,7 +4878,9 @@
       privBox.hidden = false;
       privBox.textContent = VR.priv === 'publico'
         ? `⚠️ El repositorio ${vrPrivName()} es público. Por seguridad no se lee ni se guarda nada ahí: cámbielo a privado en GitHub (Settings → Danger Zone → Change visibility). Lo que registre queda en este teléfono.`
-        : `⚠️ No se encontró el repositorio privado ${vrPrivName()}, o el token no lo incluye. Créelo como privado en GitHub y, si el token es de acceso por repositorio, agréguele ese repositorio con Contents: Read and write (README, «Verificación de alertas»). Lo que registre queda en este teléfono.`;
+        : getToken()
+          ? `⚠️ No se encontró el repositorio privado ${vrPrivName()}, o el token no lo incluye. Créelo como privado en GitHub y, si el token es de acceso por repositorio, agréguele ese repositorio con Contents: Read and write (README, «Verificación de alertas»). Lo que registre queda en este teléfono.`
+          : `⚠️ El intermediario no encuentra el repositorio privado ${vrPrivName()}, o su token no lo incluye: avise al administrador. Lo que registre queda en este teléfono.`;
     }
     summary.textContent = `${cnt(c.abiertas, 'abierta', 'abiertas')} de ${c.total}: ${c.pendiente} pendientes, ${c.en_verificacion} en verificación`
       + `${c.espera ? ` (${c.espera} en espera)` : ''}, ${c.cerrada} cerradas${c.nuevas ? `; ${cnt(c.nuevas, 'cerrada con detecciones nuevas', 'cerradas con detecciones nuevas')}` : ''}.${when}`;
@@ -4597,8 +4949,8 @@
         <div id="vr-foto-prev" class="v-foto-prev" hidden></div>
         <p class="hint">Se reduce en el teléfono a unos 200 KB y se le quitan los datos de la cámara (también la posición GPS).</p>
       </fieldset>
-      <p class="hint">Cada guardado se suma al historial de esta alerta; nada se borra.${getToken() ? '' : ' Sin token de GitHub queda guardado en este teléfono hasta que lo escriba en Ajustes.'}</p>
-      <p class="hint vr-private">Se guarda en el repositorio privado ${esc(vrPrivName())}: solo lo ven las cuentas con acceso a él.</p>
+      <p class="hint">Cada guardado se suma al historial de esta alerta; nada se borra.${accessMode() ? '' : ' Sin token ni código de acceso queda guardado en este teléfono hasta que escriba uno en Ajustes.'}</p>
+      <p class="hint vr-private">Se guarda en el repositorio privado ${esc(vrPrivName())}: solo lo ven las cuentas con acceso a él${interUrl() ? ' y las personas con código de acceso' : ''}.</p>
       <div class="v-actions"><button type="button" class="v-btn primary" id="vr-save">Guardar</button></div>
       <p id="vr-msg" class="v-msg" role="status" aria-live="polite"></p>`;
   }
@@ -4666,7 +5018,8 @@
     const id = vrNewId();
     const form = vrReadForm();
     if (VR.form.foto) form.foto = RQ.photoPath(r.id, id);
-    const entry = RQ.makeEntry(form, { id, guardado: new Date().toISOString(), autor: VR.login });
+    // Por el intermediario la firma la pone él (firmado_por); «autor» es la cuenta de GitHub.
+    const entry = RQ.makeEntry(form, { id, guardado: new Date().toISOString(), autor: accessMode() === 'token' ? VR.login : null });
     const errs = RQ.validateEntry(entry, r, VR.reqs);
     if (errs.length) {
       msg.className = 'v-msg err';
@@ -4684,9 +5037,10 @@
     vrCloseForm();
     vrRender();
     vrFillSlots(document);
-    if (getToken() && navigator.onLine !== false) await vrFlush(false);
-    else toast(getToken() ? 'Guardada en este teléfono: se enviará al volver la señal.'
-      : 'Guardada en este teléfono. Para enviarla a GitHub escriba el token en Ajustes.');
+    if (accessMode() && navigator.onLine !== false) await vrFlush(false);
+    else toast(accessMode() ? 'Guardada en este teléfono: se enviará al volver la señal.'
+      : interUrl() ? 'Guardada en este teléfono. Para enviarla escriba su código de acceso en Ajustes.'
+        : 'Guardada en este teléfono. Para enviarla a GitHub escriba el token en Ajustes.');
     vrFillSlots(document);
   }
 
@@ -4709,7 +5063,8 @@
     tipo.addEventListener('change', () => { prefs.vrTipo = tipo.value; savePrefs(); vrRender(); });
     $('#vr-send').addEventListener('click', () => vrFlush(true));
     $('#vr-reload').addEventListener('click', async () => { await vrLoad(); await vrFlush(false); });
-    $('#vr-token-go').addEventListener('click', () => askForToken('Escriba el token de GitHub para guardar las verificaciones.'));
+    $('#vr-token-go').addEventListener('click', () => askForAccess(interUrl() ? 'Escriba su código de acceso para ver y guardar las verificaciones.'
+      : 'Escriba el token de GitHub para guardar las verificaciones.'));
     $('#vr-modal').addEventListener('click', (e) => { if (e.target.closest('[data-vr-close]')) vrCloseForm(); });
     // Botones de las tarjetas, las ventanas del mapa y la ficha del teléfono.
     document.addEventListener('click', (e) => {
@@ -4725,6 +5080,7 @@
     // Al escribir o borrar el token se vuelve a leer (sin token, el listado se oculta).
     const tok = $('#gh-token');
     if (tok) tok.addEventListener('change', () => { vrLoad().then(() => vrFlush(false)); });
+    // El código de acceso se aplica con «Entrar» (accEnter), que también vuelve a leer.
     vrRender();
   }
 
@@ -4799,6 +5155,7 @@
     setBase(prefs.base);
     bindFilterEvents();
     bindAjustesEvents();
+    bindAccesoEvents();
     bindReincEvents();
     bindVerifEvents();
     map.on('popupopen', (ev) => {

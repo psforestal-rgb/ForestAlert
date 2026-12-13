@@ -86,9 +86,44 @@ function fakeGitHub(opts) {
   return { gh, files, pub, log };
 }
 
+// Intermediario de mentira (worker/intermediario.mjs): mismas rutas y respuestas.
+function fakeInter(opts) {
+  opts = opts || {};
+  const log = [];
+  const fotos = new Map();
+  let doc = RQ.emptyDoc();
+  const err = (status, msg) => { const e = new Error(msg || 'intermediario ' + status); e.status = status; return e; };
+  async function inter(p, o) {
+    o = o || {};
+    const method = o.method || 'GET';
+    log.push(`${method} ${p}`);
+    if (opts.status) throw err(opts.status, opts.status === 401 ? 'Código de acceso no válido o anulado.' : 'falla');
+    if (p === '/api/sesion') return { nombre: 'Ana Mora', rol: opts.rol || 'guardaparque', privado: opts.privado || 'ok' };
+    if (p === '/api/requerimientos') return { existe: true, datos: REQS };
+    if (p === '/api/verificaciones' && method === 'GET') return { doc };
+    if (p === '/api/verificaciones' && method === 'POST') {
+      const items = JSON.parse(o.body).items;
+      assert.ok(items.length >= 1 && items.length <= 50, 'lotes de 1 a 50');
+      const cola = items.map((x) => ({ req: x.req, entrada: Object.assign({}, x.entrada, { autor: null, firmado_por: 'Ana Mora' }) }));
+      const r = RQ.applyQueue(doc, cola);
+      doc = r.doc;
+      return { doc, agregadas: r.added, ids: items.map((x) => x.entrada.id) };
+    }
+    const f = /^\/api\/(fotos\/[^/]+\/[^/]+\.jpg)$/.exec(p);
+    if (f && method === 'PUT') { fotos.set(f[1], JSON.parse(o.body).contenido); return { nueva: true }; }
+    if (f && method === 'GET') {
+      assert.equal(o.raw, true);
+      return { ok: true, status: 200, blob: async () => 'BLOB' };
+    }
+    throw err(404);
+  }
+  return { inter, log, fotos, get doc() { return doc; } };
+}
+
 function make(opts) {
   opts = opts || {};
   const gh = fakeGitHub(opts.github);
+  const it = fakeInter(opts.interOpts);
   const ls = new Map(Object.entries(opts.localStorage || {}));
   const log = { toasts: [], asked: [], fetched: [] };
   const ctx = {
@@ -123,6 +158,10 @@ function make(opts) {
     encPath: (p) => p.split('/').map(encodeURIComponent).join('/'),
     toast: (m) => log.toasts.push(m),
     askForToken: (m) => log.asked.push(m),
+    askForAccess: (m) => log.asked.push(m),
+    interUrl: () => (opts.inter ? 'https://intermediario.example' : ''),
+    getCode: () => (opts.inter && opts.code ? opts.code : ''),
+    inter: it.inter,
     M: { isPriority: (n) => n === 'PRIORITARIA' },
     levelOf: () => 'PRIORITARIA',
     MAX_CARDS: 150,
@@ -133,9 +172,10 @@ function make(opts) {
     set(k, v) { try { ctx.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno */ } },
     del(k) { ctx.localStorage.removeItem(k); },
   };
+  ctx.accessMode = () => (ctx.getToken() ? 'token' : ctx.getCode() ? 'codigo' : '');
   vm.createContext(ctx);
   vm.runInContext(`${block}\nthis.T = { VR, vrLoad, vrFlush, vrQueue, vrSetQueue, vrDoc, vrSlot, vrNewId, vrShowPhoto, vrPrivName, VR_QUEUE_KEY };`, ctx);
-  return { T: ctx.T, gh, log, ls, ctx };
+  return { T: ctx.T, gh, it, log, ls, ctx };
 }
 
 const ENTRY = (id, extra) => Object.assign({
@@ -326,4 +366,104 @@ test('hueco de verificación solo en el área prioritaria; ids seguros', () => {
   vm.runInContext('this.slotBaja = vrSlot("incendio", { area: "y", lat: 1, lon: 1 });', t2.ctx);
   assert.equal(t2.ctx.slotBaja, '');
   assert.match(t.T.vrNewId(), RQ.SAFE_ID);
+});
+
+// ------------------------------------------------------------ con código (intermediario)
+const CODE = { token: '', inter: true, code: 'ABCD-EFGH-JKMN-PQRS' };
+
+test('con código y sin token: lee todo por el intermediario, nada directo a GitHub', async () => {
+  const t = make(CODE);
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.loaded, true);
+  assert.equal(t.T.VR.priv, 'ok');
+  assert.equal(t.T.VR.login, 'Ana Mora');
+  deq(t.T.VR.reqs.map((r) => r.id), ['F-2026-0001']);
+  deq(t.it.log.slice().sort(), ['GET /api/requerimientos', 'GET /api/sesion', 'GET /api/verificaciones']);
+  assert.equal(t.gh.log.length, 0);
+  assert.equal(t.log.fetched.length, 0);
+});
+
+test('con token y código a la vez se usa el token', async () => {
+  const t = make(Object.assign({}, CODE, { token: 'tok' }));
+  await t.T.vrLoad();
+  assert.equal(t.it.log.length, 0);
+  assert.ok(t.gh.log.length > 0);
+});
+
+test('con código envía la foto y luego la entrada al intermediario', async () => {
+  const t = make(CODE);
+  await t.T.vrLoad();
+  const e = ENTRY('e1', { foto: 'fotos/F-2026-0001/e1.jpg' });
+  t.T.vrSetQueue([{ req: 'F-2026-0001', entrada: e, foto: 'data:image/jpeg;base64,/9j/AA==' }]);
+  await t.T.vrFlush(false);
+  deq(t.it.log.filter((x) => !x.startsWith('GET')), ['PUT /api/fotos/F-2026-0001/e1.jpg', 'POST /api/verificaciones']);
+  assert.equal(t.it.fotos.get('fotos/F-2026-0001/e1.jpg'), '/9j/AA==');
+  deq(t.T.vrQueue(), []);
+  const st = RQ.currentState(t.T.vrDoc(), 'F-2026-0001');
+  assert.equal(st.estado, 'cerrada');
+  assert.equal(st.historial[0].firmado_por, 'Ana Mora');
+  assert.equal(t.gh.log.length, 0);
+  assert.match(t.log.toasts.at(-1), /guardada/);
+  // La copia guardada en el teléfono queda utilizable sin señal.
+  const copy = JSON.parse(t.ls.get('forestalert.verif.copia.v1'));
+  assert.equal(copy.repo, PRIV);
+  assert.equal(copy.priv, 'ok');
+});
+
+test('con código, más de 50 en cola: se envían en lotes', async () => {
+  const t = make(CODE);
+  await t.T.vrLoad();
+  t.T.vrSetQueue(Array.from({ length: 51 }, (_, i) => ({ req: 'F-2026-0001', entrada: ENTRY(`e${i}`), foto: null })));
+  await t.T.vrFlush(false);
+  assert.equal(t.it.log.filter((x) => x === 'POST /api/verificaciones').length, 2);
+  deq(t.T.vrQueue(), []);
+  assert.equal(RQ.currentState(t.T.vrDoc(), 'F-2026-0001').entradas, 51);
+});
+
+test('código no válido o anulado: no muestra nada, ni la copia guardada', async () => {
+  const t1 = make(CODE);
+  await t1.T.vrLoad();
+  const copy = Object.fromEntries(t1.ls);
+  const t2 = make(Object.assign({}, CODE, { localStorage: copy, interOpts: { status: 401 } }));
+  await t2.T.vrLoad();
+  assert.equal(t2.T.VR.loaded, false);
+  deq(t2.T.VR.reqs, []);
+  assert.match(t2.T.VR.error, /no válido o anulado/);
+  // Con la cola: queda en el teléfono y avisa.
+  t2.T.vrSetQueue([{ req: 'F-2026-0001', entrada: ENTRY('e1'), foto: null }]);
+  t2.T.VR.loaded = true; t2.T.VR.priv = 'ok';
+  await t2.T.vrFlush(false);
+  assert.equal(t2.T.vrQueue().length, 1);
+  assert.match(t2.log.toasts.at(-1), /código de acceso no es válido o fue anulado.*Queda guardada/);
+});
+
+test('con código, si el intermediario no tiene el repositorio privado, no envía nada', async () => {
+  const t = make(Object.assign({}, CODE, { interOpts: { privado: 'falta' } }));
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.priv, 'falta');
+  assert.equal(t.it.log.includes('GET /api/verificaciones'), false);
+  t.T.vrSetQueue([{ req: 'F-2026-0001', entrada: ENTRY('e1'), foto: null }]);
+  await t.T.vrFlush(true);
+  assert.equal(t.T.vrQueue().length, 1);
+  assert.equal(t.it.log.filter((x) => !x.startsWith('GET')).length, 0);
+  assert.match(t.log.toasts.at(-1), /intermediario no encuentra el repositorio privado.*avise al administrador/);
+});
+
+test('con código las fotos se descargan por el intermediario', async () => {
+  const t = make(CODE);
+  t.ctx.document.createElement = (tag) => ({ tag, appendChild(c) { this.child = c; } });
+  const box = { innerHTML: 'x', children: [], appendChild(c) { this.children.push(c); } };
+  const btn = { dataset: { vrFoto: 'fotos/F-2026-0001/e1.jpg' }, parentNode: box, disabled: false, textContent: '' };
+  await t.T.vrShowPhoto(btn);
+  deq(t.it.log, ['GET /api/fotos/F-2026-0001/e1.jpg']);
+  assert.equal(t.log.fetched.length, 0);
+  assert.equal(box.children[0].child.src, 'blob:foto');
+});
+
+test('sin token ni código pero con intermediario: pide el código', async () => {
+  const t = make({ token: '', inter: true });
+  t.T.vrSetQueue([{ req: 'F-2026-0001', entrada: ENTRY('e1'), foto: null }]);
+  await t.T.vrFlush(true);
+  assert.match(t.log.asked[0], /código de acceso/);
+  assert.equal(t.it.log.length, 0);
 });
