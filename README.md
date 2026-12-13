@@ -241,6 +241,9 @@ la computadora siguen los botones por fuente en la cabecera). La hoja se arrastr
 las listas. La barra de abajo lleva a
 Alertas, Incendios, Deforestación y Riesgo; Mapa y Ajustes están en el menú. Al tocar
 una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
+El mapa **abre con zoom al área prioritaria** (en el teléfono, encuadrada en la franja libre entre la barra
+superior y la hoja plegada), y el botón **⚑ rojo** («Ir al área prioritaria», arriba de «Mi ubicación») vuelve a
+ella. Los botones de navegación del mapa (zoom, área prioritaria, ubicación y capas) miden 36 px en el teléfono.
 La cabecera cabe en una línea («🔥 09:26 · ⚠️ 12:10 · act. hace 5 min»; el texto completo
 está en su descripción accesible) y los avisos de datos atrasados se pueden cerrar con ✕.
 
@@ -1036,7 +1039,8 @@ Otros ajustes útiles en `config.yaml` (las confianzas, el FRP mínimo, la venta
 umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
 - `firms.exclude_points`: fuentes de calor fijas (industrias, quemadores de gas): `[[lat, lon, radio_km]]`.
 - `fire_weather.grid_km`, `fine_grid_km`, `fine_grid_areas`, `grid_within`: rejilla del pronóstico.
-- `site_view`: vista inicial del mapa de la página.
+- `site_view`: vista general del mapa de la página. El mapa abre con zoom al área de mayor prioridad
+  (`priority` más bajo, con el recuadro de su geometría); `site_view` se usa solo si ninguna área tiene recuadro.
 - `timezone`: zona horaria IANA para mostrar las horas (p. ej. `Europe/Madrid`, `America/Lima`).
 
 ## Paso 4 – Desplegar

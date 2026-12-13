@@ -33,7 +33,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v10'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v11'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -3999,8 +3999,12 @@
     DATA = fresh;
     indexData();
     if (first) {
-      const [w, s, e, n] = DATA.vista;
-      map.fitBounds([[s, w], [n, e]]);
+      // El mapa abre con zoom al área prioritaria; sin ella en los datos, en la vista general.
+      // En el teléfono la hoja inferior arranca plegada (init), así que se descuenta esa altura.
+      if (!fitPriority(false, 'collapsed')) {
+        const [w, s, e, n] = DATA.vista;
+        map.fitBounds([[s, w], [n, e]]);
+      }
     }
     renderFilterControls();
     renderData();
@@ -4063,10 +4067,55 @@
       }[err.code] || 'No se pudo obtener la ubicación.');
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   }
+  // ------------------------------------------------- zoom al área prioritaria
+  // Recuadro de las áreas de mayor prioridad: de los datos (DATA.areas, con su bbox) o, si aún no
+  // hay datos, de la capa de áreas ya cargada. Devuelve un L.LatLngBounds o null.
+  function priorityLatLngBounds() {
+    const live = LIVE || DATA;
+    const b = live ? M.priorityBounds(live.areas) : null;
+    if (b) return L.latLngBounds([[b[1], b[0]], [b[3], b[2]]]);
+    if (!AREAS_GEO) return null;
+    const feats = AREAS_GEO.features.filter((f) => f.geometry);
+    if (!feats.length) return null;
+    const prioOf = (f) => (Number.isFinite(f.properties.prioridad) ? f.properties.prioridad : 99);
+    const top = Math.min(...feats.map(prioOf));
+    const bounds = L.geoJSON({ type: 'FeatureCollection', features: feats.filter((f) => prioOf(f) === top) }).getBounds();
+    return bounds.isValid() ? bounds : null;
+  }
+  // Márgenes del encuadre. En el teléfono el mapa ocupa toda la pantalla y quedan encima la barra
+  // superior (con sus avisos) y, abajo, la hoja y la barra de pestañas: el área se encuadra en la
+  // franja que queda libre. sheet: posición de la hoja que se descuenta (por defecto, la actual).
+  // A la izquierda se deja libre la columna de botones de navegación (zoom, área, ubicación, capas).
+  function fitPadding(sheet) {
+    if (!isPhone()) return { paddingTopLeft: [52, 24], paddingBottomRight: [24, 24] };
+    const top = chromeTop() + 12;
+    const bottom = snapHeight(sheet || sheetSnap) + navHeight() + 12;
+    return { paddingTopLeft: [52, top], paddingBottomRight: [12, bottom] };
+  }
+  // Encuadra el área prioritaria. Devuelve false si no se conoce su recuadro.
+  function fitPriority(animate, sheet) {
+    const bounds = priorityLatLngBounds();
+    if (!bounds) return false;
+    map.fitBounds(bounds, Object.assign({ animate: !!animate }, fitPadding(sheet)));
+    return true;
+  }
+
   function addLocateControl() {
     const ctrl = L.control({ position: 'topleft' });
     ctrl.onAdd = function () {
       const wrap = L.DomUtil.create('div', 'leaflet-bar leaflet-control locate-control');
+      // Volver al área prioritaria (la misma vista con que abre el mapa).
+      const prioBtn = L.DomUtil.create('button', 'locate-btn prio-zoom-btn', wrap);
+      prioBtn.type = 'button';
+      prioBtn.title = 'Ir al área prioritaria';
+      prioBtn.setAttribute('aria-label', 'Ir al área prioritaria');
+      prioBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 21V3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 4h11.5l-2.6 4 2.6 4H6z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+      L.DomEvent.on(prioBtn, 'click', (ev) => {
+        L.DomEvent.stop(ev);
+        closeDetail();
+        map.closePopup();
+        if (!fitPriority(true)) toast('El área prioritaria aún no se ha cargado.');
+      });
       const btn = L.DomUtil.create('button', 'locate-btn', wrap);
       btn.type = 'button';
       btn.title = 'Mi ubicación';

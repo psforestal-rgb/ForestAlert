@@ -231,3 +231,41 @@ test('alertas dentro del área prioritaria destacadas con texto, no solo color',
   assert.equal(M.cardClass('BAJA', true), 'card no-notify');
   assert.equal(M.cardClass(undefined, false), 'card');
 });
+
+test('recuadro del área prioritaria: las áreas de mayor prioridad con recuadro válido', () => {
+  const prio = { id: 'cr-prioritaria', prioridad: 1, bbox: [-83.962349, 9.512686, -83.409431, 9.816619] };
+  const inter = { id: 'cr-intermedia', prioridad: 2, bbox: [-87.1, 5.5, -82.5, 11.2] };
+  const baja = { id: 'costa-rica', prioridad: 3, bbox: [-87.1, 5.4, -82.5, 11.3] };
+  assert.deepEqual(M.priorityBounds([baja, inter, prio]), prio.bbox, 'el orden de la lista no importa');
+  // Dos áreas con la misma prioridad: el recuadro que cubre ambas.
+  const otra = { id: 'otra', prioridad: 1, bbox: [-84.2, 9.4, -83.9, 9.6] };
+  assert.deepEqual(M.priorityBounds([prio, otra, inter]), [-84.2, 9.4, -83.409431, 9.816619]);
+  // Sin recuadro válido, la siguiente prioridad.
+  const rota = { id: 'rota', prioridad: 1, bbox: [-83, 10, -84, 9] }; // oeste > este
+  assert.deepEqual(M.priorityBounds([rota, inter]), inter.bbox);
+  assert.deepEqual(M.priorityBounds([{ prioridad: 1 }, { prioridad: 1, bbox: [1, 2, 3] }, inter]), inter.bbox);
+  assert.deepEqual(M.priorityBounds([{ prioridad: 1, bbox: [NaN, 0, 1, 1] }, inter]), inter.bbox);
+  // Sin prioridad cuenta como 99.
+  assert.deepEqual(M.priorityBounds([{ bbox: [0, 0, 1, 1] }, inter]), inter.bbox);
+  assert.deepEqual(M.priorityBounds([{ bbox: [0, 0, 1, 1] }]), [0, 0, 1, 1]);
+  assert.equal(M.priorityBounds([]), null);
+  assert.equal(M.priorityBounds(undefined), null);
+  assert.equal(M.priorityBounds([null, { prioridad: 1 }]), null);
+});
+
+test('botones de navegación del mapa: 36 px en el teléfono, sobre el mínimo de 24 px', () => {
+  const css = fs.readFileSync(path.join(root, 'site', 'style.css'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 860px)'));
+  const m = phone.match(/\.locate-btn \{\s*width: (\d+)px !important; height: (\d+)px !important;/);
+  assert.ok(m, 'regla de tamaño de los botones del mapa en el teléfono');
+  assert.equal(Number(m[1]), 36);
+  assert.equal(Number(m[2]), 36);
+  assert.ok(Number(m[1]) >= 24 && Number(m[1]) < 44);
+});
+
+test('la caché del sitio cambia con los archivos: app.js y sw.js usan la misma versión', () => {
+  const sw = fs.readFileSync(path.join(root, 'site', 'sw.js'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  const v = sw.match(/const CACHE = '(forestalert-shell-v\d+)'/)[1];
+  assert.ok(app.includes(`const SHELL_CACHE = '${v}'`));
+});
