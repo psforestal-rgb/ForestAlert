@@ -469,6 +469,77 @@ workflow y la página escriben en repositorios distintos, así que no chocan ent
 La **verificación en campo** con Supabase (más arriba) es otra función, que sigue sin
 configurar; esta no la usa ni la cambia.
 
+### Intermediario para guardaparques (código por persona, sin *token*)
+
+Para compartir el mapa con otros guardaparques sin darles un *token* de GitHub, hay un pequeño
+servicio en **Cloudflare Workers** (carpeta `worker/`, gratis): el *token* queda guardado solo ahí,
+como secreto, y cada persona entra con **su propio código de acceso**. El *token* nunca va en la
+página: la página es pública y cualquiera podría leerlo.
+
+> En esta etapa solo está el servicio. La página todavía no lo usa: el campo «código de acceso» en
+> Ajustes y la sección «Guardaparques» llegan en un cambio aparte.
+
+**Qué puede hacer cada código:**
+
+| | Guardaparque | Administrador |
+|---|---|---|
+| Ver el listado de verificación, lo registrado y las fotos | sí | sí |
+| Agregar verificaciones y fotos (también desde la cola sin señal) | sí | sí |
+| Botón 🔄 (una actualización cada 10 minutos para todos) | sí | sí |
+| Crear y anular códigos | no | sí |
+| Cambiar ajustes o código, borrar o editar lo registrado | no | no |
+
+- Cada verificación queda **firmada por el intermediario** con el nombre del código que la guardó
+  (`firmado_por`), así que nadie firma por otro. Lo ya guardado no se edita ni se borra por aquí; una
+  foto que ya existe no se reemplaza.
+- Los códigos tienen 16 caracteres (por ejemplo `K7QM-3XRA-9HPT-2WDN`; sin 0, O, 1, I ni L) y no
+  distinguen mayúsculas, espacios ni guiones. Se muestran **una sola vez**, al crearlos. En el
+  repositorio privado (`accesos.json`) queda solo su huella SHA-256 y el nombre de la persona.
+- Un código anulado deja de servir en menos de un minuto.
+- Si el repositorio de verificaciones no es privado, el intermediario no lee ni escribe nada en él.
+- Solo responde a la página del mapa (`ORIGENES` en `worker/wrangler.toml`) y limita a 120
+  solicitudes por minuto por dirección.
+
+**Instalarlo (una vez; las cuentas son suyas):**
+
+1. **Token de GitHub solo para el intermediario.** GitHub → Settings → Developer settings →
+   Fine-grained tokens → *Generate new token*. Nombre, por ejemplo, `ForestAlert-intermediario`;
+   *Only select repositories*: `ForestAlert` y `ForestAlert-verificaciones`; permisos
+   **Contents: Read and write** y **Actions: Read and write** (Metadata queda en lectura). Use otro
+   *token*, no el suyo de Ajustes, para poder anular uno sin afectar al otro.
+2. **Token de Cloudflare.** Panel de Cloudflare → *My Profile* → *API Tokens* → *Create Token* →
+   plantilla **Edit Cloudflare Workers**; limítela a su cuenta.
+3. **Identificador de la cuenta de Cloudflare** (*Account ID*): aparece en el panel, en la página
+   de *Workers & Pages* o en la de su cuenta.
+4. **Código de administrador**: invéntelo, de 16 caracteres o más. Sirve para entrar como
+   administrador y crear los códigos de los demás; guárdelo como una contraseña.
+5. En GitHub, repositorio `ForestAlert` → Settings → Secrets and variables → Actions → *New
+   repository secret*, cree estos cuatro:
+   - `CLOUDFLARE_API_TOKEN` (paso 2)
+   - `CLOUDFLARE_ACCOUNT_ID` (paso 3)
+   - `INTERMEDIARIO_GH_TOKEN` (paso 1)
+   - `INTERMEDIARIO_ADMIN_CODE` (paso 4)
+6. Actions → **Intermediario** → *Run workflow*. Al terminar, el resumen de la ejecución muestra la
+   dirección (`https://forestalert-intermediario.<su subdominio>.workers.dev`) y si responde bien.
+   Después se vuelve a publicar solo cada vez que cambie `worker/` en `main`.
+
+Mientras falte alguno de los cuatro secretos, el workflow termina sin hacer nada. Lo que firma el
+código de administrador sale como «Administrador»; para otro nombre cambie `ADMIN_NOMBRE` en
+`worker/wrangler.toml`.
+
+**Limitaciones (léalas):**
+
+- Un código filtrado permite agregar verificaciones falsas (firmadas con el nombre de ese código) y
+  ver lo registrado hasta que se anule. No permite borrar nada.
+- El *token* del intermediario caduca en la fecha que usted le puso; el intermediario la lee de
+  GitHub y se la muestra al administrador. Al caducar, todos los códigos dejan de funcionar hasta
+  que cree otro *token* y actualice el secreto `INTERMEDIARIO_GH_TOKEN` (y vuelva a correr el
+  workflow).
+- Plan gratuito de Cloudflare Workers: 100 000 solicitudes al día y 10 ms de procesador por
+  solicitud. Para unos pocos guardaparques sobra, pero no se midió con uso real.
+- Solo se probó con GitHub simulado en las pruebas y armando el paquete con `wrangler`; no se probó
+  publicado en Cloudflare ni contra GitHub real.
+
 ## Ajustes sencillos (`ajustes.yaml`)
 
 Opciones simples que se aplican sobre `config.yaml` (que conserva lo técnico: áreas, capas,
@@ -1289,7 +1360,8 @@ se prueban las reglas de la verificación en el navegador y la navegación con b
 (declinación contra los valores de prueba del WMM2025, giros, radio de llegada y GPX), el cálculo
 de la reincidencia y de las pasadas en 24 h (frente a un recuento por fuerza bruta), las reglas del
 dibujo del mapa y del orden de la lista Activas, y el contraste (WCAG AA) de los colores de texto
-en los temas claro y oscuro; si hay un Postgres local
+en los temas claro y oscuro, y el intermediario para guardaparques (códigos, permisos, firma de
+las verificaciones, fotos y 🔄, contra un GitHub simulado); si hay un Postgres local
 accesible como `postgres`, las reglas de acceso (RLS) de las dos migraciones de Supabase,
 incluidas las de las fotos.
 
@@ -1422,6 +1494,7 @@ forestalert/
   geo.py, state.py, config.py, cli.py
 .github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
                           respaldo-horario.yml (horario de GitHub como respaldo)
+                          e intermediario.yml (publica worker/ en Cloudflare)
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
@@ -1433,6 +1506,8 @@ site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píx
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
 site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 site/requerimientos.js    listado de verificación del área prioritaria: estados, resultados, cola y guardado
+worker/intermediario.mjs  intermediario para guardaparques (Cloudflare Workers): códigos de acceso,
+                          verificaciones firmadas, fotos y 🔄 sin token en el teléfono
 supabase/migrations/      tablas, reglas (RLS) y depósito de fotos de la verificación
 areas/cr-prioritaria-buffer-2km.geojson  Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas + 2 km (zona prioritaria)
 areas/cr-asp-sinac-2023.geojson      ASP de SINAC 2023 (zona intermedia y nombres de ASP)

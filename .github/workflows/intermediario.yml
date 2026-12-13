@@ -1,0 +1,91 @@
+name: Intermediario
+
+# Publica en Cloudflare Workers el intermediario para guardaparques (carpeta worker/): deja usar la
+# pestaña Verificar y el botón 🔄 del mapa con un código de acceso por persona, sin token de GitHub
+# en los teléfonos. Pasos de instalación en el README, «Intermediario para guardaparques».
+# Mientras no estén los secretos de Cloudflare, termina sin hacer nada.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - "site/requerimientos.js"
+      - ".github/workflows/intermediario.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intermediario
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      INTERMEDIARIO_GH_TOKEN: ${{ secrets.INTERMEDIARIO_GH_TOKEN }}
+      INTERMEDIARIO_ADMIN_CODE: ${{ secrets.INTERMEDIARIO_ADMIN_CODE }}
+    steps:
+      - name: Revisar secretos
+        id: secretos
+        run: |
+          faltan=""
+          for s in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID INTERMEDIARIO_GH_TOKEN INTERMEDIARIO_ADMIN_CODE; do
+            if [ -z "${!s}" ]; then faltan="$faltan $s"; fi
+          done
+          if [ -n "$faltan" ]; then
+            echo "::notice::Intermediario no publicado: faltan los secretos$faltan (README, «Intermediario para guardaparques»)."
+            echo "listo=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Mismas reglas que el intermediario: sin espacios ni guiones, 16 caracteres o más.
+          admin=$(printf '%s' "$INTERMEDIARIO_ADMIN_CODE" | tr -d ' \t\r\n-')
+          if [ "${#admin}" -lt 16 ]; then
+            echo "::error::El secreto INTERMEDIARIO_ADMIN_CODE debe tener 16 caracteres o más (sin contar espacios ni guiones)."
+            exit 1
+          fi
+          echo "listo=si" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.secretos.outputs.listo == 'si'
+      - uses: actions/setup-node@v4
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          node-version: "22"
+      - name: Probar el intermediario
+        if: steps.secretos.outputs.listo == 'si'
+        run: node --test tests/intermediario.test.mjs
+      - name: Publicar en Cloudflare
+        if: steps.secretos.outputs.listo == 'si'
+        working-directory: worker
+        run: npx --yes wrangler@4.173.1 deploy
+      - name: Cargar los secretos del intermediario
+        if: steps.secretos.outputs.listo == 'si'
+        working-directory: worker
+        run: |
+          printf '%s' "$INTERMEDIARIO_GH_TOKEN" | npx --yes wrangler@4.173.1 secret put GH_TOKEN
+          printf '%s' "$INTERMEDIARIO_ADMIN_CODE" | npx --yes wrangler@4.173.1 secret put ADMIN_CODE
+      - name: Comprobar que responde
+        if: steps.secretos.outputs.listo == 'si'
+        working-directory: worker
+        run: |
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          if [ -z "$sub" ]; then
+            echo "::warning::No se pudo leer el subdominio workers.dev de la cuenta; revise la dirección en el panel de Cloudflare."
+            exit 0
+          fi
+          url="https://forestalert-intermediario.$sub.workers.dev"
+          for i in 1 2 3 4 5 6; do
+            if salud=$(curl -fsS "$url/api/salud"); then break; fi
+            sleep 10
+          done
+          echo "Dirección: $url"
+          echo "Respuesta: $salud"
+          echo "### Intermediario publicado" >> "$GITHUB_STEP_SUMMARY"
+          echo "Dirección: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Estado: \`$salud\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s' "$salud" | jq -e '.ok == true' > /dev/null || { echo "::error::El intermediario responde pero dice que está mal configurado."; exit 1; }
