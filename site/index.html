@@ -225,7 +225,7 @@
           <div class="v-queue-btns"><button id="vr-send" type="button" class="v-btn primary">Enviar ahora</button></div>
         </div>
         <p id="vr-token-hint" class="hint" hidden>Las verificaciones se guardan en un repositorio privado de GitHub: para verlas y registrarlas
-          hace falta el token de Ajustes. <button id="vr-token-go" type="button" class="btn ghost">Ir a Ajustes</button></p>
+          hace falta su código de acceso o el token de Ajustes. <button id="vr-token-go" type="button" class="btn ghost">Ir a Ajustes</button></p>
         <p id="vr-priv" class="v-queue" role="alert" hidden></p>
         <div class="list-head vr-filters">
           <label class="compact">Estado <select id="vr-estado" aria-label="Filtrar por estado"></select></label>
@@ -268,6 +268,43 @@
 
       <!-- AJUSTES -->
       <section class="tabpanel" data-panel="ajustes" role="tabpanel" hidden>
+        <details id="acc-box" class="gh-box" hidden>
+          <summary>🔑 Acceso con código (guardaparques)</summary>
+          <p class="hint">Con su código de acceso puede ver y registrar verificaciones y usar 🔄 sin token de GitHub.
+            El código lo da el administrador; es personal y lo que guarde queda firmado con su nombre.</p>
+          <label>Código de acceso
+            <input id="acc-code" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+          </label>
+          <label class="check"><input id="acc-remember" type="checkbox" checked> Recordar en este teléfono
+            <span class="hint">(no lo marque en equipos compartidos)</span></label>
+          <div class="btn-row">
+            <button id="acc-enter" class="btn primary" type="button">Entrar</button>
+            <button id="acc-exit" class="btn ghost" type="button" hidden>Salir</button>
+          </div>
+          <p id="acc-status" class="msg" role="status" aria-live="polite"></p>
+          <div id="acc-admin" hidden>
+            <h3>Guardaparques</h3>
+            <p id="acc-caduca" class="hint"></p>
+            <label>Nombre de la persona
+              <input id="acc-nombre" type="text" maxlength="80" autocomplete="off">
+            </label>
+            <label>Rol
+              <select id="acc-rol">
+                <option value="guardaparque">Guardaparque (verificar y 🔄)</option>
+                <option value="admin">Administrador (además, crea y anula códigos)</option>
+              </select>
+            </label>
+            <div class="btn-row"><button id="acc-crear" class="btn" type="button">Crear código</button></div>
+            <div id="acc-nuevo" class="v-queue" hidden>
+              <p>Código de <b id="acc-nuevo-nombre"></b>: <code id="acc-nuevo-cod" class="acc-cod"></code></p>
+              <p class="hint">Anótelo o envíelo ahora por un medio privado: no se vuelve a mostrar.</p>
+              <div class="btn-row"><button id="acc-copiar" class="btn" type="button">Copiar</button>
+                <button id="acc-nuevo-ok" class="btn ghost" type="button">Listo</button></div>
+            </div>
+            <p id="acc-admin-msg" class="msg" role="status" aria-live="polite"></p>
+            <ul id="acc-lista" class="acc-lista"></ul>
+          </div>
+        </details>
         <fieldset id="reinc-box" class="reinc-box">
           <legend>🔁 Reincidencia de focos de calor</legend>
           <label>Radio de búsqueda en metros (50-5000)

@@ -44,6 +44,10 @@ history_days: 90           # días que se conservan para consultar fechas pasada
 # Repositorio PRIVADO de GitHub donde la página guarda las verificaciones de alertas del área
 # prioritaria (README, «Verificación de alertas»). Vacío = «<este repositorio>-verificaciones».
 verificaciones_repositorio: ""
+# Intermediario para guardaparques (worker/, Cloudflare Workers): con él, la pestaña Verificar y el
+# botón 🔄 funcionan con un código de acceso por persona, sin token de GitHub (README,
+# «Intermediario para guardaparques»). Vacío = la página no ofrece el código de acceso.
+intermediario_url: "https://forestalert-intermediario.psforestal.workers.dev"
 recurrence_days: 365       # días de detecciones para la reincidencia de focos de calor (state/registro.json)
 
 # Cruce de las alertas de Global Forest Watch (DIST-ALERT y alertas integradas) con los focos

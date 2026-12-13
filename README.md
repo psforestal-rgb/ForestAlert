@@ -457,7 +457,8 @@ workflow y la página escriben en repositorios distintos, así que no chocan ent
 **Limitaciones (léalas):**
 
 - Quien tenga acceso al repositorio privado ve todo lo registrado. Para que otra persona
-  verifique, agréguela como colaboradora del repositorio privado y que use su propio *token*.
+  verifique, lo más simple es darle un código de acceso (vea *Intermediario para guardaparques*,
+  abajo); también puede agregarla como colaboradora del repositorio privado con su propio *token*.
 - La lista de requerimientos (qué alertas hay que verificar, sin su estado) sí es pública, porque
   sale de las alertas públicas del mapa.
 - La cola sin enviar y la última copia leída quedan en el almacenamiento del navegador del
@@ -476,8 +477,18 @@ servicio en **Cloudflare Workers** (carpeta `worker/`, gratis): el *token* queda
 como secreto, y cada persona entra con **su propio código de acceso**. El *token* nunca va en la
 página: la página es pública y cualquiera podría leerlo.
 
-> En esta etapa solo está el servicio. La página todavía no lo usa: el campo «código de acceso» en
-> Ajustes y la sección «Guardaparques» llegan en un cambio aparte.
+**En el mapa.** Con la dirección del intermediario en `config.yaml` (`intermediario_url`), Ajustes
+muestra la caja **«Acceso con código»**: la persona escribe su código, toca *Entrar* y desde ahí
+usa la pestaña Verificar (listado, registro, fotos, cola sin señal) y el botón 🔄 sin *token*.
+*Recordar en este teléfono* viene marcado; *Salir* lo borra del teléfono. Si en el mismo teléfono
+también hay un *token* en Ajustes, la página usa el *token* (el modo de antes).
+
+Quien entra con el código de administrador ve además la sección **Guardaparques**: la fecha en que
+caduca el *token* del intermediario (con aviso 30 días antes), un formulario para crear códigos
+(nombre y papel: guardaparque o administrador) y la lista de códigos con su botón *Anular*, que
+pide dos toques. El código nuevo se muestra **una sola vez**, con un botón *Copiar*: envíelo a la
+persona por un medio privado. Mientras no esté instalado el intermediario, la caja dice que no
+responde y todo lo demás del mapa sigue igual.
 
 **Qué puede hacer cada código:**
 
@@ -537,8 +548,10 @@ código de administrador sale como «Administrador»; para otro nombre cambie `A
   workflow).
 - Plan gratuito de Cloudflare Workers: 100 000 solicitudes al día y 10 ms de procesador por
   solicitud. Para unos pocos guardaparques sobra, pero no se midió con uso real.
-- Solo se probó con GitHub simulado en las pruebas y armando el paquete con `wrangler`; no se probó
-  publicado en Cloudflare ni contra GitHub real.
+- El código queda guardado en el navegador del teléfono si se marca *Recordar*; quien use ese
+  teléfono desbloqueado puede usarlo. Desmárquelo en teléfonos compartidos.
+- Solo se probó con GitHub y el intermediario simulados en las pruebas y armando el paquete con
+  `wrangler`; no se probó publicado en Cloudflare, contra GitHub real ni en un teléfono real.
 
 ## Ajustes sencillos (`ajustes.yaml`)
 
