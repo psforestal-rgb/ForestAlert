@@ -1,0 +1,27 @@
+# ForestAlert · intermediario para guardaparques (Cloudflare Workers).
+# Lo publica .github/workflows/intermediario.yml; instalación en el README,
+# sección «Intermediario para guardaparques».
+# Los secretos (GH_TOKEN, ADMIN_CODE) NO van aquí: el workflow los carga con «wrangler secret put».
+name = "forestalert-intermediario"
+main = "intermediario.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+send_metrics = false
+
+[vars]
+REPO = "psforestal-rgb/ForestAlert"
+REPO_PRIVADO = "psforestal-rgb/ForestAlert-verificaciones"
+RAMA_REQUERIMIENTOS = "requerimientos"
+RAMA = "main"
+WORKFLOW = "forestalert.yml"
+# Páginas que pueden usar el intermediario desde el navegador (separadas por coma, sin / final).
+ORIGENES = "https://psforestal-rgb.github.io"
+ADMIN_NOMBRE = "Administrador"
+
+# Límite por dirección IP: 120 solicitudes por minuto (además, 🔄 se limita a una ejecución
+# cada 10 minutos para todos). namespace_id es un número cualquiera, único en la cuenta.
+[[ratelimits]]
+name = "LIMITE"
+namespace_id = "4207"
+simple = { limit = 120, period = 60 }
