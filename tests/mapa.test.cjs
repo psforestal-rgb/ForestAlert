@@ -187,3 +187,28 @@ test('estado conjunto de las fuentes: el peor estado y cuántas tienen problemas
   // Sin orden, se usan las claves del objeto.
   assert.strictEqual(M.sourcesSummary({ gfw: { estado: 'ok' } }).total, 1);
 });
+
+test('periodos de deforestación contados desde la alerta más reciente', () => {
+  // GFW publica con atraso: el 12-12-2026 la más reciente era del 03-12.
+  const pts = [{ fecha: '2026-11-18' }, { fecha: '2026-12-03' }, { fecha: '2026-11-27' }, { fecha: '2026-11-26' }, {}, { fecha: 'x' }];
+  const ref = M.latestDay(pts);
+  assert.equal(ref, '2026-12-03');
+  assert.equal(M.latestDay([]), null);
+  assert.equal(M.latestDay(null), null);
+  assert.equal(M.latestDay([{ fecha: '2026-12-01T10:00Z' }]), '2026-12-01');
+  // 7 días: del 27-11 al 03-12, ambos incluidos.
+  const keep = pts.filter((p) => M.withinDays(p.fecha, ref, 7)).map((p) => p.fecha);
+  assert.deepEqual(keep, ['2026-12-03', '2026-11-27']);
+  assert.equal(M.periodStart(ref, 7), '2026-11-27');
+  assert.equal(M.periodStart(ref, 1), '2026-12-03');
+  assert.equal(M.periodStart(null, 7), null);
+  // Con la semana más reciente siempre hay al menos una alerta si hay datos.
+  assert.ok(pts.some((p) => M.withinDays(p.fecha, ref, 7)));
+  // Sin periodo (todo) o sin referencia: no se filtra; fecha ilegible con periodo: fuera.
+  assert.equal(M.withinDays('2020-01-01', ref, null), true);
+  assert.equal(M.withinDays('2020-01-01', null, 7), true);
+  assert.equal(M.withinDays(undefined, ref, 7), false);
+  // Cruce de mes y de año.
+  assert.equal(M.withinDays('2026-12-26', '2027-01-01', 7), true);
+  assert.equal(M.withinDays('2026-12-25', '2027-01-01', 7), false);
+});

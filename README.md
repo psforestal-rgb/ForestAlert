@@ -135,7 +135,10 @@ Cada ejecución del workflow publica una página en GitHub Pages
   Quien ya usaba la app en el teléfono ve también los 7 días la primera vez, porque antes no se guardaba si el
   periodo «todo» era una elección.
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
-  deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA).
+  deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA). Los periodos de deforestación («últimos 7 días») y
+  el color de las alertas recientes se cuentan **hasta la alerta más reciente** de los datos, no hasta hoy: GFW
+  publica con días o semanas de atraso (el 12-12-2026 la más reciente era del 03-12), y contados desde hoy los
+  7 días dejaban el mapa sin deforestación. La fecha de referencia sale bajo el selector y en la leyenda.
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
   su nivel, fecha, punto central en CRTM05, ASP en la que está o la más cercana (los mismos
   textos que los mensajes), enlace a Google Maps y botón "Ver en el mapa".
