@@ -276,13 +276,18 @@ test('SAFE_PHOTO acepta solo las rutas que escribe photoPath', () => {
   }
 });
 
-test('la página no guarda nada en el repositorio público ni usa raw.githubusercontent.com', () => {
+test('la página no guarda nada en el repositorio público; por raw.githubusercontent.com solo lee la lista pública', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'app.js'), 'utf8');
   const a = src.indexOf('// ---------------------------------------------- verificación de alertas');
   const b = src.indexOf('// ------------------------------------------------- zoom al área prioritaria');
   const block = src.slice(a, b);
   assert.ok(a > 0 && b > a);
-  assert.equal(block.includes('raw.githubusercontent.com'), false);
+  // Un solo uso: vrLoadPublic lee requerimientos.json (público, sin estado) para mostrar el código
+  // de verificación en las ventanas sin token ni código. Lo registrado nunca sale por ahí.
+  assert.equal(block.split('raw.githubusercontent.com').length - 1, 1);
+  const pub = block.slice(block.indexOf('async function vrLoadPublic'), block.indexOf('async function vrLoad()'));
+  assert.match(pub, /raw\.githubusercontent\.com\/\$\{repo\(\)\.nombre\}\/\$\{encPath\(VR_REQ_BRANCH\)\}\/\$\{encPath\(VR_REQ_FILE\)\}/);
+  assert.equal(/Authorization|getToken|getCode|VR_DOC_FILE|method:/.test(pub), false, 'sin credenciales y solo lectura');
   assert.equal(/branch:/.test(block), false, 'escribe en la rama principal del repositorio privado');
   assert.match(block, /\/repos\/\$\{vrPrivName\(\)\}\/contents\//);
   const html = fs.readFileSync(path.join(__dirname, '..', 'site', 'index.html'), 'utf8');
