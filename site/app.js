@@ -840,6 +840,7 @@
       <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
       <p>CRTM05: ${esc(crtm(p.crtm05))}<br>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
       ${f ? `<p>Foco de ${cnt(f.n, 'detección', 'detecciones')}. ${esc(f.asp || '')}</p>` : ''}
+      ${vrSlot('incendio', f || { lat: p.lat, lon: p.lon, ultima: p.fecha, area: p.area })}
       ${reincHtml(p)}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
       <a href="${firmsLink(p.lat, p.lon)}" target="_blank" rel="noopener">Mapa FIRMS</a>
@@ -1231,6 +1232,7 @@
         <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
         <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
         ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}${esc(haSuffix(defoArea(zoneAllPts(z.id))))}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
+        ${vrSlot('deforestacion', z || { lat: p.lat, lon: p.lon, ultima: p.fecha, area: p.area })}
         <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a>
         ${navButtonsFor({
           kind: 'defo', lat: p.lat, lon: p.lon, when: p.fecha, productos: [],
@@ -3457,6 +3459,8 @@
     window.addEventListener('hashchange', () => {
       const sh = parseShareHash();
       if (sh) { pendingShare = sh; handleSharedFoco(); }
+      const vid = parseVerifHash();
+      if (vid) vrShow(vid);
     });
     $('#defo-sort').addEventListener('change', (e) => { prefs.defoSort = e.target.value; savePrefs(); renderDefo(); });
   }
@@ -4456,6 +4460,10 @@
   const VR = {
     reqs: [], doc: RQ ? RQ.emptyDoc() : null, loaded: false, missing: false, error: '', leido: null,
     copia: false, busy: false, loading: null, login: null, loginFor: '', form: null, priv: '',
+    // pub: copia pública del listado (solo códigos y lugares, sin estado), leída sin token ni
+    // código para mostrar el código de verificación en las ventanas del mapa. target: código
+    // que se quiere ver en la pestaña Verificar cuando el listado termine de leerse.
+    pub: [], pubLoaded: false, pubLoading: null, target: '',
   };
   const vrPrivName = () => {
     const rp = repo();
@@ -4533,6 +4541,41 @@
     }
   }
 
+  // Lista pública de requerimientos (rama «requerimientos» del repositorio público): no lleva
+  // el estado de las verificaciones, que está en el repositorio privado. Sirve para que las
+  // ventanas del mapa muestren el código de verificación también sin token ni código de acceso.
+  const VR_PUB_KEY = 'forestalert.verif.publico.v1';
+  async function vrLoadPublic() {
+    if (!RQ || !repo() || !repo().nombre) return null;
+    if (VR.pubLoading) return VR.pubLoading;
+    VR.pubLoading = (async () => {
+      try {
+        const url = `https://raw.githubusercontent.com/${repo().nombre}/${encPath(VR_REQ_BRANCH)}/${encPath(VR_REQ_FILE)}?t=${Date.now()}`;
+        const r = await fetch(url, { cache: 'no-store' });
+        if (r.status === 404) {
+          VR.pub = [];
+        } else {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          VR.pub = RQ.normalizeRequests(await r.json());
+        }
+        VR.pubLoaded = true;
+        storage.set(VR_PUB_KEY, { repo: repo().nombre, reqs: VR.pub });
+      } catch (e) {
+        // Sin señal: la última copia leída en este teléfono (también es pública).
+        const copy = storage.get(VR_PUB_KEY);
+        if (!VR.pubLoaded && copy && copy.repo === repo().nombre && Array.isArray(copy.reqs)) {
+          VR.pub = RQ.normalizeRequests({ requerimientos: copy.reqs });
+          VR.pubLoaded = true;
+        }
+      } finally {
+        VR.pubLoading = null;
+      }
+      vrFillSlots(document);
+      return VR.pub;
+    })();
+    return VR.pubLoading;
+  }
+
   async function vrLoad() {
     if (!RQ || !repo() || !repo().nombre) return null;
     if (VR.loading) return VR.loading;
@@ -4542,6 +4585,7 @@
         const mode = accessMode();
         if (!mode) {
           vrReset();
+          await vrLoadPublic();
           return VR;
         }
         if (navigator.onLine === false) throw new Error('sin conexión');
@@ -4842,31 +4886,92 @@
     if (!RQ || !M.isPriority(levelOf(x.area))) return '';
     return `<div class="vr-slot" data-vr-tipo="${tipo}" data-vr-lat="${x.lat}" data-vr-lon="${x.lon}" data-vr-when="${esc(x.ultima || '')}"></div>`;
   }
+  // Enlace a un requerimiento en la pestaña Verificar (#verificar=D-2026-0001): sirve también
+  // para copiarlo y compartirlo, y abre la pestaña al cargar la página.
+  const VR_ID_RE = /^[A-Z]-\d{4}-\d{1,6}$/;
+  const vrLink = (id) => `#verificar=${encodeURIComponent(id)}`;
   function vrFillSlots(root) {
     if (!RQ || !root) return;
     const slots = root.querySelectorAll ? root.querySelectorAll('.vr-slot') : [];
     if (!slots.length) return;
-    const doc = vrDoc();
-    const queued = vrQueuedIds();
+    // Con acceso: el listado completo, con estado. Sin acceso: solo la lista pública de códigos.
+    const full = VR.loaded;
+    const reqs = full ? VR.reqs : VR.pub;
+    const doc = full ? vrDoc() : null;
+    const queued = full ? vrQueuedIds() : new Set();
     for (const s of slots) {
-      if (!VR.loaded) { s.innerHTML = ''; continue; }
-      const r = RQ.matchRequest(VR.reqs, s.dataset.vrTipo, Number(s.dataset.vrLat), Number(s.dataset.vrLon), s.dataset.vrWhen);
+      if (!full && !VR.pubLoaded) { s.innerHTML = ''; continue; }
+      const r = RQ.matchRequest(reqs, s.dataset.vrTipo, Number(s.dataset.vrLat), Number(s.dataset.vrLon), s.dataset.vrWhen);
       if (!r) {
         s.innerHTML = '<p class="vr-line muted">✅ Verificación: entra al listado en la próxima actualización del mapa.</p>';
         continue;
       }
-      const st = RQ.currentState(doc, r.id);
-      const q = st.historial.some((e) => queued.has(e.id));
-      const res = st.resultado ? ` · ${esc(RQ.resultadoCorto(r.tipo, st.resultado))}` : '';
-      s.innerHTML = `<p class="vr-line">✅ ${esc(r.id)}: ${vrBadge(st, q)}${res}
-        <button type="button" class="v-touch" data-vr-open="${esc(r.id)}">Verificar</button></p>`;
+      let estado = '';
+      if (full) {
+        const st = RQ.currentState(doc, r.id);
+        const q = st.historial.some((e) => queued.has(e.id));
+        estado = ` ${vrBadge(st, q)}${st.resultado ? ` · ${esc(RQ.resultadoCorto(r.tipo, st.resultado))}` : ''}`;
+      }
+      s.innerHTML = `<p class="vr-line">✅ Código de verificación: <b class="vr-code">${esc(r.id)}</b>${estado}</p>
+        <p class="vr-line"><a class="v-touch vr-link" href="${vrLink(r.id)}" data-vr-show="${esc(r.id)}">Abrir en Verificar</a>
+        ${full ? `<button type="button" class="v-touch" data-vr-open="${esc(r.id)}">Registrar verificación</button>` : ''}</p>`;
     }
+  }
+  // Abre la pestaña Verificar con la tarjeta del requerimiento a la vista. Sin token ni código la
+  // pestaña pide el acceso y la tarjeta se muestra cuando el listado termine de leerse.
+  function vrShow(id) {
+    if (!VR_ID_RE.test(String(id || ''))) return;
+    VR.target = id;
+    closeDetail();
+    if (map && map.closePopup) map.closePopup();
+    const was = prefs.tab;
+    selectTab('verificar', { expand: true });
+    if (was === 'verificar') {
+      if (VR.loaded) vrScrollToTarget();
+      else vrLoad();
+    }
+  }
+  function vrScrollToTarget() {
+    const id = VR.target;
+    if (!id || !VR.loaded || prefs.tab !== 'verificar') return;
+    const r = vrReq(id);
+    if (!r) {
+      VR.target = '';
+      toast(`${id} no está en el listado de verificación.`);
+      return;
+    }
+    // Si el filtro la oculta, se pasa a «Todas» para que se vea.
+    const visible = RQ.listFor(VR.reqs, vrDoc(), { estado: prefs.vrEstado, tipo: prefs.vrTipo }).some((x) => x.req.id === id);
+    if (!visible) {
+      prefs.vrEstado = 'todas';
+      prefs.vrTipo = 'todos';
+      savePrefs();
+      const est = $('#vr-estado');
+      const tipo = $('#vr-tipo');
+      if (est) est.value = 'todas';
+      if (tipo) tipo.value = 'todos';
+      vrRenderPanel();
+    }
+    const card = $(`#vr-list [data-vr-id="${id}"]`);
+    VR.target = '';
+    if (!card) return;
+    for (const c of $$('#vr-list .vr-target')) c.classList.remove('vr-target');
+    card.classList.add('vr-target');
+    if (card.scrollIntoView) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  function parseVerifHash() {
+    const m = /^#verificar=([^&]+)$/.exec(location.hash || '');
+    if (!m) return '';
+    let id = '';
+    try { id = decodeURIComponent(m[1]); } catch (e) { return ''; }
+    return VR_ID_RE.test(id) ? id : '';
   }
 
   // --- pestaña Verificar
   function vrRender() {
     vrRenderPanel();
     vrFillSlots(document);
+    vrScrollToTarget();
   }
   function vrRenderPanel() {
     const panel = $('[data-panel="verificar"]');
@@ -4939,6 +5044,7 @@
     for (const { req: r, st, nueva } of rows.slice(0, MAX_CARDS)) {
       const li = document.createElement('li');
       li.className = cardClass(r.area) + ' vr-card';
+      li.dataset.vrId = r.id;
       const q = st.historial.some((e) => queued.has(e.id));
       const last = st.historial.length ? `<p class="muted">Última verificación: ${esc(fmtDayY(st.fecha))}${st.responsable ? ' · ' + esc(st.responsable) : ''}</p>` : '';
       li.innerHTML = `<h3>${VR_ICON[r.tipo] || ''} ${esc(r.id)} ${vrBadge(st, q)}</h3>
@@ -5113,6 +5219,8 @@
     document.addEventListener('click', (e) => {
       const open = e.target.closest('[data-vr-open]');
       if (open) { e.preventDefault(); vrOpenForm(open.dataset.vrOpen); return; }
+      const show = e.target.closest('[data-vr-show]');
+      if (show) { e.preventDefault(); vrShow(show.dataset.vrShow); return; }
       const go = e.target.closest('[data-vr-go]');
       if (go) { e.preventDefault(); vrGo(go.dataset.vrGo); return; }
       const foto = e.target.closest('[data-vr-foto]');
@@ -5299,6 +5407,9 @@
     await loadHistIndex();
     loadRegistro(); // no se espera: los focos se muestran ya y la reincidencia aparece al llegar
     await handleSharedFoco();
+    // Enlace a un requerimiento (#verificar=…): abre la pestaña Verificar con esa tarjeta.
+    const vid = parseVerifHash();
+    if (vid) vrShow(vid);
     // Listado de verificación: no se espera (el mapa ya se ve); al llegar se envía lo pendiente.
     vrLoad().then(() => vrFlush(false));
     setInterval(() => { loadData(false).then(() => vrLoad()); }, REFRESH_MS);

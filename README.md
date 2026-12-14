@@ -374,8 +374,16 @@ Verla en su ordenador sin publicar: `python -m forestalert site --out _site` y
 Cada foco de calor o píxel de deforestación que cae dentro del área prioritaria (nivel
 `PRIORITARIA`, hoy Tapantí, Los Quetzales, Río Macho y Cerro Las Vueltas con su franja de 2 km)
 entra a un **listado de requerimientos de verificación**. Se ve en la pestaña **Verificar**
-(en el teléfono, el botón ✅ de la barra de abajo, con el número de requerimientos abiertos) y en
-el detalle de cada foco o zona del área prioritaria, con el botón *Verificar*.
+(en el teléfono, el botón ✅ de la barra de abajo, con el número de requerimientos abiertos).
+
+**En el mapa.** Al tocar un foco de calor, una zona o un píxel de deforestación del área
+prioritaria, la ventana (o la ficha del teléfono) muestra su **código de verificación** (por
+ejemplo `D-2026-0001`) y el enlace **Abrir en Verificar**, que pasa a esa pestaña con la tarjeta
+de ese requerimiento a la vista (si el filtro la ocultaba, cambia a «Todas»). Con *token* o código
+de acceso también se ven el estado y el botón *Registrar verificación*. El enlace se puede copiar y
+compartir: `…/ForestAlert/#verificar=D-2026-0001` abre la página directamente en esa tarjeta.
+Si la alerta todavía no tiene código (entra al listado en la siguiente actualización del mapa), la
+ventana lo dice. Las alertas fuera del área prioritaria no llevan código.
 
 **Cómo se forma el listado.** Después de cada ejecución que publica el mapa, el job
 `verificacion` de `forestalert.yml` (módulo `forestalert/requerimientos.py`) suma las
@@ -435,9 +443,11 @@ El repositorio privado se llama, por omisión, como este con `-verificaciones` a
 Si el repositorio existe pero es **público**, la página no lee ni escribe nada en él y avisa que lo
 cambie a privado.
 
-**Token.** Sin *token* la pestaña Verificar no lee ni muestra nada (tampoco la copia guardada en el
-teléfono) y las ventanas del mapa no muestran el estado de verificación. Con el *token* de Ajustes
-se lee el listado y lo registrado, todo por la API de GitHub y al día.
+**Token.** Sin *token* ni código de acceso la pestaña Verificar no lee ni muestra nada (tampoco la
+copia guardada en el teléfono) y las ventanas del mapa no muestran el estado de verificación: solo
+el código, que sale de la lista pública de requerimientos (rama `requerimientos`, leída sin
+*token*). Con el *token* de Ajustes se lee el listado y lo registrado, todo por la API de GitHub y
+al día.
 
 **Fotos.** El teléfono reduce la foto a 1280 px de lado mayor en JPEG (unos 150–300 KB) y, al
 redibujarla, quita el EXIF con la posición GPS. Va al repositorio privado, así que no pesa en el

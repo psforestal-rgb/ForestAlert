@@ -165,6 +165,10 @@ function make(opts) {
     M: { isPriority: (n) => n === 'PRIORITARIA' },
     levelOf: () => 'PRIORITARIA',
     MAX_CARDS: 150,
+    closeDetail: () => { log.closed = (log.closed || 0) + 1; },
+    map: { closePopup: () => { log.popupClosed = (log.popupClosed || 0) + 1; } },
+    selectTab: (name) => { log.tabs = (log.tabs || []).concat(name); ctx.prefs.tab = name; },
+    location: { hash: '' },
     console,
   };
   ctx.storage = {
@@ -174,7 +178,7 @@ function make(opts) {
   };
   ctx.accessMode = () => (ctx.getToken() ? 'token' : ctx.getCode() ? 'codigo' : '');
   vm.createContext(ctx);
-  vm.runInContext(`${block}\nthis.T = { VR, vrLoad, vrFlush, vrQueue, vrSetQueue, vrDoc, vrSlot, vrNewId, vrShowPhoto, vrPrivName, VR_QUEUE_KEY };`, ctx);
+  vm.runInContext(`${block}\nthis.T = { VR, vrLoad, vrLoadPublic, vrFlush, vrQueue, vrSetQueue, vrDoc, vrSlot, vrFillSlots, vrShow, vrScrollToTarget, parseVerifHash, vrNewId, vrShowPhoto, vrPrivName, VR_QUEUE_KEY };`, ctx);
   return { T: ctx.T, gh, it, log, ls, ctx };
 }
 
@@ -200,7 +204,7 @@ test('el nombre del repositorio privado sale de alertas.json o, si falta, de «<
   assert.equal(make({ noRepo: true }).T.vrPrivName(), '');
 });
 
-test('sin token no lee ni muestra nada, tampoco la copia guardada en el teléfono', async () => {
+test('sin token no lee ni muestra nada privado, tampoco la copia guardada en el teléfono', async () => {
   const t1 = make();
   await t1.T.vrLoad();
   const copy = Object.fromEntries(t1.ls);
@@ -209,7 +213,9 @@ test('sin token no lee ni muestra nada, tampoco la copia guardada en el teléfon
   assert.equal(t2.T.VR.loaded, false);
   deq(t2.T.VR.reqs, []);
   assert.equal(t2.gh.log.length, 0);
-  assert.equal(t2.log.fetched.length, 0);
+  // Solo la lista pública de códigos, sin token y por raw.githubusercontent.com (aquí falla).
+  deq(t2.log.fetched.map((f) => f.url.replace(/\?t=\d+$/, '')), [`https://raw.githubusercontent.com/${REPO}/requerimientos/requerimientos.json`]);
+  assert.equal(t2.T.VR.pubLoaded, false);
   assert.equal(t2.T.vrSlot('incendio', { area: 'x', lat: 9.7, lon: -83.78 }).includes('vr-slot'), true);
   // Si el token se borra después de leer, el listado se oculta.
   const t3 = make();
@@ -466,4 +472,131 @@ test('sin token ni código pero con intermediario: pide el código', async () =>
   await t.T.vrFlush(true);
   assert.match(t.log.asked[0], /código de acceso/);
   assert.equal(t.it.log.length, 0);
+});
+
+// ------------------------------------------------- código de verificación en las ventanas
+// Huecos (.vr-slot) de mentira, como los que dejan las ventanas de focos y deforestación.
+function slotRoot(list) {
+  const slots = list.map(([tipo, lat, lon, when]) => ({
+    dataset: { vrTipo: tipo, vrLat: String(lat), vrLon: String(lon), vrWhen: when || '' }, innerHTML: '',
+  }));
+  return { slots, root: { querySelectorAll: (sel) => (sel === '.vr-slot' ? slots : []) } };
+}
+const rawOk = (data) => async (url) => {
+  assert.match(url, /^https:\/\/raw\.githubusercontent\.com\/dueno\/ForestAlert\/requerimientos\/requerimientos\.json\?t=\d+$/);
+  return { ok: true, status: 200, json: async () => data };
+};
+
+test('sin acceso, la ventana muestra el código y el enlace a Verificar, sin estado', async () => {
+  const t = make({ token: '', fetch: rawOk(REQS) });
+  await t.T.vrLoad();
+  assert.equal(t.T.VR.loaded, false, 'el listado privado sigue sin leerse');
+  assert.equal(t.T.VR.pubLoaded, true);
+  assert.equal(t.gh.log.length, 0, 'nada por la API de GitHub');
+  const { slots, root } = slotRoot([['incendio', 9.7001, -83.7801, '2026-12-12T08:00:00Z']]);
+  t.T.vrFillSlots(root);
+  const html = slots[0].innerHTML;
+  assert.match(html, /Código de verificación: <b class="vr-code">F-2026-0001<\/b>/);
+  assert.match(html, /href="#verificar=F-2026-0001" data-vr-show="F-2026-0001">Abrir en Verificar/);
+  assert.doesNotMatch(html, /data-vr-open/, 'sin acceso no se ofrece registrar');
+  assert.doesNotMatch(html, /Pendiente|v-badge/, 'sin acceso no se muestra el estado');
+});
+
+test('con acceso, la ventana muestra código, estado, enlace y Registrar', async () => {
+  const t = make();
+  await t.T.vrLoad();
+  const { slots, root } = slotRoot([['incendio', 9.7, -83.78, '2026-12-12T08:00:00Z']]);
+  t.T.vrFillSlots(root);
+  const html = slots[0].innerHTML;
+  assert.match(html, /<b class="vr-code">F-2026-0001<\/b>/);
+  assert.match(html, /v-badge/);
+  assert.match(html, /data-vr-show="F-2026-0001"/);
+  assert.match(html, /data-vr-open="F-2026-0001">Registrar verificación/);
+});
+
+test('alerta del área prioritaria que todavía no tiene requerimiento: lo dice, sin código', async () => {
+  const t = make({ token: '', fetch: rawOk(REQS) });
+  await t.T.vrLoad();
+  // Otro tipo y un punto lejano: ninguno tiene requerimiento.
+  const { slots, root } = slotRoot([['deforestacion', 9.7, -83.78, '2026-12-12'], ['incendio', 10.5, -84.5, '2026-12-12T08:00:00Z']]);
+  t.T.vrFillSlots(root);
+  for (const sl of slots) {
+    assert.match(sl.innerHTML, /entra al listado en la próxima actualización/);
+    assert.doesNotMatch(sl.innerHTML, /data-vr-show/);
+  }
+});
+
+test('lista pública: sin señal usa la última copia; si no hay copia, deja el hueco vacío', async () => {
+  const t1 = make({ token: '', fetch: rawOk(REQS) });
+  await t1.T.vrLoad();
+  const copy = Object.fromEntries(t1.ls);
+  const t2 = make({ token: '', localStorage: copy, fetch: async () => { throw new TypeError('Failed to fetch'); } });
+  await t2.T.vrLoadPublic();
+  assert.equal(t2.T.VR.pubLoaded, true);
+  deq(t2.T.VR.pub.map((r) => r.id), ['F-2026-0001']);
+  const t3 = make({ token: '', fetch: async () => { throw new TypeError('Failed to fetch'); } });
+  await t3.T.vrLoadPublic();
+  const { slots, root } = slotRoot([['incendio', 9.7, -83.78, '2026-12-12T08:00:00Z']]);
+  slots[0].innerHTML = 'viejo';
+  t3.T.vrFillSlots(root);
+  assert.equal(slots[0].innerHTML, '');
+  // Rama sin el archivo todavía: lista vacía, la ventana dice que entra en la próxima actualización.
+  const t4 = make({ token: '', fetch: async () => ({ ok: false, status: 404 }) });
+  await t4.T.vrLoadPublic();
+  assert.equal(t4.T.VR.pubLoaded, true);
+  t4.T.vrFillSlots(root);
+  assert.match(slots[0].innerHTML, /próxima actualización/);
+});
+
+test('enlace #verificar=: solo códigos válidos', () => {
+  const t = make();
+  const at = (h) => { t.ctx.location.hash = h; return t.T.parseVerifHash(); };
+  assert.equal(at('#verificar=D-2026-0001'), 'D-2026-0001');
+  assert.equal(at('#verificar=I-2026-0123'), 'I-2026-0123');
+  assert.equal(at('#verificar=D-2026-0001%3Cscript%3E'), '');
+  assert.equal(at('#verificar=../x'), '');
+  assert.equal(at('#verificar=%E0%A4%A'), '', 'codificación rota');
+  assert.equal(at('#foco=9.7,-83.7'), '');
+  assert.equal(at(''), '');
+});
+
+test('Abrir en Verificar: cierra la ventana, pasa a la pestaña y muestra la tarjeta aunque el filtro la oculte', async () => {
+  const t = make();
+  await t.T.vrLoad();
+  // La tarjeta de mentira y el resto de la pestaña.
+  const card = { classList: { list: new Set(), add(c) { this.list.add(c); }, remove(c) { this.list.delete(c); } }, scrolled: 0, scrollIntoView() { this.scrolled += 1; } };
+  const est = { value: 'cerrada' };
+  const tipo = { value: 'deforestacion' };
+  t.ctx.$ = (sel) => (sel === '#vr-list [data-vr-id="F-2026-0001"]' ? card : sel === '#vr-estado' ? est : sel === '#vr-tipo' ? tipo : null);
+  t.ctx.prefs.vrEstado = 'cerrada'; // la alerta está pendiente: con este filtro no se ve
+  t.ctx.prefs.tab = 'mapa';
+  t.T.vrShow('F-2026-0001');
+  deq(t.log.tabs, ['verificar']);
+  assert.equal(t.log.closed, 1);
+  assert.equal(t.log.popupClosed, 1);
+  // selectTab de verdad vuelve a leer y llama a vrRender; aquí se hace a mano.
+  t.T.vrScrollToTarget();
+  assert.equal(t.ctx.prefs.vrEstado, 'todas');
+  assert.equal(t.ctx.prefs.vrTipo, 'todos');
+  assert.equal(est.value, 'todas');
+  assert.equal(card.scrolled, 1);
+  assert.ok(card.classList.list.has('vr-target'));
+  assert.equal(t.T.VR.target, '');
+  // Un código que no existe: aviso, sin moverse de pestaña más de una vez.
+  t.T.vrShow('D-2026-9999');
+  t.T.vrScrollToTarget();
+  assert.match(t.log.toasts.pop(), /D-2026-9999 no está en el listado/);
+  // Algo que no es un código: no hace nada.
+  t.T.vrShow('<b>');
+  deq(t.log.tabs, ['verificar', 'verificar']);
+});
+
+test('Abrir en Verificar sin acceso: la tarjeta queda pendiente hasta que se lea el listado', async () => {
+  const t = make({ token: '', fetch: rawOk(REQS) });
+  await t.T.vrLoad();
+  t.ctx.prefs.tab = 'mapa';
+  t.T.vrShow('F-2026-0001');
+  t.T.vrScrollToTarget();
+  assert.equal(t.T.VR.target, 'F-2026-0001', 'espera a que la persona escriba su código o token');
+  assert.equal(t.log.toasts.length, 0);
 });
