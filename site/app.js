@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v18'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v19'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -112,6 +112,17 @@
       daily: true,
       labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
       opt: { maxZoom: 19, maxNativeZoom: 9 },
+    },
+    // Imagen de 30 m (NASA HLS: Landsat 8/9 y Sentinel-2) de la pasada más reciente con el área
+    // prioritaria despejada (hls.js elige la fecha). Cada pasada cubre una franja: debajo va el
+    // satélite de Esri (otra fecha) para que lo que la pasada no cubre no quede vacío.
+    hls: {
+      name: 'Satélite 30 m (NASA HLS)',
+      daily: true,
+      hls: true,
+      under: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      opt: { maxZoom: 19, maxNativeZoom: 12 },
     },
   };
 
@@ -492,9 +503,159 @@
     p.then((v) => { if (!v) delete gibsChoices[key]; }); // si no hubo nada, se reintenta la próxima vez
     return p;
   }
+  // ------------------------------------------- imagen de 30 m (NASA HLS)
+  // La fecha se elige midiendo el área prioritaria en las teselas de HLS (hls.js): la más reciente
+  // con al menos el 70 % del área despejada, o la más despejada de los últimos 45 días. La búsqueda
+  // pide 2 teselas pequeñas por fecha y satélite, tres fechas a la vez, y se guarda 6 horas.
+  const HLS_LIVE_TTL = 6 * 60 * 60 * 1000;
+  const hlsChoices = {};
+  let hlsLayer = null;
+  let hlsMaskMemo = null;
+  function hlsMask() {
+    const H = window.ForestAlertHls;
+    const C = window.ForestAlertCercano;
+    if (!H || !C || !AREAS_GEO) return null;
+    if (hlsMaskMemo && hlsMaskMemo.geo === AREAS_GEO) return hlsMaskMemo.mask;
+    const ids = prioAreaIds();
+    const polys = [];
+    for (const f of AREAS_GEO.features) if (f.geometry && ids.has(f.properties.id)) polys.push(...C.polygonsOf(f.geometry));
+    const mask = H.areaMask(polys, H.PROBE_ZOOM, 1).filter((t) => t.puntos.length);
+    hlsMaskMemo = { geo: AREAS_GEO, mask };
+    return mask;
+  }
+  // RGBA de una tesela de HLS; null si GIBS no tiene esa fecha (404: se cuenta como sin datos).
+  // Lanza error si no se pudo descargar o leer (sin red, o sin permiso para leer los píxeles).
+  async function hlsTilePixels(layer, date, x, y) {
+    const H = window.ForestAlertHls;
+    const res = await fetch(H.tileUrl(layer, date, H.PROBE_ZOOM, x, y), { mode: 'cors', credentials: 'omit' });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bmp = await createImageBitmap(await res.blob());
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext('2d');
+    g.drawImage(bmp, 0, 0, 256, 256);
+    if (typeof bmp.close === 'function') bmp.close();
+    return g.getImageData(0, 0, 256, 256).data;
+  }
+  function chooseHls(day) {
+    const key = day || '';
+    const cached = hlsChoices[key];
+    if (cached && (day || Date.now() - cached.t < HLS_LIVE_TTL)) return cached.p;
+    const H = window.ForestAlertHls;
+    const mask = hlsMask();
+    if (!H || !mask || !mask.length) return Promise.resolve({ pick: null, errores: 0, sinArea: true });
+    let errores = 0;
+    let medidas = 0;
+    const measure = async (src, date) => {
+      try {
+        const parts = await Promise.all(mask.map(async (t) => H.countTile(await hlsTilePixels(src.layer, date, t.x, t.y), t.puntos)));
+        medidas += 1;
+        return H.addCounts(parts);
+      } catch (e) {
+        errores += 1;
+        return null;
+      }
+    };
+    const from = day || localDate(new Date().toISOString());
+    const p = H.choose(measure, from).then((pick) => ({ pick, errores, medidas, sinArea: false }));
+    hlsChoices[key] = { t: Date.now(), p };
+    p.then((v) => { if (!v.pick) delete hlsChoices[key]; }); // sin imagen: se vuelve a buscar la próxima vez
+    return p;
+  }
+  // Recuadro en el mapa con la fecha y el satélite de la imagen de 30 m (solo con ese fondo).
+  const hlsInfo = L.control({ position: 'topright' });
+  hlsInfo.onAdd = function () {
+    this._div = L.DomUtil.create('div', 'hls-info');
+    this._div.hidden = true;
+    L.DomEvent.disableClickPropagation(this._div);
+    return this._div;
+  };
+  // Se añade después del recuadro del área prioritaria (más abajo) para quedar debajo de él.
+  function showHlsInfo(html) {
+    const div = hlsInfo._div;
+    if (!div) return;
+    div.hidden = !html;
+    div.innerHTML = html || '';
+  }
+  // Una línea con satélite, fecha y cuánto del área prioritaria se ve despejado; al tocarla, las
+  // notas (en el teléfono empieza cerrada para no tapar el mapa).
+  function hlsInfoHtml(c) {
+    const H = window.ForestAlertHls;
+    const pct = Math.round(c.despejado * 100);
+    const nubes = Math.round(c.nubes * 100);
+    const notes = [];
+    if (c.despejado < H.BUENO) notes.push(`Es la más despejada de los últimos ${H.DIAS} días.`);
+    notes.push(`${pct} % del área prioritaria tiene imagen despejada`
+      + (nubes ? `; en lo que cubre la pasada, el ${nubes} % es nube.` : '.'));
+    notes.push('Fuera de esta pasada se ve el satélite de Esri, que es de otra fecha.');
+    notes.push('La nube se estima por el color: la bruma y las sombras de nubes no se cuentan.');
+    return `<details${isPhone() ? '' : ' open'}><summary><span class="hls-title">Imagen 30 m</span> · `
+      + `${esc(c.source.name)} · ${esc(fmtDay(c.date, true))} · ${pct} % despejado</summary>`
+      + notes.map((t) => `<div class="hls-muted">${esc(t)}</div>`).join('') + '</details>';
+  }
+  // Capa de teselas de HLS en lienzo: los píxeles negros sin datos del borde de la pasada quedan
+  // transparentes. Si no se pueden leer los píxeles (sin permiso del servidor), se dibuja la tesela tal cual.
+  const HlsLayer = L.GridLayer.extend({
+    initialize(url, options) {
+      this._url = url;
+      L.GridLayer.prototype.initialize.call(this, options);
+    },
+    createTile(coords, done) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const g = canvas.getContext('2d');
+        g.drawImage(img, 0, 0, 256, 256);
+        try {
+          const data = g.getImageData(0, 0, 256, 256);
+          if (window.ForestAlertHls.clearNoData(data.data)) g.putImageData(data, 0, 0);
+        } catch (e) { /* lienzo sin permiso de lectura: queda la tesela original */ }
+        done(null, canvas);
+      };
+      // 404 (fecha sin pasada en esta tesela) u otro error: tesela vacía, se ve el satélite de debajo.
+      img.onerror = () => done(new Error('tesela HLS'), canvas);
+      img.src = L.Util.template(this._url, coords);
+      return canvas;
+    },
+  });
+  function setHlsBase(b, token) {
+    const day = histDay;
+    const under = BASEMAPS.sat;
+    // Mientras se busca (o si no hay imagen) se ve el satélite de Esri, para no dejar el fondo vacío.
+    baseLayer = L.tileLayer(b.under, Object.assign({}, under.opt, { maxZoom: b.opt.maxZoom })).addTo(map);
+    if (!hlsMask()) {
+      // Las áreas aún no se cargaron: se vuelve a llamar al tenerlas (init).
+      showHlsInfo('<div class="hls-title">Imagen 30 m</div><div>Cargando el área prioritaria…</div>');
+      return;
+    }
+    const cached = hlsChoices[day || ''];
+    if (!cached) showHlsInfo('<div class="hls-title">Imagen 30 m</div><div>Buscando la pasada más reciente y despejada sobre el área prioritaria…</div>');
+    chooseHls(day).then((res) => {
+      if (token !== baseToken) return; // se cambió de fondo o de día mientras tanto
+      const H = window.ForestAlertHls;
+      const c = res.pick;
+      if (!c) {
+        showHlsInfo(null);
+        const when = day ? `en los ${H.DIAS} días anteriores al ${fmtDay(day, true)}` : `en los últimos ${H.DIAS} días`;
+        toast(res.errores && !res.medidas && !res.sinArea
+          ? 'No se pudo consultar la imagen de 30 m de NASA (¿sin conexión?): se muestra el satélite de Esri.'
+          : `NASA no tiene imagen de 30 m del área prioritaria con al menos ${Math.round(H.MINIMO * 100)} % despejado ${when}: se muestra el satélite de Esri.`);
+        return;
+      }
+      hlsLayer = new HlsLayer(H.url(c.source.layer, c.date), Object.assign({}, b.opt, {
+        attribution: `Imagen 30 m &copy; NASA HLS (${esc(c.source.name)}, ${esc(fmtDay(c.date))}) vía GIBS · nombres &copy; Esri`,
+      })).addTo(map);
+      showHlsInfo(hlsInfoHtml(c));
+    });
+  }
   // Contorno de las áreas silvestres protegidas: verde oscuro sobre los mapas claros; sobre las
   // imágenes de satélite ese verde casi no se veía sobre el bosque, así que allí va verde claro.
-  const SAT_BASES = new Set(['sat', 'satlabels', 'nasa']);
+  const SAT_BASES = new Set(['sat', 'satlabels', 'nasa', 'hls']);
   function aspStyle() {
     return SAT_BASES.has(prefs.base)
       ? { color: '#b9f6ca', weight: 1.5, fillColor: '#43a047', fillOpacity: 0.12 }
@@ -507,7 +668,10 @@
     const token = ++baseToken;
     if (baseLayer) map.removeLayer(baseLayer);
     if (labelsLayer) map.removeLayer(labelsLayer);
+    if (hlsLayer) map.removeLayer(hlsLayer);
     baseLayer = null;
+    hlsLayer = null;
+    showHlsInfo(null);
     const b = BASEMAPS[key];
     // Los nombres de Esri tienen detalle hasta el zoom 16 (el gris claro) o más: con maxNativeZoom
     // del fondo (si lo tiene y no es la imagen de NASA, que llega solo al 9) no se piden teselas que no existen.
@@ -519,6 +683,7 @@
       baseLayer = L.tileLayer(b.url, b.opt).addTo(map);
       return;
     }
+    if (b.hls) { setHlsBase(b, token); return; }
     const day = histDay;
     const fallback = BASEMAPS.osm;
     // Mientras se elige la imagen (o si no la hay) se ve el mapa base, para no dejar el fondo vacío.
@@ -2782,6 +2947,7 @@
     return this._div;
   };
   prioBox.addTo(map);
+  hlsInfo.addTo(map);
   // «hoy 17:07», «ayer 23:40» o «05/12 08:15», en la zona horaria de los datos.
   function fmtWhen(iso) {
     if (!iso) return 's/d';
@@ -5642,6 +5808,8 @@
     AREAS_GEO = areas;
     ASP_GEO = asp;
     buildStaticLayers();
+    // La imagen de 30 m necesita el área prioritaria para elegir la fecha.
+    if (BASEMAPS[prefs.base] && BASEMAPS[prefs.base].hls) setBase(prefs.base);
     renderOverlayControls();
     await loadData(true);
     restack();

@@ -283,6 +283,19 @@ fecha «más reciente» de GIBS sale en negro sobre Costa Rica hasta que pasa el
 tarde, y algún día un satélite no tiene datos; por eso el mapa mide la imagen sobre el país
 y usa la primera con datos: VIIRS NOAA-20, luego NOAA-21 y luego MODIS Aqua, de hoy hacia
 atrás. La fecha y el satélite usados se leen en la atribución del mapa.
+
+**Satélite 30 m (NASA HLS)**: imagen de 30 m de Landsat 8/9 y Sentinel-2 (Harmonized Landsat
+Sentinel-2), de NASA GIBS y sin clave, hasta el zoom 12. Sirve para ver claros, caminos y zonas
+quemadas con más detalle que la imagen del día. No es diaria: cada satélite pasa cada pocos días,
+cada pasada cubre una franja, llega con unos 2 días de atraso y sobre Tapantí muchas salen con
+nubes. Por eso el mapa elige la fecha (`site/hls.js`): mide las teselas del zoom 8 que cubren el
+área prioritaria, solo en los píxeles de dentro, y usa la pasada más reciente con al menos el 70 %
+del área despejada; si no hay, la más despejada de los últimos 45 días (con menos del 25 % no
+muestra ninguna). Busca tres fechas a la vez y guarda la elección 6 horas. La nube se reconoce por
+el color (blanco), así que la bruma y las sombras de nubes cuentan como despejado y un suelo muy
+claro puede contar como nube. Debajo va el satélite de Esri (otra fecha), que se ve donde la
+pasada elegida no tiene imagen. Un recuadro en el mapa dice el satélite, la fecha y el porcentaje
+despejado. En un día del archivo busca hacia atrás desde ese día.
 La página se puede instalar: un service worker guarda la aplicación para abrirla desde
 la pantalla de inicio y volver a verla si la red falla después de haberla cargado. La propia
 página lo ofrece: en Chrome, Edge y Samsung Internet, cuando el navegador avisa que se puede
@@ -1624,6 +1637,7 @@ site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píx
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
 site/rayosriesgo.js       rayos del GLM en el área prioritaria con riesgo pronosticado alto (advertencia del mapa)
 site/riesgozona.js        extensión de una categoría de riesgo alrededor del punto tocado (línea discontinua)
+site/hls.js               elige la fecha de la imagen de 30 m (NASA HLS) con el área prioritaria despejada
 site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 site/requerimientos.js    listado de verificación del área prioritaria: estados, resultados, cola y guardado
 worker/intermediario.mjs  intermediario para guardaparques (Cloudflare Workers): códigos de acceso,

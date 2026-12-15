@@ -315,7 +315,7 @@ test('mapa base claro sin clave (CARTO la pide desde sep-2026) y sin contorno de
 test('módulos nuevos (rayos con riesgo, extensión del riesgo) cargan antes que app.js y van en la precarga', () => {
   const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'site', 'sw.js'), 'utf8');
-  for (const f of ['rayosriesgo.js', 'riesgozona.js']) {
+  for (const f of ['rayosriesgo.js', 'riesgozona.js', 'hls.js']) {
     assert.ok(html.indexOf(`src="${f}"`) > html.indexOf('src="cercano.js"'), f);
     assert.ok(html.indexOf(`src="${f}"`) < html.indexOf('src="app.js"'), f);
     assert.ok(sw.includes(`'./${f}'`), f);
@@ -358,4 +358,21 @@ test('la ficha de cada alerta usa el renglón de zona, no el nivel interno', () 
     assert.doesNotMatch(html, new RegExp(`value="${l}"> ${l}</label>`));
     assert.doesNotMatch(html, new RegExp(`name="avisar_niveles\\.${l}"> ${l}</label>`));
   }
+});
+
+test('imagen de 30 m (NASA HLS): fondo opcional con fecha y satélite a la vista', () => {
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'site', 'sw.js'), 'utf8');
+  assert.match(app, /hls: \{\s*name: [^\n]*\n\s*daily: true,\n\s*hls: true,/);
+  assert.match(app, /const SAT_BASES = new Set\(\[[^\]]*'hls'/);
+  // Usa la elección automática de fecha y la muestra (satélite y fecha) en el mapa y en los créditos.
+  assert.match(app, /H\.choose\(measure, from\)/);
+  // Los píxeles negros sin datos del borde de la pasada quedan transparentes.
+  assert.match(app, /clearNoData\(data\.data\)/);
+  assert.match(app, /Imagen 30 m &copy; NASA HLS \(\$\{/);
+  assert.match(app, /showHlsInfo\(hlsInfoHtml\(/);
+  // Al cambiar de fondo se quita la capa y el recuadro.
+  assert.match(app, /showHlsInfo\(null\)/);
+  // GIBS ya está entre los servidores de teselas que guarda el worker.
+  assert.ok(sw.includes('gibs\\.earthdata\\.nasa\\.gov'));
 });
