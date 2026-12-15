@@ -49,15 +49,23 @@ test('el área prioritaria real cabe en dos teselas del zoom 8', () => {
   assert.deepEqual(m.map((t) => [t.x, t.y]), [[68, 120], [68, 121]]);
 });
 
-test('classify: transparente o negro es sin datos, blanco es nube, el resto imagen', () => {
+test('classify: sin datos, sombra casi negra, nube clara sin tinte y el resto imagen', () => {
   assert.equal(H.classify(0, 0, 0, 0), 'sin');
   assert.equal(H.classify(200, 200, 200, 0), 'sin');
   assert.equal(H.classify(0, 0, 0, 255), 'sin');
+  assert.equal(H.classify(1, 1, 0, 255), 'sin');        // suma 2: aún sin datos
+  assert.equal(H.classify(1, 1, 1, 255), 'sombra');     // suma 3: el bosque más oscuro de las teselas reales
+  assert.equal(H.classify(2, 2, 2, 255), 'sombra');     // suma 6: sombra de nube o quebrada profunda
+  assert.equal(H.classify(3, 2, 2, 255), 'ok');         // suma 7: imagen
+  assert.equal(H.classify(5, 3, 2, 255), 'ok');         // sombra oscura pero con detalle
   assert.equal(H.classify(240, 242, 245, 255), 'nube');
   assert.equal(H.classify(180, 185, 200, 255), 'nube');
+  assert.equal(H.classify(125, 140, 170, 255), 'nube'); // borde de nube o nube fina (antes no contaba)
+  assert.equal(H.classify(119, 130, 140, 255), 'ok');   // bajo el umbral de nube
+  assert.equal(H.classify(130, 150, 191, 255), 'ok');   // demasiado tinte (61)
   assert.equal(H.classify(22, 40, 0, 255), 'ok');       // bosque oscuro
-  assert.equal(H.classify(5, 3, 2, 255), 'ok');         // sombra muy oscura, pero no negro puro
   assert.equal(H.classify(210, 170, 120, 255), 'ok');   // suelo claro con tinte
+  assert.equal(H.classify(150, 120, 90, 255), 'ok');    // páramo pardo: no es nube
 });
 
 test('countTile, addCounts y score', () => {
@@ -67,16 +75,20 @@ test('countTile, addCounts y score', () => {
   set(1, 250, 250, 250, 255);
   set(2, 0, 0, 0, 0);
   set(3, 30, 70, 20, 255);
-  const c = H.countTile(rgba, [0, 1, 2, 3]);
-  assert.deepEqual(c, { total: 4, sin: 1, nube: 1, ok: 2 });
-  assert.deepEqual(H.countTile(null, [0, 1]), { total: 2, sin: 2, nube: 0, ok: 0 });
-  const all = H.addCounts([c, H.countTile(null, [0, 1])]);
-  assert.deepEqual(all, { total: 6, sin: 3, nube: 1, ok: 2 });
+  set(4, 1, 2, 1, 255);
+  const c = H.countTile(rgba, [0, 1, 2, 3, 4]);
+  assert.deepEqual(c, { total: 5, sin: 1, sombra: 1, nube: 1, ok: 2 });
+  assert.deepEqual(H.countTile(null, [0, 1]), { total: 2, sin: 2, sombra: 0, nube: 0, ok: 0 });
+  const all = H.addCounts([c, H.countTile(null, [0, 1]), { total: 1, sin: 0, nube: 0, ok: 1, zoom: 10 }]);
+  assert.deepEqual(all, { total: 8, sin: 3, sombra: 1, nube: 1, ok: 3 });
   const s = H.score(all);
-  assert.equal(s.despejado, 2 / 6);
-  assert.equal(s.cobertura, 3 / 6);
-  assert.equal(s.nubes, 1 / 3);
-  assert.deepEqual(H.score({ total: 0, sin: 0, nube: 0, ok: 0 }), { cobertura: 0, nubes: 0, despejado: 0 });
+  assert.equal(s.despejado, 3 / 8);
+  assert.equal(s.cobertura, 5 / 8);
+  assert.equal(s.nubes, 1 / 5);
+  assert.equal(s.sombras, 1 / 5);
+  // Cuentas antiguas sin «sombra» siguen valiendo.
+  assert.equal(H.score({ total: 4, sin: 0, nube: 1, ok: 3 }).sombras, 0);
+  assert.deepEqual(H.score({ total: 0, sin: 0, sombra: 0, nube: 0, ok: 0 }), { cobertura: 0, nubes: 0, sombras: 0, despejado: 0 });
 });
 
 test('candidateDates: de la más reciente hacia atrás', () => {
@@ -128,8 +140,54 @@ test('choose: sin fecha buena, la más despejada sobre el mínimo; si no hay, nu
   assert.equal(none, null);
 });
 
-test('clearNoData: solo el negro opaco queda transparente', () => {
-  const px = new Uint8ClampedArray([0, 0, 0, 255, 22, 40, 0, 255, 2, 2, 2, 255, 0, 0, 0, 0, 250, 250, 250, 255]);
+test('clearNoData: solo el negro casi puro queda transparente; la sombra oscura se ve', () => {
+  const px = new Uint8ClampedArray([0, 0, 0, 255, 22, 40, 0, 255, 1, 1, 0, 255, 1, 1, 1, 255, 0, 0, 0, 0, 250, 250, 250, 255]);
   assert.equal(H.clearNoData(px), 2);
-  assert.deepEqual(Array.from(px), [0, 0, 0, 0, 22, 40, 0, 255, 2, 2, 2, 0, 0, 0, 0, 0, 250, 250, 250, 255]);
+  assert.deepEqual(Array.from(px), [0, 0, 0, 0, 22, 40, 0, 255, 1, 1, 0, 0, 1, 1, 1, 255, 0, 0, 0, 0, 250, 250, 250, 255]);
+});
+
+test('el área prioritaria real en el zoom 10 (uno de cada 2 píxeles) cabe en 4 teselas', () => {
+  const g = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'areas', 'cr-prioritaria-buffer-2km.geojson'), 'utf8'));
+  const polys = [];
+  for (const f of g.features) polys.push(...C.polygonsOf(f.geometry));
+  const m = H.areaMask(polys, H.DETAIL_ZOOM, H.DETAIL_STEP);
+  assert.equal(H.DETAIL_ZOOM, 10);
+  assert.deepEqual(m.map((t) => [t.x, t.y]), [[273, 483], [274, 483], [273, 484], [274, 484]]);
+  const n = m.reduce((a, t) => a + t.puntos.length, 0);
+  assert.ok(n > 12000 && n < 15500, `píxeles: ${n}`); // una cuarta parte de los ~55 000
+});
+
+function zoomMeasure(table) {
+  const calls = [];
+  const fn = async (src, date, z) => {
+    calls.push(`${date}/${src.short}/${z}`);
+    const v = table[`${date}/${src.short}/${z}`];
+    if (v === undefined || v === 'error') return null;
+    return { total: 100, sin: 0, sombra: 0, nube: 100 - v, ok: v };
+  };
+  return { fn, calls };
+}
+
+test('twoStage: descarta en el zoom 8 y solo mide el 10 cuando vale la pena', async () => {
+  const src = H.SOURCES[0];
+  const m = zoomMeasure({ 'a/S30/8': 20, 'b/S30/8': 96, 'b/S30/10': 88, 'c/S30/8': 60, 'c/S30/10': 'error', 'd/S30/8': 'error' });
+  const f = H.twoStage(m.fn);
+  const a = await f(src, 'a');
+  assert.equal(a.zoom, 8);
+  assert.equal(a.ok, 20);
+  const b = await f(src, 'b');
+  assert.equal(b.zoom, 10);
+  assert.equal(H.score(b).despejado, 0.88);
+  assert.equal(await f(src, 'c'), null);
+  assert.equal(await f(src, 'd'), null);
+  assert.deepEqual(m.calls, ['a/S30/8', 'b/S30/8', 'b/S30/10', 'c/S30/8', 'c/S30/10', 'd/S30/8']);
+});
+
+test('choose con twoStage: elige por la medida del zoom 10', async () => {
+  // El 14 parece bueno en el zoom 8 (80 %) pero en el 10 baja a 65 %; el 12 se mantiene sobre 70 %.
+  const m = zoomMeasure({ '2026-12-14/S30/8': 80, '2026-12-14/S30/10': 65, '2026-12-12/L30/8': 85, '2026-12-12/L30/10': 78 });
+  const c = await H.choose(H.twoStage(m.fn), '2026-12-15', { lote: 2 });
+  assert.equal(c.date, '2026-12-12');
+  assert.equal(c.counts.zoom, 10);
+  assert.equal(c.despejado, 0.78);
 });

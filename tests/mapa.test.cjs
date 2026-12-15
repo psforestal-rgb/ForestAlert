@@ -371,6 +371,10 @@ test('imagen de 30 m (NASA HLS): fondo opcional con fecha y satélite a la vista
   assert.match(app, /clearNoData\(data\.data\)/);
   assert.match(app, /Imagen 30 m &copy; NASA HLS \(\$\{/);
   assert.match(app, /showHlsInfo\(hlsInfoHtml\(/);
+  // Medida en dos pasos (zoom 8 y luego 10) con su propia máscara por zoom.
+  assert.match(app, /H\.twoStage\(measureAt\)/);
+  assert.match(app, /hlsTilePixels\(src\.layer, date, z, t\.x, t\.y\)/);
+  assert.match(app, /H\.areaMask\(polys, zoom, step\)/);
   // Al cambiar de fondo se quita la capa y el recuadro.
   assert.match(app, /showHlsInfo\(null\)/);
   // GIBS ya está entre los servidores de teselas que guarda el worker.

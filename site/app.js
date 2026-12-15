@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v19'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v20'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -505,29 +505,34 @@
   }
   // ------------------------------------------- imagen de 30 m (NASA HLS)
   // La fecha se elige midiendo el área prioritaria en las teselas de HLS (hls.js): la más reciente
-  // con al menos el 70 % del área despejada, o la más despejada de los últimos 45 días. La búsqueda
-  // pide 2 teselas pequeñas por fecha y satélite, tres fechas a la vez, y se guarda 6 horas.
+  // con al menos el 70 % del área despejada, o la más despejada de los últimos 45 días. Por fecha y
+  // satélite se piden 2 teselas del zoom 8 y, si no se descarta ahí, 4 del zoom 10; tres fechas a
+  // la vez. El resultado se guarda 6 horas.
   const HLS_LIVE_TTL = 6 * 60 * 60 * 1000;
   const hlsChoices = {};
   let hlsLayer = null;
-  let hlsMaskMemo = null;
-  function hlsMask() {
+  let hlsMaskMemo = { geo: null, byZoom: {} };
+  // Píxeles del área prioritaria por tesela en el zoom z (8: todos; 10: uno de cada 2 por eje).
+  function hlsMask(z) {
     const H = window.ForestAlertHls;
     const C = window.ForestAlertCercano;
     if (!H || !C || !AREAS_GEO) return null;
-    if (hlsMaskMemo && hlsMaskMemo.geo === AREAS_GEO) return hlsMaskMemo.mask;
+    const zoom = z || H.PROBE_ZOOM;
+    if (hlsMaskMemo.geo !== AREAS_GEO) hlsMaskMemo = { geo: AREAS_GEO, byZoom: {} };
+    if (hlsMaskMemo.byZoom[zoom]) return hlsMaskMemo.byZoom[zoom];
     const ids = prioAreaIds();
     const polys = [];
     for (const f of AREAS_GEO.features) if (f.geometry && ids.has(f.properties.id)) polys.push(...C.polygonsOf(f.geometry));
-    const mask = H.areaMask(polys, H.PROBE_ZOOM, 1).filter((t) => t.puntos.length);
-    hlsMaskMemo = { geo: AREAS_GEO, mask };
+    const step = zoom === H.DETAIL_ZOOM ? H.DETAIL_STEP : 1;
+    const mask = H.areaMask(polys, zoom, step).filter((t) => t.puntos.length);
+    hlsMaskMemo.byZoom[zoom] = mask;
     return mask;
   }
   // RGBA de una tesela de HLS; null si GIBS no tiene esa fecha (404: se cuenta como sin datos).
   // Lanza error si no se pudo descargar o leer (sin red, o sin permiso para leer los píxeles).
-  async function hlsTilePixels(layer, date, x, y) {
+  async function hlsTilePixels(layer, date, z, x, y) {
     const H = window.ForestAlertHls;
-    const res = await fetch(H.tileUrl(layer, date, H.PROBE_ZOOM, x, y), { mode: 'cors', credentials: 'omit' });
+    const res = await fetch(H.tileUrl(layer, date, z, x, y), { mode: 'cors', credentials: 'omit' });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const bmp = await createImageBitmap(await res.blob());
@@ -548,9 +553,11 @@
     if (!H || !mask || !mask.length) return Promise.resolve({ pick: null, errores: 0, sinArea: true });
     let errores = 0;
     let medidas = 0;
-    const measure = async (src, date) => {
+    const measureAt = async (src, date, z) => {
+      const m = hlsMask(z);
+      if (!m || !m.length) return null;
       try {
-        const parts = await Promise.all(mask.map(async (t) => H.countTile(await hlsTilePixels(src.layer, date, t.x, t.y), t.puntos)));
+        const parts = await Promise.all(m.map(async (t) => H.countTile(await hlsTilePixels(src.layer, date, z, t.x, t.y), t.puntos)));
         medidas += 1;
         return H.addCounts(parts);
       } catch (e) {
@@ -558,6 +565,7 @@
         return null;
       }
     };
+    const measure = H.twoStage(measureAt);
     const from = day || localDate(new Date().toISOString());
     const p = H.choose(measure, from).then((pick) => ({ pick, errores, medidas, sinArea: false }));
     hlsChoices[key] = { t: Date.now(), p };
@@ -585,12 +593,15 @@
     const H = window.ForestAlertHls;
     const pct = Math.round(c.despejado * 100);
     const nubes = Math.round(c.nubes * 100);
+    const sombras = Math.round((c.sombras || 0) * 100);
+    const tapado = [nubes ? `el ${nubes} % es nube` : '', sombras ? `el ${sombras} % sombra muy oscura` : ''].filter(Boolean);
     const notes = [];
     if (c.despejado < H.BUENO) notes.push(`Es la más despejada de los últimos ${H.DIAS} días.`);
     notes.push(`${pct} % del área prioritaria tiene imagen despejada`
-      + (nubes ? `; en lo que cubre la pasada, el ${nubes} % es nube.` : '.'));
+      + (tapado.length ? `; en lo que cubre la pasada, ${tapado.join(' y ')}.` : '.'));
     notes.push('Fuera de esta pasada se ve el satélite de Esri, que es de otra fecha.');
-    notes.push('La nube se estima por el color: la bruma y las sombras de nubes no se cuentan.');
+    notes.push('Nube y sombra se estiman por el color en cuadros de unos 150 m: las nubes más pequeñas, '
+      + 'la bruma y parte de las sombras no se cuentan, así que lo despejado puede ser algo menos.');
     return `<details${isPhone() ? '' : ' open'}><summary><span class="hls-title">Imagen 30 m</span> · `
       + `${esc(c.source.name)} · ${esc(fmtDay(c.date, true))} · ${pct} % despejado</summary>`
       + notes.map((t) => `<div class="hls-muted">${esc(t)}</div>`).join('') + '</details>';

@@ -288,14 +288,22 @@ atrás. La fecha y el satélite usados se leen en la atribución del mapa.
 Sentinel-2), de NASA GIBS y sin clave, hasta el zoom 12. Sirve para ver claros, caminos y zonas
 quemadas con más detalle que la imagen del día. No es diaria: cada satélite pasa cada pocos días,
 cada pasada cubre una franja, llega con unos 2 días de atraso y sobre Tapantí muchas salen con
-nubes. Por eso el mapa elige la fecha (`site/hls.js`): mide las teselas del zoom 8 que cubren el
-área prioritaria, solo en los píxeles de dentro, y usa la pasada más reciente con al menos el 70 %
-del área despejada; si no hay, la más despejada de los últimos 45 días (con menos del 25 % no
-muestra ninguna). Busca tres fechas a la vez y guarda la elección 6 horas. La nube se reconoce por
-el color (blanco), así que la bruma y las sombras de nubes cuentan como despejado y un suelo muy
-claro puede contar como nube. Debajo va el satélite de Esri (otra fecha), que se ve donde la
-pasada elegida no tiene imagen. Un recuadro en el mapa dice el satélite, la fecha y el porcentaje
-despejado. En un día del archivo busca hacia atrás desde ese día.
+nubes. Por eso el mapa elige la fecha (`site/hls.js`): mide el área prioritaria, solo en los
+píxeles de dentro, y usa la pasada más reciente con al menos el 70 % del área despejada; si no hay,
+la más despejada de los últimos 45 días (con menos del 25 % no muestra ninguna). La medida va en
+dos pasos: primero las 2 teselas del zoom 8 (unos 600 m por píxel), que descartan rápido las
+pasadas muy nubladas; las demás se miden en las 4 teselas del zoom 10 (unos 150 m por píxel, uno de
+cada 2 por eje), y vale esa medida. Busca tres fechas a la vez y guarda la elección 6 horas.
+La nube se reconoce por el color: claro y casi sin tinte (el canal más bajo desde 120 de 255 y
+menos de 60 de diferencia entre canales), lo que incluye bordes de nube y nube fina; las sombras
+casi negras (r + g + b de 3 a 6) cuentan aparte, y solo el negro (hasta 2) es «sin datos».
+Comparado con las teselas reales del 10-12-2026 (Sentinel-2): el zoom 8 sola daba 96 % despejado,
+la medida nueva da 88 % (10 % nube, 2 % sombra). En un cuadro nublado, frente al zoom 12 (unos
+38 m), el zoom 10 da 74 % despejado y el 12 67 %: las nubes de menos de unos 150 m, la bruma y
+parte de las sombras de nubes siguen sin contarse, así que lo despejado real suele ser algo menor.
+Un suelo muy claro puede contar como nube. Debajo va el satélite de Esri (otra fecha), que se ve
+donde la pasada elegida no tiene imagen. Un recuadro en el mapa dice el satélite, la fecha, el
+porcentaje despejado y cuánto es nube y sombra. En un día del archivo busca hacia atrás desde ese día.
 La página se puede instalar: un service worker guarda la aplicación para abrirla desde
 la pantalla de inicio y volver a verla si la red falla después de haberla cargado. La propia
 página lo ofrece: en Chrome, Edge y Samsung Internet, cuando el navegador avisa que se puede
