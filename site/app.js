@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v17'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v18'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -92,10 +92,18 @@
         attribution: '&copy; OpenStreetMap, SRTM · estilo &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
       },
     },
+    // Gris claro de Esri (sin clave). Antes era el «Claro» de CARTO, que desde septiembre de 2026
+    // pide una clave de API y sin ella devuelve teselas con el aviso «API KEY REQUIRED». Se
+    // conserva la clave 'claro' para que las preferencias guardadas sigan valiendo. Esri tiene
+    // detalle hasta el zoom 16 en Costa Rica; más cerca se amplía la tesela del 16.
     claro: {
-      name: 'Claro (CARTO)',
-      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-      opt: { maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; <a href="https://carto.com/attributions">CARTO</a>' },
+      name: 'Claro (Esri, gris)',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+      opt: {
+        maxZoom: 19, maxNativeZoom: 16,
+        attribution: 'Mapa &copy; Esri, HERE, Garmin, &copy; OpenStreetMap y la comunidad de usuarios de SIG',
+      },
     },
     // Imagen del día (NASA GIBS, color verdadero): sirve para ver humo y nubes. El satélite y la
     // fecha se eligen al activarla (chooseGibs): la URL se arma con gibsUrl().
@@ -501,7 +509,11 @@
     if (labelsLayer) map.removeLayer(labelsLayer);
     baseLayer = null;
     const b = BASEMAPS[key];
-    labelsLayer = b.labels ? L.tileLayer(b.labels, { maxZoom: b.opt.maxZoom, pane: 'labels' }).addTo(map) : null;
+    // Los nombres de Esri tienen detalle hasta el zoom 16 (el gris claro) o más: con maxNativeZoom
+    // del fondo (si lo tiene y no es la imagen de NASA, que llega solo al 9) no se piden teselas que no existen.
+    const labelOpt = { maxZoom: b.opt.maxZoom, pane: 'labels' };
+    if (b.opt.maxNativeZoom && !b.daily) labelOpt.maxNativeZoom = b.opt.maxNativeZoom;
+    labelsLayer = b.labels ? L.tileLayer(b.labels, labelOpt).addTo(map) : null;
     savePrefs();
     if (!b.daily) {
       baseLayer = L.tileLayer(b.url, b.opt).addTo(map);
@@ -1398,7 +1410,83 @@
     return `<p><b>FWI canadiense ${esc(num(f[5]))}</b> (${esc(classLabel('fwi', f[5]))}, clases EFFIS)</p>
       <p class="hint">FFMC ${esc(num(f[0]))} · DMC ${esc(num(f[1]))} · DC ${esc(num(f[2]))} · ISI ${esc(num(f[3]))} · BUI ${esc(num(f[4]))}</p>`;
   }
-  function riskPopup(p, v, day) {
+  // ---- extensión de la categoría de riesgo (riesgozona.js)
+  // Al abrir la ficha de una celda de riesgo, de un aviso ⚠ o de un punto de la lista de mayor
+  // riesgo, se dibuja con línea discontinua la zona contigua con esa categoría o una más alta
+  // (o la misma, si es la más baja). Desaparece al cerrar la ficha o la ventana.
+  let extentLayer = null;
+  let extentCache = new Map();
+  function clearRiskExtent() {
+    if (extentLayer) { map.removeLayer(extentLayer); extentLayer = null; }
+  }
+  // Extensión para el punto `pi` de DATA.riesgo.puntos en el día `day`, con el índice y la hora
+  // dados (los de la pestaña Riesgo, o FFWI máximo para los avisos). null si no hay nada que dibujar.
+  function riskExtent(pi, day, key, hour) {
+    const Z = window.ForestAlertRiesgoZona;
+    const r = DATA && DATA.riesgo;
+    if (!Z || !r || !r.puntos[pi]) return null;
+    const k = `${pi}|${day}|${key}|${hour}`;
+    if (extentCache.has(k)) return extentCache.get(k);
+    const classes = indexClasses(key);
+    let ext = null;
+    try {
+      ext = Z.extent({
+        puntos: r.puntos, origen: pi,
+        clase: (p) => {
+          const x = indexValue(p.d[day], key, hour);
+          return x === null || x === undefined ? null : classIndex(x, classes);
+        },
+      });
+    } catch (e) { ext = null; }
+    if (ext) {
+      ext.key = key;
+      ext.nombre = classes[ext.clase] ? classes[ext.clase][0] : '';
+      ext.lados = [...new Set(r.puntos.map((p) => Number(p.km)).filter((x) => x > 0))].sort((a, b) => a - b);
+    }
+    extentCache.set(k, ext);
+    return ext;
+  }
+  function extentLine(ext) {
+    if (!ext) return '';
+    const name = ext.key === 'ffwi' && ext.clase === 0 ? 'riesgo por debajo del umbral' : String(ext.nombre || '').toUpperCase();
+    const what = ext.modo === 'igual' ? `zona contigua con la misma categoría (${name})` : `zona contigua con ${name} o más`;
+    const km2 = ext.km2 >= 100 ? Math.round(ext.km2 / 10) * 10 : Math.round(ext.km2);
+    const lados = ext.lados.length ? ext.lados.map((x) => num(x, 0)).join(' y ') + ' km' : '';
+    return `<p class="hint">Línea discontinua: ${esc(what)}, unos ${esc(num(km2, 0))} km². Sigue los cuadros del pronóstico`
+      + `${lados ? ` (${esc(lados)} de lado)` : ''}: es aproximada, no un límite real del riesgo.</p>`;
+  }
+  function drawRiskExtent(ext) {
+    clearRiskExtent();
+    if (!ext || !ext.segmentos.length) return;
+    const base = { renderer, interactive: false, bubblingMouseEvents: false, lineCap: 'butt' };
+    extentLayer = L.layerGroup([
+      L.polyline(ext.segmentos, Object.assign({}, base, { color: '#ffffff', weight: 6, opacity: 0.9 })),
+      L.polyline(ext.segmentos, Object.assign({}, base, { color: '#0d47a1', weight: 3, opacity: 1, dashArray: '8 6' })),
+    ]).addTo(map);
+  }
+  // Índice del punto de rejilla en (lat, lon): los avisos traen las coordenadas de su punto (quizá
+  // redondeadas), así que se toma el más cercano a menos de 0,01° (~1 km; la rejilla más fina es de 5 km).
+  function riskPointIndex(lat, lon) {
+    const r = DATA && DATA.riesgo;
+    if (!r) return -1;
+    let best = -1;
+    let bestD = 0.01 * 0.01;
+    r.puntos.forEach((p, i) => {
+      const d = (p.lat - lat) ** 2 + (p.lon - lon) ** 2;
+      if (d <= bestD) { bestD = d; best = i; }
+    });
+    return best;
+  }
+  // Extensión del FFWI máximo (el índice de los avisos) para un aviso de riesgo.
+  function alertExtent(a) {
+    const r = DATA && DATA.riesgo;
+    if (!r) return null;
+    const pi = riskPointIndex(a.lat, a.lon);
+    const day = r.dias.indexOf(a.fecha);
+    return pi < 0 || day < 0 ? null : riskExtent(pi, day, 'ffwi', 'max');
+  }
+
+  function riskPopup(p, v, day, ext) {
     const idx = riskClass(v[0]);
     const near = fromUser(p.lat, p.lon);
     return `${prioFlag(p.area)}<h4>⚠️ Riesgo ${histDay ? 'del día' : 'pronosticado'} · ${esc(fmtDay(day || DATA.riesgo.dias[prefs.riskDay], true))}</h4>
@@ -1409,6 +1497,7 @@
       ${fwiHtml(v)}
       <p>${zoneLine(p.area)}</p>
       <p>Punto de pronóstico CRTM05: ${esc(crtm(p.crtm05))} (celda de ${esc(num(p.km, 0))} km)${near ? ' · ' + esc(near) : ''}</p>
+      ${extentLine(ext)}
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>
       <p class="hint">Los avisos usan el FFWI (Fosberg). Chandler y FWI son de referencia, con clases no calibradas para Costa Rica. Ninguno indica que haya fuego.</p>`;
   }
@@ -1436,6 +1525,8 @@
   }
   function renderRisk() {
     groups.riesgo.clearLayers();
+    clearRiskExtent();
+    extentCache = new Map();
     const r = DATA && DATA.riesgo;
     const info = $('#risk-info');
     const days = $('#risk-days');
@@ -1485,9 +1576,9 @@
     });
 
     // Celdas del mapa
-    for (const p of r.puntos) {
+    r.puntos.forEach((p, pi) => {
       const v = p.d[day];
-      if (!v) continue;
+      if (!v) return;
       const x = valOf(p, day);
       const ci = classIndex(x, classes);
       const dlat = p.km / 111.32 / 2;
@@ -1500,9 +1591,10 @@
       if (!isPhone()) {
         cell.bindTooltip(`${esc(RISK_INDEX[key].short)} ${esc(num(x))} · ${esc(classLabel(key, x))}`, { sticky: true });
       }
-      bindAlert(cell, () => riskPopup(p, v, r.dias[day]));
+      const ext = () => riskExtent(pi, day, key, hour);
+      bindAlert(cell, () => riskPopup(p, v, r.dias[day], ext()), () => drawRiskExtent(ext()));
       cell.addTo(groups.riesgo);
-    }
+    });
 
     // Resumen por área: máximo y puntos por clase (de la segunda clase en adelante)
     const shownClasses = classes.slice(1);
@@ -1535,7 +1627,11 @@
         <p class="muted">CRTM05 ${esc(crtm(p.crtm05))} · ${esc(areaName(p.area))}${near ? ' · ' + esc(near) : ''}</p>
         <div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
           <a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></div>`;
-      li.querySelector('[data-go]').addEventListener('click', () => flyTo(p.lat, p.lon, riskPopup(p, v, r.dias[day]), 11));
+      const pi = r.puntos.indexOf(p);
+      li.querySelector('[data-go]').addEventListener('click', () => {
+        const ext = riskExtent(pi, day, key, hour);
+        flyTo(p.lat, p.lon, riskPopup(p, v, r.dias[day], ext), 11, undefined, () => drawRiskExtent(ext));
+      });
       list.appendChild(li);
     }
   }
@@ -1578,6 +1674,7 @@
       <p>Punto con el valor máximo, CRTM05: ${esc(crtm(a0.crtm05))}</p>
       ${a0.asp ? `<p>${esc(a0.asp)}</p>` : ''}
       ${a0.avisa ? '' : '<p class="hint">Este nivel no envía mensajes de riesgo (ajustes).</p>'}
+      ${extentLine(alertExtent(a0))}
       <p class="links"><a href="${gmaps(a0.lat, a0.lon)}" target="_blank" rel="noopener">Google Maps</a></p>
       <p class="hint">Índice meteorológico de Fosberg: condiciones favorables a la propagación, no un incendio.</p>`;
   }
@@ -1603,10 +1700,84 @@
         html: `<div class="risk-pin" style="background:${riskColor(worst)};${list[0].avisa ? '' : 'opacity:.7;'}"><span>⚠</span></div>`,
       });
       const pin = L.marker([list[0].lat, list[0].lon], { icon, keyboard: true, title: 'Aviso de riesgo', zIndexOffset: 500 });
-      bindAlert(pin, () => riskAlertPopup(list));
+      bindAlert(pin, () => riskAlertPopup(list), () => drawRiskExtent(alertExtent(list[0])));
+      pin.addTo(groups.alertas_riesgo);
+    }
+    renderRayoRisk();
+  }
+  // ------------------------------------------ rayos en zonas de riesgo alto
+  // Celdas de rayos de GOES-19 GLM de las últimas horas dentro del área prioritaria (o a ≤ 5 km de
+  // su límite) donde el pronóstico de riesgo (FFWI) llega a ALTO o más hoy o mañana
+  // (rayosriesgo.js). Es una advertencia para mirar la zona, no un incendio. Solo con los datos en
+  // vivo: el archivo de días pasados no guarda rayos. No envía mensajes: solo se ve en el mapa.
+  const RAYO_RISK_MARGIN_KM = 5;
+  let rayoRiskMemo = null;
+  function prioAreaIds() {
+    return new Set((AREAS_GEO ? AREAS_GEO.features : []).filter((f) => f.geometry && f.properties.prioridad === 1)
+      .map((f) => f.properties.id));
+  }
+  function rayoRiskList() {
+    const RR = window.ForestAlertRayosRiesgo;
+    const C = window.ForestAlertCercano;
+    const r = DATA && DATA.riesgo;
+    const ray = DATA && DATA.rayos;
+    if (!RR || !C || histDay || !r || !ray || !Array.isArray(ray.celdas) || !r.puntos.length || !AREAS_GEO) return [];
+    if (rayoRiskMemo && rayoRiskMemo.data === DATA) return rayoRiskMemo.list;
+    const ids = prioAreaIds();
+    const polys = [];
+    for (const f of AREAS_GEO.features) if (f.geometry && ids.has(f.properties.id)) polys.push(...C.polygonsOf(f.geometry));
+    const levels = Object.entries(r.umbrales || {}).sort((a, b) => a[1] - b[1]);
+    // Hoy y mañana en la zona horaria de los datos (si el pronóstico es de ayer, sus días siguientes).
+    const today = localDate(new Date().toISOString());
+    const dias = r.dias.map((d, i) => [d, i]).filter(([d]) => d >= today).slice(0, 2).map(([, i]) => i);
+    let list = [];
+    if (polys.length && levels.length && dias.length) {
+      list = RR.evaluate({
+        celdas: ray.celdas, puntos: r.puntos, geometria: { type: 'MultiPolygon', coordinates: polys },
+        umbralAlto: levels[0][1], umbralMuyAlto: levels.length > 1 ? levels[levels.length - 1][1] : undefined,
+        margenKm: RAYO_RISK_MARGIN_KM, dias,
+      });
+      const alto = levels[0][0];
+      const muy = levels[levels.length - 1][0];
+      const area = [...ids][0];
+      for (const x of list) { x.nivelNombre = x.nivel === 'MUY ALTO' ? muy : alto; x.area = area; }
+    }
+    rayoRiskMemo = { data: DATA, list };
+    return list;
+  }
+  function rayoRiskPopup(x) {
+    const r = DATA.riesgo;
+    const ray = DATA.rayos;
+    const km = Math.round((ray.celda_grados || 0.05) * 111);
+    const day = r.dias[x.dia];
+    const dayTxt = day === localDate(new Date().toISOString()) ? 'hoy (horas que quedan)' : fmtDay(day, true);
+    return `${prioFlag(x.area)}<h4>⚡ Rayos con riesgo ${riskBadge(x.nivelNombre)}</h4>
+      <p><b>${esc(cnt(x.n, 'rayo', 'rayos'))}</b> (GOES-19 GLM) en las últimas ${esc(num(ray.horas, 0))} h en una celda de unos ${esc(String(km))} km,
+        ${x.km > 0 ? `a ${esc(fmtKm(x.km))} del área prioritaria` : 'dentro del área prioritaria'}.</p>
+      ${x.ultima ? `<p>El último, en la hora que empieza el ${esc(fmtDateTime(x.ultima))}</p>` : ''}
+      <p>Riesgo pronosticado ${esc(dayTxt)}: FFWI máx. <b>${esc(num(x.ffwi))}</b>${x.hora ? ` a las ${esc(fmtTime(x.hora))}` : ''},
+        en el punto de pronóstico más cercano (celda de ${esc(num(x.punto.km, 0))} km).</p>
+      <p class="hint">No es un incendio. Un rayo sobre vegetación seca puede encender un fuego que aparezca horas o días después:
+        conviene revisar la zona y los focos de calor de los próximos días. El GLM cuenta todos los rayos (también los de
+        dentro de las nubes, sin distinguir los que tocan tierra), detecta en promedio un 75 % y ubica con un error típico de
+        3,7 km; el riesgo es un pronóstico, no lo medido. Este aviso solo se ve en el mapa: no envía mensajes.</p>
+      <p class="links"><a href="${gmaps(x.lat, x.lon)}" target="_blank" rel="noopener">Google Maps</a></p>`;
+  }
+  // Marcadores en la capa de avisos de riesgo: rombo con ⚡ del color del nivel de riesgo.
+  function renderRayoRisk() {
+    const list = rayoRiskList();
+    for (const x of list.slice().reverse()) {
+      const idx = riskLevels.findIndex(([n]) => n === x.nivelNombre);
+      const icon = L.divIcon({
+        className: 'risk-pin-wrap', iconSize: [44, 44], iconAnchor: [22, 22],
+        html: `<div class="risk-pin rayo" style="background:${riskColor(idx)}"><span>⚡</span></div>`,
+      });
+      const pin = L.marker([x.lat, x.lon], { icon, keyboard: true, title: 'Rayos con riesgo alto', zIndexOffset: 600 });
+      bindAlert(pin, () => rayoRiskPopup(x));
       pin.addTo(groups.alertas_riesgo);
     }
   }
+
   function renderActive() {
     renderPrioBox();
     activeItems = [];
@@ -1669,6 +1840,26 @@
             ${esc(num(a.viento_kmh, 0))} km/h · ${a.puntos_riesgo} de ${cnt(a.puntos_total, 'punto', 'puntos')}</p>
           <p>${esc(a.asp || areaName(a.area))}</p>
           <p class="muted">CRTM05 ${esc(crtm(a.crtm05))}${a.avisa ? '' : NO_MSG}</p>`,
+        onShow: () => drawRiskExtent(alertExtent(a)),
+      });
+    }
+    // Rayos en zonas de riesgo alto: una tarjeta para todas las celdas (el área prioritaria es
+    // pequeña); «Ver en el mapa» lleva a la celda principal (la de más riesgo y más rayos).
+    const rr = window.ForestAlertRayosRiesgo;
+    const rayoList = rayoRiskList().filter((x) => levelOn(x.area));
+    const rs = rr && rayoList.length ? rr.summarize(rayoList) : null;
+    if (rs) {
+      const x = rs.principal;
+      counts.risk += 1;
+      activeItems.push({
+        type: 'risk', area: x.area, prio: prio(x.area), t: Date.parse(rs.ultima || DATA.generado), lat: x.lat, lon: x.lon,
+        noNotify: true,
+        popup: () => rayoRiskPopup(x),
+        html: `${prioFlag(x.area)}<h3><span class="type">⚡</span> ${levelBadge(x.area)} Rayos con riesgo ${riskBadge(x.nivelNombre)}</h3>
+          <p>${esc(cnt(rs.rayos, 'rayo', 'rayos'))} en ${esc(cnt(rs.celdas, 'celda', 'celdas'))} en las últimas ${esc(num(DATA.rayos.horas, 0))} h
+            ${rs.ultima ? `· último ${esc(fmtWhen(rs.ultima))}` : ''} · FFWI máx. ${esc(num(rs.ffwi))} hoy o mañana</p>
+          <p>${esc(areaName(x.area))} (o a ≤ ${RAYO_RISK_MARGIN_KM} km)</p>
+          <p class="muted">No es un incendio: revisar la zona los próximos días · no envía mensajes</p>`,
       });
     }
 
@@ -1715,7 +1906,7 @@
       li.innerHTML = it.html + `<div class="actions"><button type="button" data-go="1">Ver en el mapa</button>
         <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">Google Maps</a>
         ${it.type === 'fire' ? shareButtons(it.lat, it.lon, it.when) : ''} ${it.nav ? navButtons(it.nav) : ''}</div>`;
-      li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13, it.type === 'risk' ? 27 : undefined));
+      li.querySelector('[data-go]').addEventListener('click', () => flyTo(it.lat, it.lon, it.popup(), it.type === 'risk' ? 11 : 13, it.type === 'risk' ? 27 : undefined, it.onShow));
       bindVerifyButton(li);
       bindShare(li);
       bindNav(li);
@@ -2372,6 +2563,10 @@
       const feats = AREAS_GEO.features.filter((f) => f.geometry)
         .sort((a, b) => b.properties.prioridad - a.properties.prioridad);
       for (const f of feats) {
+        // La zona de prioridad baja (el resto del país) no lleva contorno ni casilla en la leyenda:
+        // interesa la zona prioritaria. Sigue pintando la tierra de fondo (drawFondo) y no cambia
+        // la detección, los niveles ni los avisos.
+        if (f.properties.nivel === 'BAJA') continue;
         const key = 'area:' + f.properties.id;
         const style = Object.assign({ interactive: false }, AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE);
         if (f.properties.prioridad === 1) {
@@ -2387,7 +2582,7 @@
           groups[key] = L.layerGroup([L.geoJSON(f, { renderer, style, interactive: false })]);
         }
         areaKeys.push(key);
-        if (prefs.capas[key] === undefined) prefs.capas[key] = f.properties.prioridad === 1 || f.properties.nivel === 'BAJA';
+        if (prefs.capas[key] === undefined) prefs.capas[key] = f.properties.prioridad === 1;
       }
     }
   }
@@ -2466,7 +2661,11 @@
     if (key === 'alertas_riesgo') {
       if (!riskLevels.length) return '';
       return riskLevels.slice().reverse().map(([name], i) =>
-        `<div><span class="swatch diamond" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join('');
+        `<div><span class="swatch diamond" style="background:${riskColor(riskLevels.length - 1 - i)}"></span>⚠ ${esc(name)}</div>`).join('')
+        + (DATA && DATA.rayos
+          ? `<div><span class="swatch diamond" style="background:${riskColor(0)}"></span>⚡ rayos en el área prioritaria con riesgo ${esc(riskLevels[0][0])} o más</div>`
+          : '')
+        + '<div class="hint">Al tocar un aviso ⚠ o una celda de riesgo, la línea discontinua marca hasta dónde llega esa categoría (aproximada)</div>';
     }
     if (key === 'rayos') {
       const ray = DATA && DATA.rayos;
@@ -2667,6 +2866,14 @@
           + `${histDay ? '' : ' <button type="button" class="pb-go" data-pb-go aria-label="Ver el punto más reciente">Ver</button>'}</div>`);
       }
     }
+    // Rayos con riesgo alto en el área prioritaria (solo en vivo).
+    const rayoRisk = histDay ? [] : rayoRiskList();
+    const rayoSum = rayoRisk.length && window.ForestAlertRayosRiesgo ? window.ForestAlertRayosRiesgo.summarize(rayoRisk) : null;
+    if (rayoSum) {
+      lines.push(`<div>⚡ <b>Rayos con riesgo ${esc(String(rayoSum.principal.nivelNombre).toLowerCase())}</b>: `
+        + `${esc(cnt(rayoSum.rayos, 'rayo', 'rayos'))}${compact ? '' : ` <span class="pb-muted">(${esc(fmtWhen(rayoSum.ultima))})</span>`}`
+        + ' <button type="button" class="pb-go" data-pb-rayo aria-label="Ver los rayos en zona de riesgo alto">Ver</button></div>');
+    }
     if (firms.estado === 'desactivada') {
       lines.push('<div class="pb-muted">Incendios (FIRMS) desactivado</div>');
     } else {
@@ -2688,7 +2895,7 @@
         && (firms.estado === 'error' || !firmsAt || hoursAgo(firmsAt) > STALE_HOURS);
       // Sin puntos activos y con datos al día no dice nada nuevo: se oculta y deja el mapa libre
       // (la bandera roja ya lleva al área). Vuelve en cuanto hay un punto activo o un atraso.
-      if (!(sum && sum.n) && !late) {
+      if (!(sum && sum.n) && !late && !rayoSum) {
         el.innerHTML = '';
         el.title = '';
         el.hidden = true;
@@ -2696,6 +2903,7 @@
       }
       const head = [sum ? esc(sum.titulo) : 'Estado de los datos'];
       if (sum) head.push(`🔥 ${esc(String(sum.n))}`);
+      if (rayoSum) head.push(`⚡ ${esc(String(rayoSum.rayos))}`);
       if (late) head.push('<span class="pb-stale">⚠️ atrasado</span>');
       const open = !!prefs.prioBoxOpen;
       // El texto del botón (área, puntos activos, aviso) es su nombre; aria-expanded dice si está abierto.
@@ -2724,6 +2932,14 @@
     };
     bindGo('[data-pb-go]', sum && sum.last);
     bindGo('[data-pb-near]', sum && sum.cercano && sum.cercano.p);
+    const rayoBtn = el.querySelector('[data-pb-rayo]');
+    if (rayoBtn && rayoSum) {
+      rayoBtn.addEventListener('click', () => {
+        if (!prefs.capas.alertas_riesgo) { prefs.capas.alertas_riesgo = true; savePrefs(); renderOverlayControls(); restack(); }
+        const x = rayoSum.principal;
+        flyTo(x.lat, x.lon, rayoRiskPopup(x), 11, 27);
+      });
+    }
   }
 
   // Anillo del punto elegido: marca en el mapa cuál es el punto cuya ficha está abierta (en el
@@ -2744,12 +2960,14 @@
   function clearSelected() {
     if (selRing) { map.removeLayer(selRing); selRing = null; }
   }
-  map.on('popupclose', clearSelected);
+  map.on('popupclose', () => { clearSelected(); clearRiskExtent(); });
   // Solo los puntos (focos, deforestación, avisos) llevan anillo; las celdas de lluvia no.
   const layerCenter = (layer) => (typeof layer.getLatLng === 'function' ? layer.getLatLng() : null);
   // El rombo de un aviso de riesgo mide unos 42 px: el anillo va por fuera.
   const ringRadiusOf = (layer) => (layer instanceof L.Marker ? 27 : SEL_RING_RADIUS);
-  function bindAlert(layer, contentFn) {
+  // onShow (opcional): se llama una vez abierta la ficha o la ventana y marcado el punto (por
+  // ejemplo, para dibujar la extensión de una categoría de riesgo).
+  function bindAlert(layer, contentFn, onShow) {
     if (isPhone()) {
       layer.on('click', (ev) => {
         // _stopped corta el reparto interno de Leaflet hacia el mapa. stopPropagation
@@ -2764,12 +2982,16 @@
         const ll = center || ev.latlng;
         if (!ll) return;
         if (center) markSelected(center, ringRadiusOf(layer));
+        if (onShow) onShow();
         if (map.getZoom() < 11) map.flyTo(ll, 11, { duration: 0.6 });
         scheduleNudge(ll);
       });
     } else {
       layer.bindPopup(() => contentFn(), { maxWidth: 320, autoPanPadding: [20, 20] });
-      layer.on('popupopen', () => markSelected(layerCenter(layer), ringRadiusOf(layer)));
+      layer.on('popupopen', () => {
+        markSelected(layerCenter(layer), ringRadiusOf(layer));
+        if (onShow) onShow();
+      });
     }
   }
   // shape: 'square' para la deforestación; si no, círculo.
@@ -2914,6 +3136,7 @@
     $('#detail-body').innerHTML = '';
     document.body.classList.remove('detail-open');
     clearSelected();
+    clearRiskExtent();
   }
   function bindVerifyRoot(root) {
     if (!root) return;
@@ -2927,6 +3150,7 @@
   }
   function openDetail(html) {
     if (!isPhone()) return;
+    clearRiskExtent(); // la de una ficha anterior; la nueva la dibuja su onShow
     const body = $('#detail-body');
     body.innerHTML = html;
     // Ficha de un punto del área prioritaria: borde y fondo propios (style.css), además de la franja.
@@ -3046,12 +3270,14 @@
   }
 
   // ringRadius: radio del anillo del punto elegido (más grande para el rombo de un aviso de riesgo).
-  function flyTo(lat, lon, html, zoom, ringRadius) {
+  // onShow: como en bindAlert, se llama con la ficha o la ventana ya abierta.
+  function flyTo(lat, lon, html, zoom, ringRadius, onShow) {
     const ll = L.latLng(lat, lon);
     const z = Math.max(map.getZoom(), zoom || 13);
     if (isPhone()) {
       openDetail(html);
       markSelected(ll, ringRadius);
+      if (onShow) onShow();
       map.flyTo(ll, z, { duration: 0.7 });
       scheduleNudge(ll);
       return;
@@ -3059,6 +3285,7 @@
     map.flyTo(ll, z, { duration: 0.8 });
     L.popup({ maxWidth: 320, autoPanPadding: [20, 20] }).setLatLng(ll).setContent(html).openOn(map);
     markSelected(ll, ringRadius);
+    if (onShow) onShow();
   }
 
   // ------------------------------------------------------ instalar la app

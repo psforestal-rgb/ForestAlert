@@ -114,11 +114,24 @@ Cada ejecución del workflow publica una página en GitHub Pages
     "Ver todas en el mapa" enciende las capas necesarias y encuadra todas las alertas.
   - Se aplica el filtro de niveles de la pestaña *Mapa*.
 - **Mapa** con fondo a elegir (OpenStreetMap, satélite Esri con o sin nombres,
-  topográfico OpenTopoMap, claro CARTO y **satélite del día de NASA**) y capas que se pueden ver u ocultar.
+  topográfico OpenTopoMap, **claro (gris de Esri)** y **satélite del día de NASA**) y capas que se pueden ver u ocultar.
+  El fondo claro era el de CARTO, que desde septiembre de 2026 pide una clave de API (sin ella las teselas salen con
+  el aviso «API KEY REQUIRED», [carto.com/basemaps/apikey](https://carto.com/basemaps/apikey)); ahora es el gris
+  claro de Esri (`Canvas/World_Light_Gray_Base` y sus nombres), sin clave, con detalle hasta el zoom 16 en Costa Rica.
+  Esri lo tiene en «soporte maduro»: sigue publicado pero ya no se actualiza.
   **Capas y fondo se encienden y apagan en la propia Leyenda** (abajo a la izquierda del mapa): cada capa es una
   casilla con su muestra y, si está encendida, su explicación debajo; al final se elige el mapa de fondo. Capas:
   incendios (color por antigüedad, tamaño por FRP), deforestación, riesgo pronosticado (rejilla), avisos de riesgo,
-  zona prioritaria, límite del país y ASP (con su nombre al pasar el ratón).
+  zona prioritaria y ASP (con su nombre al pasar el ratón). La zona de prioridad baja (resto del país) **no se
+  dibuja** ni tiene casilla: solo interesa la prioritaria. Sigue siendo la tierra gris de fondo y no cambia nada de
+  la detección, los niveles ni los avisos.
+  - **Extensión de una categoría de riesgo:** al tocar una celda de la capa de riesgo, un aviso ⚠ o «Ver en el
+    mapa» en la lista de puntos con mayor riesgo, una **línea azul discontinua** marca la zona contigua con esa
+    categoría o una más alta (con la más baja, la zona de esa misma categoría), y la ventana dice cuántos km² son.
+    Desaparece al cerrar la ventana o la ficha. Sigue los cuadros de la rejilla del pronóstico (15 km en el país,
+    5 km en el área prioritaria), así que es aproximada, no un límite real del riesgo (`site/riesgozona.js`).
+  - **Rayos en zonas de riesgo alto** (rombo ⚡ en la capa de avisos de riesgo, tarjeta en *Activas* y línea en el
+    recuadro del área prioritaria): ver [Rayos de GOES-19](#rayos-de-goes-19-glm-noaa).
   El **contorno rojo de la zona prioritaria se dibuja siempre por encima de los puntos** (incendios,
   deforestación, riesgo), aunque haya miles; no intercepta toques, así que cada punto bajo la línea se sigue abriendo.
   Las **formas** distinguen el tipo, no solo el color: **círculo con borde blanco** para los focos de calor,
@@ -709,7 +722,17 @@ incendio. Añade contexto:
 - lo mismo en la ventana de cada foco del mapa, en su tarjeta de la lista y en las descargas
   (columnas `rayos_glm_foco` y `rayos_glm_cobertura` de `focos.csv`, GeoJSON y KML);
 - una capa **Rayos** en el mapa (apagada al inicio): los destellos de las últimas 24 h agrupados
-  en celdas de ~5,5 km; el tamaño del punto crece con la cantidad.
+  en celdas de ~5,5 km; el tamaño del punto crece con la cantidad;
+- una **advertencia de rayos con riesgo alto** en la página (no envía mensajes): una celda de rayos de
+  las últimas 24 h que está dentro del área prioritaria, o a 5 km o menos de su límite (la celda mide
+  ~5,5 km y el error típico de ubicación es de 3,7 km), y cuyo punto de pronóstico más cercano (dentro de
+  su propia celda de 5 o 15 km) llega hoy (horas que quedan) o mañana a un FFWI máximo igual o mayor que
+  `riesgo.umbral_alto` (MUY ALTO desde `umbral_muy_alto`). Sale como rombo ⚡ en la capa de avisos de
+  riesgo, como una tarjeta en *Activas* y como una línea «⚡ Rayos con riesgo alto» en el recuadro del área
+  prioritaria (`site/rayosriesgo.js`). Solo con los datos en vivo: el archivo de días pasados no guarda rayos.
+  Es para revisar la zona los días siguientes, no un incendio: un rayo puede encender un fuego que se vea
+  horas o días después. No usa la lluvia de IMERG (necesita `EARTHDATA_TOKEN`), así que un rayo con
+  lluvia fuerte también cuenta;
 
 Sirve para valorar si un foco pudo empezar por un rayo y a cuál ir primero. No prueba la causa:
 en Costa Rica la mayoría de los incendios forestales los provoca la gente, y un foco sin rayos
@@ -1599,6 +1622,8 @@ site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo,
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píxel del sensor, zonas, orden)
 site/cercano.js           punto activo más cercano a la zona prioritaria (recuadro del mapa)
+site/rayosriesgo.js       rayos del GLM en el área prioritaria con riesgo pronosticado alto (advertencia del mapa)
+site/riesgozona.js        extensión de una categoría de riesgo alrededor del punto tocado (línea discontinua)
 site/reincidencia.js      reincidencia de focos de calor (días anteriores) y pasadas con foco en 24 h
 site/requerimientos.js    listado de verificación del área prioritaria: estados, resultados, cola y guardado
 worker/intermediario.mjs  intermediario para guardaparques (Cloudflare Workers): códigos de acceso,
