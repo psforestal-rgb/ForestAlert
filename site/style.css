@@ -362,6 +362,16 @@ pre { white-space: pre-wrap; }
   max-width: min(60vw, 260px); pointer-events: auto;
 }
 .prio-box[hidden] { display: none !important; }
+/* Fecha y satélite de la imagen de 30 m (NASA HLS), debajo del recuadro del área prioritaria. */
+.hls-info {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 6px 10px; font-size: 12px; line-height: 1.35;
+  max-width: min(60vw, 260px); pointer-events: auto;
+}
+.hls-info[hidden] { display: none !important; }
+.hls-info .hls-title { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--accent); }
+.hls-info .hls-muted { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.hls-info summary { cursor: pointer; }
 .prio-box .pb-title { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--accent); }
 .prio-box .pb-muted { color: var(--muted); }
 .prio-box .pb-stale { color: var(--chip-warn); font-weight: 600; }

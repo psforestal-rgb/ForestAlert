@@ -169,6 +169,7 @@
           <li><b>Riesgo</b>: índice meteorológico de Fosberg (FFWI) con el pronóstico de Open-Meteo. Indica condiciones favorables a la propagación, no un incendio.</li>
           <li><b>Índices de referencia</b> (pestaña Riesgo): Chandler (CBI) y el FWI canadiense, con la misma meteorología. Sus clases son las publicadas para esos índices (EE. UU. y Europa), no calibradas para Costa Rica, y no cambian los avisos.</li>
           <li><b>Satélite del día</b>: imagen VIIRS de NASA GIBS (375 m), útil para ver humo y nubes. Puede faltar si el satélite aún no pasó.</li>
+          <li><b>Satélite 30 m</b>: imagen de Landsat 8/9 o Sentinel-2 (NASA HLS, 30 m) de la pasada más reciente con el área prioritaria despejada. No es diaria: puede tener días o semanas, y la fecha y el satélite se ven en el recuadro del mapa.</li>
           <li>Coordenadas CRTM05 (EPSG:5367) y ASP calculadas con las capas oficiales (SINAC 2023, IGN). Los polígonos del mapa están simplificados solo para dibujarlos.</li>
           <li><a id="download-json" href="data/alertas.json" download>Descargar los datos (JSON)</a></li>
           <li class="downloads" hidden></li>
@@ -526,6 +527,7 @@
   <script src="cercano.js"></script>
   <script src="rayosriesgo.js"></script>
   <script src="riesgozona.js"></script>
+  <script src="hls.js"></script>
   <script src="reincidencia.js"></script>
   <script src="requerimientos.js"></script>
   <script src="app.js"></script>
