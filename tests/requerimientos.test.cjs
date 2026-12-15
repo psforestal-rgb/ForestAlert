@@ -163,8 +163,42 @@ test('lista: filtros, orden y conteos', () => {
   assert.deepEqual(ids({ estado: 'espera' }), ['F-2026-0004']);
   assert.deepEqual(ids({ estado: 'todas', tipo: 'deforestacion' }), ['D-2026-0001']);
   assert.equal(ids({ estado: 'todas' }).length, 5);
-  assert.deepEqual(R.counts(reqs, doc), { total: 5, pendiente: 2, en_verificacion: 1, cerrada: 2, abiertas: 4, nuevas: 1, espera: 1 });
+  assert.deepEqual(R.counts(reqs, doc), { total: 5, pendiente: 2, en_verificacion: 1, cerrada: 2, abiertas: 4, nuevas: 1, espera: 1, historicas: 0 });
   assert.equal(R.listFor(reqs, doc, {})[0].nueva, true);
+});
+
+test('históricas (carga inicial): fuera de Abiertas y Pendientes hasta que alguien las revise', () => {
+  const reqs = [
+    reqD({ id: 'D-2026-0001', ultima: '2026-11-20T00:00:00Z' }),
+    reqD({ id: 'D-2026-0002', ultima: '2026-06-03T00:00:00Z', historica: true }),
+    reqD({ id: 'D-2026-0003', ultima: '2026-09-10T00:00:00Z', historica: true }),
+  ];
+  let doc = R.emptyDoc();
+  const ids = (f) => R.listFor(reqs, doc, f).map((x) => x.req.id);
+  assert.equal(R.historicaSinRevisar(reqs[1], R.currentState(doc, 'D-2026-0002')), true);
+  assert.equal(R.isOpen(reqs[1], R.currentState(doc, 'D-2026-0002')), false);
+  assert.deepEqual(ids({}), ['D-2026-0001']);
+  assert.deepEqual(ids({ estado: 'pendiente' }), ['D-2026-0001']);
+  assert.deepEqual(ids({ estado: 'historicas' }), ['D-2026-0003', 'D-2026-0002']);
+  // En «Todas» las históricas sin revisar van al final.
+  assert.deepEqual(ids({ estado: 'todas' }), ['D-2026-0001', 'D-2026-0003', 'D-2026-0002']);
+  assert.equal(R.listFor(reqs, doc, { estado: 'historicas' })[0].historica, true);
+  assert.deepEqual(R.counts(reqs, doc), { total: 3, pendiente: 1, en_verificacion: 0, cerrada: 0, abiertas: 1, nuevas: 0, espera: 0, historicas: 2 });
+  // Con una entrada guardada (aunque sea Pendiente) entra en el listado normal; sigue en «Históricas».
+  doc = R.addEntry(doc, 'D-2026-0002', entry('h', '2026-12-16T10:00:00Z', { estado: 'en_verificacion' })).doc;
+  assert.deepEqual(ids({}), ['D-2026-0001', 'D-2026-0002']);
+  assert.deepEqual(ids({ estado: 'en_verificacion' }), ['D-2026-0002']);
+  // En «Históricas», las ya revisadas primero; las sin revisar después, la más reciente arriba.
+  assert.deepEqual(ids({ estado: 'historicas' }), ['D-2026-0002', 'D-2026-0003']);
+  assert.equal(R.counts(reqs, doc).historicas, 1);
+  assert.equal(R.historicaSinRevisar(reqs[1], R.currentState(doc, 'D-2026-0002')), false);
+});
+
+test('la pestaña Verificar ofrece el filtro de históricas y las señala', () => {
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  assert.match(app, /\['historicas', 'Históricas \(carga inicial\)'\]/);
+  assert.match(app, /class="vr-historica"/);
+  assert.match(fs.readFileSync(path.join(root, 'site', 'style.css'), 'utf8'), /\.vr-historica \{/);
 });
 
 test('relacionar un foco o zona del mapa con su requerimiento', () => {

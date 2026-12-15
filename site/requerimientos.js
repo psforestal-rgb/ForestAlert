@@ -7,6 +7,8 @@
  *   por grupo de detecciones del área prioritaria: {id, tipo: incendio|deforestacion, lat, lon,
  *   primera, ultima, n, fuentes, conf, puntos, asp, crtm05, creado, actualizado, ...}; los de
  *   deforestación además pixeles, area_ha y area_minima (superficie aproximada, ver superficie.js).
+ *   historica: true = abierto por la carga histórica (forestalert/historico.py): mientras nadie
+ *   registre nada en él no cuenta entre las Pendientes ni las Abiertas (filtro «Históricas»).
  * En el repositorio PRIVADO de verificaciones (repositorio.verificaciones de alertas.json):
  * - verificaciones.json: lo escribe la página. {version: 1, registros: {<id>: {entradas: [...]}}}.
  *   Cada guardado del formulario AÑADE una entrada completa (estado, resultado, método, marcas,
@@ -104,7 +106,11 @@
     if (!req || !st || st.estado !== 'cerrada' || !st.cerrada_en || !req.actualizado) return false;
     return Date.parse(req.actualizado) > Date.parse(st.cerrada_en);
   }
-  const isOpen = (req, st) => st.estado !== 'cerrada' || newAfterClose(req, st);
+  // Requerimiento de la carga histórica en el que todavía nadie registró nada: no llena las
+  // Pendientes ni las Abiertas; se revisa desde el filtro «Históricas». Al guardar la primera
+  // entrada (o si una ejecución normal le suma detecciones y le quita la marca) pasa a contar.
+  const historicaSinRevisar = (req, st) => !!(req && req.historica) && !(st && st.entradas);
+  const isOpen = (req, st) => (st.estado !== 'cerrada' && !historicaSinRevisar(req, st)) || newAfterClose(req, st);
   const onHold = (st) => !!st.no_accesible && st.estado !== 'cerrada';
 
   function validDate(s) {
@@ -260,7 +266,9 @@
 
   const ORDEN = { pendiente: 0, en_verificacion: 1, cerrada: 2 };
   /* Lista para mostrar. filtro.estado: 'abiertas' (sin cerrar o con detecciones nuevas tras el
-   * cierre), 'pendiente', 'en_verificacion', 'cerrada', 'espera' (no accesible) o 'todas';
+   * cierre), 'pendiente', 'en_verificacion', 'cerrada', 'espera' (no accesible), 'historicas'
+   * (todas las de la carga histórica) o 'todas'. Las históricas sin revisar no entran en
+   * 'abiertas' ni en 'pendiente';
    * filtro.tipo: 'todos', 'incendio' o 'deforestacion'. Primero lo que tiene detecciones nuevas
    * tras el cierre, luego Pendiente, En verificación y Cerrada; en cada grupo, lo más reciente. */
   function listFor(reqs, doc, filtro) {
@@ -274,10 +282,14 @@
       const st = currentState(doc, r.id);
       const nueva = newAfterClose(r, st);
       const ok = est === 'todas' || (est === 'abiertas' ? isOpen(r, st)
-        : est === 'espera' ? onHold(st) : st.estado === est);
-      if (ok) out.push({ req: r, st, nueva });
+        : est === 'espera' ? onHold(st)
+          : est === 'historicas' ? !!r.historica
+            : est === 'pendiente' ? st.estado === 'pendiente' && !historicaSinRevisar(r, st)
+              : st.estado === est);
+      if (ok) out.push({ req: r, st, nueva, historica: historicaSinRevisar(r, st) });
     }
     out.sort((x, y) => (y.nueva - x.nueva)
+      || (x.historica - y.historica)
       || (onHold(x.st) - onHold(y.st))
       || (ORDEN[x.st.estado] - ORDEN[y.st.estado])
       || String(y.req.ultima || '').localeCompare(String(x.req.ultima || ''))
@@ -285,12 +297,14 @@
     return out;
   }
   function counts(reqs, doc) {
-    const c = { total: 0, pendiente: 0, en_verificacion: 0, cerrada: 0, abiertas: 0, nuevas: 0, espera: 0 };
+    // pendiente no incluye las históricas sin revisar (van aparte, en historicas).
+    const c = { total: 0, pendiente: 0, en_verificacion: 0, cerrada: 0, abiertas: 0, nuevas: 0, espera: 0, historicas: 0 };
     for (const r of reqs || []) {
       if (!r || !r.id) continue;
       const st = currentState(doc, r.id);
       c.total += 1;
-      c[st.estado] += 1;
+      if (historicaSinRevisar(r, st)) c.historicas += 1;
+      else c[st.estado] += 1;
       if (isOpen(r, st)) c.abiertas += 1;
       if (newAfterClose(r, st)) c.nuevas += 1;
       if (onHold(st)) c.espera += 1;
@@ -309,7 +323,7 @@
   const api = {
     VERSION, ESTADOS, RESULTADOS, METODOS, TIPOS, RADIO_KM, VENTANA_MS, MAX_NOTAS, MAX_TEXTO, SAFE_ID, SAFE_PHOTO,
     estadoLabel, resultadoLabel, resultadoCorto, metodoLabel, emptyDoc, normalizeDoc, currentState,
-    newAfterClose, isOpen, onHold, validDate, validateEntry, makeEntry, addEntry, applyQueue, queueAdd,
+    newAfterClose, isOpen, onHold, historicaSinRevisar, validDate, validateEntry, makeEntry, addEntry, applyQueue, queueAdd,
     queueRemove, isConflict, saveEntries, photoPath, fitSize, haversineKm, matchRequest, listFor, counts,
     normalizeRequests,
   };

@@ -1,0 +1,7 @@
+# Pedido de carga histórica del listado de verificación (workflow carga-historica.yml).
+# Al cambiar este archivo en main se ejecuta lo que dice; en cualquier otra rama solo se simula.
+# desde: primer día (AAAA-MM-DD). El último es el día antes de la ventana de GFW de cada
+# ejecución (hoy menos dias_revision de ajustes.yaml). modo: simular | cargar.
+# Un periodo ya cargado no se vuelve a sumar.
+desde: 2026-05-01
+modo: cargar

@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v16'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v17'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -4462,7 +4462,8 @@
   const VR_INTER_LOTE = 50; // verificaciones por envío al intermediario (su máximo)
   const VR_ESTADO_FILTROS = [
     ['abiertas', 'Abiertas'], ['pendiente', 'Pendientes'], ['en_verificacion', 'En verificación'],
-    ['cerrada', 'Cerradas'], ['espera', 'En espera (no accesible)'], ['todas', 'Todas'],
+    ['cerrada', 'Cerradas'], ['espera', 'En espera (no accesible)'], ['historicas', 'Históricas (carga inicial)'],
+    ['todas', 'Todas'],
   ];
   // priv: estado del repositorio privado de verificaciones: '' (sin leer), 'ok', 'falta' (no
   // existe o el token no lo incluye) o 'publico' (existe pero es público: no se guarda nada ahí).
@@ -4846,6 +4847,11 @@
   function vrFlags(r, st, nueva) {
     const out = [];
     if (nueva) out.push('<p class="vr-alert">🔔 Hay detecciones nuevas después del cierre: revise y vuelva a guardar.</p>');
+    if (r.historica) {
+      out.push(RQ.historicaSinRevisar(r, st)
+        ? '<p class="vr-historica">🗂️ Histórica (carga inicial): no cuenta entre las pendientes hasta que registre algo.</p>'
+        : '<p class="vr-historica">🗂️ Histórica (carga inicial).</p>');
+    }
     if (RQ.onHold(st)) out.push('<p class="vr-hold">⏸️ En espera: no accesible.</p>');
     if (st.denuncia) out.push('<p>⚖️ Remitida a denuncia.</p>');
     if (st.resultado) {
@@ -5040,7 +5046,8 @@
           : `⚠️ El intermediario no encuentra el repositorio privado ${vrPrivName()}, o su token no lo incluye: avise al administrador. Lo que registre queda en este teléfono.`;
     }
     summary.textContent = `${cnt(c.abiertas, 'abierta', 'abiertas')} de ${c.total}: ${c.pendiente} pendientes, ${c.en_verificacion} en verificación`
-      + `${c.espera ? ` (${c.espera} en espera)` : ''}, ${c.cerrada} cerradas${c.nuevas ? `; ${cnt(c.nuevas, 'cerrada con detecciones nuevas', 'cerradas con detecciones nuevas')}` : ''}.${when}`;
+      + `${c.espera ? ` (${c.espera} en espera)` : ''}, ${c.cerrada} cerradas${c.nuevas ? `; ${cnt(c.nuevas, 'cerrada con detecciones nuevas', 'cerradas con detecciones nuevas')}` : ''}`
+      + `${c.historicas ? `; ${cnt(c.historicas, 'histórica sin revisar', 'históricas sin revisar')} (filtro «Históricas»)` : ''}.${when}`;
 
     const rows = RQ.listFor(VR.reqs, doc, { estado: prefs.vrEstado, tipo: prefs.vrTipo });
     list.innerHTML = '';

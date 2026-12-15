@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -348,12 +349,23 @@ class GfwSource:
             raise cached
         return cached
 
-    def _query(self, ds: dict[str, Any], geometry: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    def _query(
+        self,
+        ds: dict[str, Any],
+        geometry: dict[str, Any],
+        since: date | None = None,
+        until: date | None = None,
+        step: int | None = None,
+        pause_s: float = 0.0,
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Filas del conjunto en [since, until). Por omisión, la ventana de lookback_days hasta hoy."""
         date_f, conf_f = self._resolve_fields(ds)
         today = self._today or datetime.now(timezone.utc).date()
-        since = today - timedelta(days=self.lookback_days)
-        until = today + timedelta(days=1)
-        step = self._step_days(geometry)
+        if since is None:
+            since = today - timedelta(days=self.lookback_days)
+        if until is None:
+            until = today + timedelta(days=1)
+        step = step or self._step_days(geometry)
         rows: list[dict[str, Any]] = []
         errors: list[str] = []
         budget = [_MAX_REQUESTS]
@@ -364,6 +376,8 @@ class GfwSource:
             rows.extend(part_rows)
             errors.extend(part_errors)
             cur = nxt
+            if pause_s > 0 and cur < until:
+                time.sleep(pause_s)  # carga histórica: no apurar la API de GFW
         return _dedupe_rows(rows, date_f), errors
 
     def _fetch_window(self, ds, geometry, date_f, conf_f, start, end, depth, budget):
@@ -476,6 +490,43 @@ class GfwSource:
             errors.extend(chunk_errors)
             events.extend(self.rows_to_events(ds, area, rows))
         return events, errors
+
+    def fetch_range(
+        self, area: Area, since: date, until: date, step_days: int = 15, pause_s: float = 1.0
+    ) -> tuple[list[Event], list[str], dict[str, dict[str, Any]]]:
+        """Alertas del área con fecha en [since, until), para la carga histórica del listado.
+
+        Consulta por tramos de step_days días (los que no caben se parten solos, como en fetch) con
+        una pausa entre tramos, sin la caché de la ejecución. Además de los eventos y errores
+        devuelve, por conjunto, cuántas filas trajo GFW y su fecha mínima y máxima (antes de filtrar
+        por confianza y por el área exacta): sirve para saber desde cuándo hay datos.
+        """
+        if until <= since:
+            return [], [], {}
+        events: list[Event] = []
+        errors: list[str] = []
+        cobertura: dict[str, dict[str, Any]] = {}
+        geometry = area.geojson_geometry()
+        for ds in self.datasets:
+            try:
+                rows, chunk_errors = self._query(ds, geometry, since, until, max(1, int(step_days)), pause_s)
+            except Exception as exc:  # noqa: BLE001
+                log.error("GFW %s (%s): %s", ds["id"], area.id, exc)
+                errors.append(f"GFW {ds['id']}: {exc}")
+                cobertura[ds["id"]] = {"filas": 0, "desde": None, "hasta": None, "error": str(exc)}
+                continue
+            errors.extend(chunk_errors)
+            dates = sorted(
+                d.date().isoformat() for d in (_parse_date(r.get(r.get("__date_field") or "")) for r in rows) if d
+            )
+            cobertura[ds["id"]] = {
+                "filas": len(rows),
+                "desde": dates[0] if dates else None,
+                "hasta": dates[-1] if dates else None,
+                "errores": len(chunk_errors),
+            }
+            events.extend(self.rows_to_events(ds, area, rows))
+        return events, errors, cobertura
 
 
 def create_api_key(http: Http, username: str, password: str, alias: str, organization: str, email: str) -> str:
