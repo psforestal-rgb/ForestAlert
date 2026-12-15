@@ -68,10 +68,10 @@ Cada detección se avisa una sola vez, en la zona de mayor prioridad que la cont
 Ejemplo de mensaje:
 
 ```
-🔥 ALERTA: posibles incendios activos · PRIORITARIA
+🔥 ALERTA: posibles incendios activos · prioridad alta
 
 Área: Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km
-Nivel de prioridad: PRIORITARIA
+Prioridad de la zona: alta (área prioritaria)
 Detecciones nuevas: 3 (confianza alta: 3) en 2 foco(s)
 
 1) 2 detección(es) · FRP máx 22.4 MW · conf. alta
@@ -201,6 +201,15 @@ Cada ejecución del workflow publica una página en GitHub Pages
   para que se distinga sin depender del color (al sol o sin distinguir bien el rojo). Las de nivel
   INTERMEDIA y BAJA se ven como antes. La lógica está en `site/mapa.js` (`priorityFlag`,
   `cardClass`, con pruebas en `tests/mapa.test.cjs`).
+- **Prioridad de la zona en palabras**: el distintivo de cada alerta ya no muestra el nivel
+  interno («BAJA», que debajo de «Confianza: alta» se leía como si la confianza del satélite
+  fuera baja), sino la prioridad de la zona y dónde cayó: «Prioridad alta · área prioritaria»,
+  «Prioridad media · dentro de ASP» o «Prioridad baja · fuera de ASP». Lo mismo en las tarjetas,
+  la leyenda, el filtro de la pestaña Mapa, las casillas de Ajustes y los mensajes («· prioridad
+  baja» en el título y «Prioridad de la zona: baja (fuera de ASP)»). Los valores internos
+  (PRIORITARIA, INTERMEDIA, BAJA) no cambian en `config.yaml`, `ajustes.yaml` ni en los destinos
+  por nivel. Textos en `site/mapa.js` (`levelLabel`, `levelZone`, `levelOption`) y
+  `forestalert/messages.py` (`level_title`, `level_text`).
 - **Recuadro del área prioritaria** (arriba a la derecha del mapa): cuántos puntos de calor
   activos hay en las áreas de mayor prioridad y en cuántos focos, la fecha y hora del más
   reciente (con «Ver» para abrirlo) y la hora de la última actualización correcta de FIRMS.
@@ -1101,10 +1110,10 @@ los umbrales oficiales, que no son públicos: son los valores del FWI de ForestA
 Ejemplo de mensaje:
 
 ```
-⚠️ RIESGO de incendio pronosticado · INTERMEDIA
+⚠️ RIESGO de incendio pronosticado · prioridad media
 
 Área: Áreas silvestres protegidas de Costa Rica (SINAC 2023)
-Nivel de prioridad: INTERMEDIA
+Prioridad de la zona: media (dentro de ASP)
 Pronóstico de condiciones meteorológicas favorables a incendios:
 
 ▸ vie 2026-12-04: MUY ALTO (FFWI máx. 80.1; 3 de 48 punto(s) en riesgo)

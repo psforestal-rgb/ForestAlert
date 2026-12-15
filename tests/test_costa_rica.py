@@ -117,4 +117,11 @@ def test_routing_across_levels(cfg, tmp_path):
     assert "Dentro de ASP: Parque Nacional Tapanti-Macizo de la Muerte (P24)" in fires[0].plain()
     assert "Dentro de ASP: Parque Nacional Rincon de la Vieja (P09)" in fires[1].plain()
     assert "Fuera de ASP; más cercana: Parque Nacional Rincon de la Vieja (P09)" in fires[2].plain()
-    assert fires[0].title.endswith("PRIORITARIA") and fires[0].severity == "critical"
+    assert fires[0].title.endswith("· prioridad alta") and fires[0].severity == "critical"
+    # La prioridad de la zona va en palabras, separada de la confianza del satélite.
+    assert "Prioridad de la zona: alta (área prioritaria)" in fires[0].plain()
+    assert fires[1].title.endswith("· prioridad media")
+    assert "Prioridad de la zona: media (dentro de ASP)" in fires[1].plain()
+    assert fires[2].title.endswith("· prioridad baja")
+    assert "Prioridad de la zona: baja (fuera de ASP)" in fires[2].plain()
+    assert all("Nivel de prioridad" not in m.plain() and "BAJA" not in m.plain() for m in fires)

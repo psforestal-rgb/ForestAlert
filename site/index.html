@@ -147,7 +147,7 @@
           </label>
         </div>
         <fieldset class="inline">
-          <legend>Niveles</legend>
+          <legend>Prioridad de la zona</legend>
           <div id="f-levels" class="check-row"></div>
         </fieldset>
         <fieldset id="v-filter-mapa" class="inline v-filter" hidden>
@@ -369,17 +369,17 @@
             </div>
             <div class="check-row">
               <span>Avisar en:</span>
-              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="PRIORITARIA"> PRIORITARIA</label>
-              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="INTERMEDIA"> INTERMEDIA</label>
-              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="BAJA"> BAJA</label>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="PRIORITARIA"> Prioridad alta (área prioritaria)</label>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="INTERMEDIA"> Prioridad media (dentro de ASP)</label>
+              <label class="check"><input type="checkbox" name="riesgo.avisar_en" value="BAJA"> Prioridad baja (fuera de ASP)</label>
             </div>
           </fieldset>
           <fieldset>
             <legend>📣 Enviar mensajes por nivel</legend>
             <div class="check-row">
-              <label class="check"><input type="checkbox" name="avisar_niveles.PRIORITARIA"> PRIORITARIA</label>
-              <label class="check"><input type="checkbox" name="avisar_niveles.INTERMEDIA"> INTERMEDIA</label>
-              <label class="check"><input type="checkbox" name="avisar_niveles.BAJA"> BAJA</label>
+              <label class="check"><input type="checkbox" name="avisar_niveles.PRIORITARIA"> Prioridad alta (área prioritaria)</label>
+              <label class="check"><input type="checkbox" name="avisar_niveles.INTERMEDIA"> Prioridad media (dentro de ASP)</label>
+              <label class="check"><input type="checkbox" name="avisar_niveles.BAJA"> Prioridad baja (fuera de ASP)</label>
             </div>
             <p class="hint">Un nivel desactivado no envía mensajes; el mapa lo sigue mostrando.</p>
           </fieldset>

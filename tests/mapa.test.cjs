@@ -299,3 +299,41 @@ test('teléfono: sin + y −, ☰ como menú, créditos de mapas en dos líneas 
   assert.match(app, /setPrefix\(isPhone\(\) \? false : LEAFLET_PREFIX\)/);
   assert.match(app, /if \(!\(sum && sum\.n\) && !late\) \{/);
 });
+
+test('prioridad de la zona en palabras: no se confunde con la confianza del satélite', () => {
+  assert.equal(M.levelLabel('PRIORITARIA'), 'Prioridad alta');
+  assert.equal(M.levelLabel('INTERMEDIA'), 'Prioridad media');
+  assert.equal(M.levelLabel('BAJA'), 'Prioridad baja');
+  assert.equal(M.levelZone('PRIORITARIA'), 'área prioritaria');
+  assert.equal(M.levelZone('INTERMEDIA'), 'dentro de ASP');
+  assert.equal(M.levelZone('BAJA'), 'fuera de ASP');
+  assert.equal(M.levelOption('BAJA'), 'Prioridad baja (fuera de ASP)');
+  assert.equal(M.levelOption('PRIORITARIA'), 'Prioridad alta (área prioritaria)');
+  // Ningún texto visible es el nivel interno solo («BAJA» se leía como confianza baja).
+  for (const l of ['PRIORITARIA', 'INTERMEDIA', 'BAJA']) {
+    assert.match(M.levelLabel(l), /^Prioridad /);
+    assert.notEqual(M.levelLabel(l), l);
+  }
+  // Un nivel que no es de los tres conocidos se nombra tal cual, sin zona; sin nivel, nada.
+  assert.equal(M.levelLabel('OTRO'), 'Prioridad: OTRO');
+  assert.equal(M.levelZone('OTRO'), '');
+  assert.equal(M.levelOption('OTRO'), 'Prioridad: OTRO');
+  for (const n of [undefined, null, '']) { assert.equal(M.levelLabel(n), ''); assert.equal(M.levelZone(n), ''); }
+  // La franja del área prioritaria dice lo mismo que la zona del distintivo.
+  assert.match(M.priorityFlag('PRIORITARIA'), new RegExp(M.levelZone('PRIORITARIA')));
+});
+
+test('la ficha de cada alerta usa el renglón de zona, no el nivel interno', () => {
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  // Las seis fichas (detección, foco, zona y píxel de deforestación, riesgo y aviso de riesgo).
+  assert.equal((app.match(/<p>\$\{zoneLine\(\w+\.area\)\}<\/p>/g) || []).length, 6);
+  assert.doesNotMatch(app, /\$\{levelBadge\(\w+\.area\)\} \$\{esc\(areaName\(/);
+  // El distintivo muestra el texto de mapa.js y conserva el nivel interno solo como clase CSS.
+  assert.match(app, /<span class="badge \$\{esc\(lvl\)\}">\$\{esc\(M\.levelLabel\(lvl\)\)\}<\/span>/);
+  assert.doesNotMatch(app, /<span class="badge \$\{esc\(a\.nivel\)\}">\$\{esc\(a\.nivel\)\}<\/span>/);
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  for (const l of ['PRIORITARIA', 'INTERMEDIA', 'BAJA']) {
+    assert.doesNotMatch(html, new RegExp(`value="${l}"> ${l}</label>`));
+    assert.doesNotMatch(html, new RegExp(`name="avisar_niveles\\.${l}"> ${l}</label>`));
+  }
+});

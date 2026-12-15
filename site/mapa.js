@@ -97,6 +97,27 @@
     return 'card' + (isPriority(nivel) ? ' prio-card' : '') + (noNotify ? ' no-notify' : '');
   }
 
+  // Texto visible del nivel de la zona. Los valores internos (PRIORITARIA, INTERMEDIA, BAJA) siguen
+  // igual en config.yaml, ajustes y avisos; aquí solo cambia lo que se lee en pantalla. Antes el
+  // distintivo decía «BAJA» justo debajo de «Confianza: alta» y se leía como si la confianza del
+  // satélite fuera baja: ahora dice «Prioridad baja» y la zona en palabras («fuera de ASP»).
+  const LEVEL_LABEL = { PRIORITARIA: 'Prioridad alta', INTERMEDIA: 'Prioridad media', BAJA: 'Prioridad baja' };
+  const LEVEL_ZONE = { PRIORITARIA: 'área prioritaria', INTERMEDIA: 'dentro de ASP', BAJA: 'fuera de ASP' };
+  // Distintivo corto («Prioridad baja»). Un nivel que no es de los tres conocidos (config.yaml lo
+  // permite) se muestra como «Prioridad: <nivel>»; sin nivel, cadena vacía.
+  function levelLabel(nivel) {
+    if (!nivel) return '';
+    return LEVEL_LABEL[nivel] || `Prioridad: ${nivel}`;
+  }
+  // Zona en palabras para acompañar al distintivo; vacía si el nivel no es de los tres conocidos
+  // (entonces se muestra el nombre del área, como antes).
+  const levelZone = (nivel) => LEVEL_ZONE[nivel] || '';
+  // Texto de una casilla de filtro o de ajustes: «Prioridad baja (fuera de ASP)».
+  function levelOption(nivel) {
+    const z = levelZone(nivel);
+    return z ? `${levelLabel(nivel)} (${z})` : levelLabel(nivel);
+  }
+
   // Estado conjunto de las fuentes para el botón único de la hoja del teléfono. Antes había un
   // botón redondo por fuente; con siete fuentes ocupaban tres filas y la hoja cerrada tapaba un
   // cuarto de la pantalla. fuentes: el objeto DATA.fuentes ({clave: {estado}}); orden: las
@@ -191,6 +212,7 @@
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
     compareActive, SORTS, applyStartPrefs, sourcesSummary,
     latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass, priorityBounds,
+    LEVEL_LABEL, LEVEL_ZONE, levelLabel, levelZone, levelOption,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertMapa = api;

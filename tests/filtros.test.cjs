@@ -92,11 +92,11 @@ test('niveles apagados', () => {
   p.levels.BAJA = false;
   const r = F.explainHiddenFires(PUNTOS, p, OPTS);
   assert.equal(r.hidden, 4); // solo queda el de nivel intermedio
-  assert.deepEqual(r.reasons, ['nivel apagado: baja']);
+  assert.deepEqual(r.reasons, ['prioridad de zona apagada: baja (fuera de ASP)']);
   p.levels.INTERMEDIA = false;
   const r2 = F.explainHiddenFires(PUNTOS, p, OPTS);
   assert.equal(r2.hidden, 5);
-  assert.deepEqual(r2.reasons, ['niveles apagados: intermedia, baja']);
+  assert.deepEqual(r2.reasons, ['prioridades de zona apagadas: media (dentro de ASP), baja (fuera de ASP)']);
 });
 
 test('un área sin nivel conocido nunca se oculta por niveles', () => {
