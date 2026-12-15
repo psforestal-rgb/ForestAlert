@@ -426,7 +426,7 @@ borra lo anterior) y el estado vigente es el de la última:
 | Dónde | Archivo | Lo escribe | Contenido |
 |---|---|---|---|
 | Rama `requerimientos` de este repositorio (público) | `requerimientos.json` | el workflow | los requerimientos y sus puntos, sacados de las alertas públicas del mapa |
-| ídem | `vistos.json` | el workflow | detecciones ya contadas (se olvidan a los 120 días) |
+| ídem | `vistos.json` | el workflow | detecciones ya contadas (se olvidan a los 190 días; lo de más de 190 días ya no se suma en las ejecuciones normales) |
 | Repositorio **privado** de verificaciones | `verificaciones.json` | la página | estado, resultado, método, marcas, fecha, responsable y notas de cada verificación |
 | ídem | `fotos/<requerimiento>/<entrada>.jpg` | la página | una foto por entrada |
 
@@ -437,6 +437,35 @@ mapa en ese momento. Ni la rama ni el sitio publicado llevan nada de lo que se r
 El repositorio privado se llama, por omisión, como este con `-verificaciones` al final
 (`psforestal-rgb/ForestAlert-verificaciones`); otro nombre se pone en `config.yaml`
 (`verificaciones_repositorio`). La página escribe en su rama principal.
+
+### Carga histórica (alertas de deforestación anteriores a la ventana del mapa)
+
+Las ejecuciones normales solo ven los últimos `dias_revision` días de GFW (45 por omisión). Para
+sumar al listado alertas más viejas hay una **carga histórica**, que se hace una vez:
+
+- Consulta a GFW (con el mismo `GFW_API_KEY`, los mismos conjuntos y la misma confianza mínima
+  que el mapa) las alertas del área prioritaria desde la fecha pedida hasta el día antes de la
+  ventana de las ejecuciones normales. Pregunta por tramos de 15 días, con una pausa entre uno y
+  otro. Si un tramo falla, no guarda nada.
+- Los píxeles se agrupan igual que siempre (2 km y 30 días) y la superficie se calcula igual. Lo
+  que ya estaba contado (`vistos.json`) no se suma otra vez y los códigos existentes no cambian.
+  Un píxel viejo que cae junto a un requerimiento existente se le suma sin cambiar su fecha de
+  actualización, así que no reabre una verificación cerrada.
+- Los requerimientos nuevos llevan `"historica": true`. En **Verificar** no aparecen en
+  *Abiertas* ni en *Pendiente* sino en el filtro **Históricas (carga inicial)**, con la marca
+  🗂️. Se verifican igual que los demás; en cuanto se guarda una entrada pasan al listado normal.
+  Si llega una detección nueva junto a uno de ellos, deja de ser histórico.
+- Cada carga queda anotada en `requerimientos.json` (`cargas_historicas`, con la cobertura de cada
+  conjunto). Un periodo ya cargado no se vuelve a sumar aunque se repita.
+- No se calcula el cruce con focos de calor (el historial de focos guardado es más corto).
+
+Cómo pedirla: en `carga-historica.txt` se pone `desde:` (primer día) y `modo:` (`simular` o
+`cargar`). Al cambiar ese archivo en `main`, el workflow `carga-historica.yml` hace lo pedido; en
+cualquier otra rama, o en una solicitud de cambio, solo simula: consulta a GFW y deja en el
+resumen de la ejecución cuántos requerimientos saldrían, por mes, y su superficie, sin guardar
+nada. También se puede correr a mano en *Actions → Carga histórica del listado de verificación →
+Run workflow* (cargar, solo desde `main`). Cada conjunto de GFW guarda una historia distinta: el
+resumen dice la primera y la última fecha que devolvió cada uno.
 
 ### Crear el repositorio privado (una vez)
 
@@ -1554,15 +1583,18 @@ forestalert/
   grouping.py             agrupación de detecciones en focos
   cruce.py                cruce de las alertas de GFW con los focos de calor previos
   requerimientos.py       listado de requerimientos de verificación del área prioritaria
+  historico.py            carga histórica del listado (alertas de GFW anteriores a la ventana)
   geo.py, state.py, config.py, cli.py
 .github/workflows/        forestalert.yml (ejecución, disparada cada hora desde fuera) y
                           respaldo-horario.yml (horario de GitHub como respaldo)
                           e intermediario.yml (publica worker/ en Cloudflare)
+                          y carga-historica.yml (carga histórica del listado)
 config.yaml               áreas, fuentes y canales (sin secretos)
 ajustes.yaml              ajustes sencillos (editables desde la página)
 site/                     página web (HTML/CSS/JS; Leaflet 1.9.4, js-yaml 4.1.0 y supabase-js 2.86.2 en site/vendor/)
 site/verificacion.js      verificación en campo: estados, foto, GPS y cola sin conexión
 scripts/listado-verificacion.sh  guarda el listado en la rama requerimientos (job verificacion)
+scripts/carga-historica.sh       carga histórica del listado (workflow carga-historica.yml)
 site/navegacion.js        navegación con brújula: declinación WMM2025, rumbo, llegada y GPX
 site/filtros.js           aviso de filtros guardados en el teléfono que ocultan focos
 site/mapa.js              reglas del dibujo del mapa y de la lista Activas (píxel del sensor, zonas, orden)

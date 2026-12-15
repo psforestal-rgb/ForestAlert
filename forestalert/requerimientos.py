@@ -17,7 +17,17 @@ Reglas:
   (VENTANA_HORAS_INCENDIO desde su última detección; VENTANA_DIAS_DEFORESTACION para
   deforestación, que GFW publica con retraso). Si no, abre un requerimiento nuevo.
 - `vistos` (archivo aparte) guarda la clave de cada detección ya contada, para no contarla
-  dos veces en la ejecución siguiente; se olvidan las de más de VISTOS_DIAS días.
+  dos veces en la ejecución siguiente; se olvidan las de más de VISTOS_DIAS días. Por eso una
+  ejecución normal no suma detecciones de más de VISTOS_DIAS días: ya no se puede saber si se
+  contaron (VISTOS_DIAS es mayor que la ventana más larga de GFW que admite ajustes.yaml).
+- Carga histórica (update_historico, forestalert/historico.py): suma una sola vez las alertas
+  de deforestación de un periodo anterior a la ventana de GFW. Los requerimientos que abre llevan
+  «historica»: true, y la página no los cuenta entre las Pendientes hasta que alguien registra
+  algo en ellos (pestaña Verificar, filtro «Históricas»). Si una ejecución normal les suma una
+  detección, dejan de ser históricos. Cada carga queda en «cargas_historicas» (desde, hasta) y
+  no se vuelve a sumar ese periodo, aunque sus claves ya no estén en `vistos`. Las detecciones
+  históricas que caen junto a un requerimiento existente (misma regla de distancia y ventana)
+  se suman a él sin cambiar su «actualizado», para no reabrir una verificación cerrada.
 - Deforestación: cada requerimiento guarda sus píxeles («pixeles»: índices de fila y columna en
   la cuadrícula de 10 m o de 30 m de GFW) y su superficie aproximada («area_ha», sin contar dos
   veces el terreno que marcan las dos fuentes; ver superficie.py). Los requerimientos anteriores
@@ -48,7 +58,9 @@ NIVEL = "PRIORITARIA"
 RADIO_KM = 2.0  # igual que cluster_km de config.yaml: el mismo criterio que agrupa focos en el mapa
 VENTANA_HORAS_INCENDIO = 48
 VENTANA_DIAS_DEFORESTACION = 30
-VISTOS_DIAS = 120  # más que la ventana de GFW (45 días) y que la del mapa de incendios
+# Más que la ventana más larga de GFW que admite ajustes.yaml (dias_revision: hasta 180) y que la
+# del mapa de incendios: toda detección que una ejecución puede volver a ver sigue en `vistos`.
+VISTOS_DIAS = 190
 MAX_PUNTOS = 200  # posiciones distintas guardadas por requerimiento (para el mapa y la agrupación)
 MAX_PIXELES = 20000  # píxeles guardados por requerimiento de deforestación (para su superficie)
 ARCHIVO = "requerimientos.json"
@@ -301,18 +313,7 @@ def _set_area(req: dict[str, Any]) -> None:
     req["area_ha"] = round(sup.superficie(cells)["ha"], 4)
 
 
-def update(
-    state: dict[str, Any] | None,
-    vistos: dict[str, Any] | None,
-    data: dict[str, Any],
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, int]]:
-    """Suma las detecciones nuevas del área prioritaria al listado.
-
-    Devuelve (listado, vistos, resumen) con resumen = {"nuevos": n, "actualizados": n,
-    "detecciones": n}. No modifica los diccionarios de entrada.
-    """
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+def _prepare(state: dict[str, Any] | None, vistos: dict[str, Any] | None):
     state = json.loads(json.dumps(state)) if isinstance(state, dict) else {}
     seen = dict((vistos or {}).get("claves") or {}) if isinstance(vistos, dict) else {}
     state.setdefault("version", VERSION)
@@ -320,13 +321,22 @@ def update(
     # Antes de sumar detecciones: los requerimientos de deforestación sin píxeles (anteriores al
     # cálculo de superficie) los toman de sus puntos.
     rellenados = {r["id"] for r in reqs if _backfill_pixels(r)}
-    areas = priority_areas(data)
-    names = dict(state.get("areas") or {})
-    names.update(areas)
+    return state, seen, reqs, rellenados
+
+
+def _merge(
+    state: dict[str, Any],
+    seen: dict[str, Any],
+    reqs: list[dict[str, Any]],
+    dets: Iterable[dict[str, Any]],
+    now: datetime,
+    historica: bool,
+) -> tuple[set[str], set[str], int]:
+    """Suma las detecciones (ya filtradas) a los requerimientos. Devuelve (nuevos, tocados, n)."""
     nuevos: set[str] = set()
     tocados: set[str] = set()
     count = 0
-    for d in detections(data, areas):
+    for d in dets:
         if d["clave"] in seen:
             continue
         # El requerimiento compatible más reciente (por su última detección).
@@ -350,13 +360,35 @@ def update(
             }
             if d["tipo"] == "incendio":
                 req["frp_max"] = None
+            if historica:
+                req["historica"] = True
+                req["actualizado"] = _iso(now)
             reqs.append(req)
             nuevos.add(req["id"])
         _add(req, d)
-        req["actualizado"] = _iso(now)
+        if historica:
+            # Píxeles viejos: no son detecciones nuevas, no reabren una verificación cerrada.
+            req["n_historico"] = int(req.get("n_historico") or 0) + 1
+        else:
+            req["actualizado"] = _iso(now)
+            # Una detección de una ejecución normal: hay actividad reciente, deja de ser histórico.
+            req.pop("historica", None)
         tocados.add(req["id"])
         seen[d["clave"]] = req["id"]
         count += 1
+    return nuevos, tocados, count
+
+
+def _finish(
+    state: dict[str, Any],
+    seen: dict[str, Any],
+    reqs: list[dict[str, Any]],
+    rellenados: set[str],
+    tocados: set[str],
+    names: dict[str, str],
+    count: int,
+    now: datetime,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     for req in reqs:
         if req.get("tipo") == "deforestacion" and (req["id"] in rellenados or req["id"] in tocados or "area_ha" not in req):
             _set_area(req)
@@ -368,8 +400,125 @@ def update(
     state["radio_km"] = RADIO_KM
     if count or "actualizado" not in state:
         state["actualizado"] = _iso(now)
+    return state, {"version": VERSION, "claves": dict(sorted(seen.items()))}
+
+
+def _en_carga_historica(state: dict[str, Any], d: dict[str, Any]) -> bool:
+    """La detección es de deforestación y su fecha cae en un periodo ya cargado como histórico."""
+    if d["tipo"] != "deforestacion":
+        return False
+    for c in state.get("cargas_historicas") or []:
+        a, b = _parse_when((c or {}).get("desde")), _parse_when((c or {}).get("hasta"))
+        if a is not None and b is not None and a <= d["cuando"] < b:
+            return True
+    return False
+
+
+def update(
+    state: dict[str, Any] | None,
+    vistos: dict[str, Any] | None,
+    data: dict[str, Any],
+    now: datetime | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, int]]:
+    """Suma las detecciones nuevas del área prioritaria al listado.
+
+    Devuelve (listado, vistos, resumen) con resumen = {"nuevos": n, "actualizados": n,
+    "detecciones": n}. No modifica los diccionarios de entrada.
+    """
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    state, seen, reqs, rellenados = _prepare(state, vistos)
+    areas = priority_areas(data)
+    names = dict(state.get("areas") or {})
+    names.update(areas)
+    # De más de VISTOS_DIAS días ya no se sabe si se contaron (sus claves se olvidan): no se suman.
+    floor = now - timedelta(days=VISTOS_DIAS)
+    dets = [d for d in detections(data, areas) if d["cuando"] >= floor]
+    nuevos, tocados, count = _merge(state, seen, reqs, dets, now, historica=False)
+    state, new_vistos = _finish(state, seen, reqs, rellenados, tocados, names, count, now)
     resumen = {"nuevos": len(nuevos), "actualizados": len(tocados - nuevos), "detecciones": count}
-    return state, {"version": VERSION, "claves": dict(sorted(seen.items()))}, resumen
+    return state, new_vistos, resumen
+
+
+def update_historico(
+    state: dict[str, Any] | None,
+    vistos: dict[str, Any] | None,
+    data: dict[str, Any],
+    desde: str,
+    hasta: str,
+    now: datetime | None = None,
+    detalle: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Carga histórica: suma una vez las alertas de deforestación con fecha en [desde, hasta).
+
+    `data` tiene la forma de alertas.json (solo «areas» y «deforestacion»). Las fechas son días
+    (AAAA-MM-DD; `hasta` no se incluye). Salta lo ya contado (`vistos`) y lo que cae en un periodo
+    ya cargado antes. Abre requerimientos con «historica»: true; lo que cae junto a uno existente
+    se le suma sin tocar su «actualizado». Registra la carga en «cargas_historicas» (con
+    `detalle`, p. ej. la cobertura por conjunto). Devuelve (listado, vistos, resumen).
+    """
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    a, b = _parse_when(desde), _parse_when(hasta)
+    if a is None or b is None or len(str(desde)) != 10 or len(str(hasta)) != 10:
+        raise ValueError("desde y hasta deben ser fechas AAAA-MM-DD")
+    if b <= a:
+        raise ValueError(f"periodo vacío: {desde} a {hasta}")
+    if b > now:
+        raise ValueError("la carga histórica no puede llegar al futuro")
+    state, seen, reqs, rellenados = _prepare(state, vistos)
+    previas = [c for c in state.get("cargas_historicas") or [] if isinstance(c, dict)]
+    areas = priority_areas(data)
+    names = dict(state.get("areas") or {})
+    names.update(areas)
+    todas = [d for d in detections(data, areas) if d["tipo"] == "deforestacion" and a <= d["cuando"] < b]
+    ya_cargadas = [d for d in todas if _en_carga_historica(state, d)]
+    vistas = [d for d in todas if d["clave"] in seen and not _en_carga_historica(state, d)]
+    pendientes = [d for d in todas if d["clave"] not in seen and not _en_carga_historica(state, d)]
+    ids_previos = {r["id"] for r in reqs}
+    nuevos, tocados, count = _merge(state, seen, reqs, pendientes, now, historica=True)
+    state, new_vistos = _finish(state, seen, reqs, rellenados, tocados, names, count, now)
+    nuevos_reqs = [r for r in reqs if r["id"] in nuevos]
+    ampliados = sorted(tocados & ids_previos)
+    carga = {
+        "desde": desde,
+        "hasta": hasta,
+        "fecha": _iso(now),
+        "detecciones": count,
+        "nuevos": len(nuevos),
+        "ampliados": ampliados,
+    }
+    if detalle:
+        carga.update(detalle)
+    if count or not any(c.get("desde") == desde and c.get("hasta") == hasta for c in previas):
+        state["cargas_historicas"] = previas + [carga]
+    resumen = {
+        "desde": desde,
+        "hasta": hasta,
+        "detecciones_periodo": len(todas),
+        "ya_contadas": len(vistas),
+        "en_cargas_previas": len(ya_cargadas),
+        "detecciones": count,
+        "nuevos": len(nuevos),
+        "ampliados": ampliados,
+        "ids": sorted(nuevos, key=lambda x: (len(x), x)),
+        "area_ha_nuevos": round(sum(float(r.get("area_ha") or 0) for r in nuevos_reqs), 2),
+        "area_minima": any(r.get("area_minima") for r in nuevos_reqs),
+        "por_mes": _por_mes(nuevos_reqs),
+        "primera": min((r["primera"] for r in nuevos_reqs), default=None),
+        "ultima": max((r["ultima"] for r in nuevos_reqs), default=None),
+    }
+    return state, new_vistos, resumen
+
+
+def _por_mes(reqs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Requerimientos y hectáreas por mes de su primera detección."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in reqs:
+        mes = str(r.get("primera") or "")[:7] or "?"
+        m = out.setdefault(mes, {"requerimientos": 0, "area_ha": 0.0, "pixeles": 0})
+        m["requerimientos"] += 1
+        m["area_ha"] = round(m["area_ha"] + float(r.get("area_ha") or 0), 4)
+        m["pixeles"] += int(r.get("n") or 0)
+    return dict(sorted(out.items()))
 
 
 # ---------------------------------------------------------------------------- archivos

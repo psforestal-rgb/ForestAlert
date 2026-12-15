@@ -693,6 +693,7 @@ body.v-lock { overflow: hidden; }
 /* Tarjeta abierta desde «Abrir en Verificar». */
 .vr-card.vr-target { outline: 3px solid var(--accent); outline-offset: 2px; }
 .vr-alert { background: var(--banner-bg); border-left: 4px solid #f9a825; padding: 6px 8px; border-radius: 4px; }
+.vr-historica { border-left: 4px solid var(--muted, #888); padding: 4px 8px; border-radius: 4px; color: var(--muted, inherit); }
 .vr-notas { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
 .vr-hist summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; color: var(--accent); font-size: 14px; }
 .card .actions button.vr-main {
