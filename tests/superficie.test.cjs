@@ -116,7 +116,7 @@ test('ficha de una zona: superficie de los píxeles mostrados y nota', () => {
     DATA: { deforestacion: { pixel_m: { [INTEG]: 10, [DIST]: 30 }, puntos: pts, zonas: [] } },
     esc: (s) => String(s === null || s === undefined ? '' : s),
     cnt: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`,
-    prioFlag: () => '', levelBadge: () => '', areaName: () => 'Área', fmtDay: (d) => d, confList: () => 'alta',
+    prioFlag: () => '', levelBadge: () => '', areaName: () => 'Área', zoneLine: () => 'Área', fmtDay: (d) => d, confList: () => 'alta',
     priorFireText: () => '', crtm: () => 'E 1 · N 2', gmaps: () => '#', vrSlot: () => '', navButtons: () => '',
   };
   vm.createContext(ctx);

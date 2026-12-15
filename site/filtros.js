@@ -12,6 +12,9 @@
   const CONF_RANK = { low: 0, nominal: 1, high: 2 };
   const CONF_ES = { low: 'baja', nominal: 'nominal', high: 'alta', highest: 'máxima' };
   const LEVELS = ['PRIORITARIA', 'INTERMEDIA', 'BAJA'];
+  // Prioridad de la zona en palabras (las mismas de site/mapa.js, LEVEL_LABEL y LEVEL_ZONE), para
+  // que en el aviso no se confunda con la «confianza mínima» que puede ir al lado.
+  const LEVEL_TEXT = { PRIORITARIA: 'alta (área prioritaria)', INTERMEDIA: 'media (dentro de ASP)', BAJA: 'baja (fuera de ASP)' };
 
   function hoursAgo(iso, now) {
     const t = Date.parse(iso);
@@ -63,7 +66,7 @@
     if (CONF_RANK[current.conf] > CONF_RANK[minConf]) reasons.push(`confianza mínima ${CONF_ES[current.conf]}`);
     if (current.frp > 0) reasons.push(`FRP mínimo ${current.frp} MW`);
     const off = LEVELS.filter((l) => levels[l] === false);
-    if (off.length) reasons.push(`${off.length === 1 ? 'nivel apagado' : 'niveles apagados'}: ${off.map((l) => l.toLowerCase()).join(', ')}`);
+    if (off.length) reasons.push(`${off.length === 1 ? 'prioridad de zona apagada' : 'prioridades de zona apagadas'}: ${off.map((l) => LEVEL_TEXT[l] || l.toLowerCase()).join(', ')}`);
 
     const parts = [];
     if (layerOff) parts.push('La capa «Incendios» está apagada en la leyenda.');
@@ -74,7 +77,7 @@
     return { key: `${hidden}|${total}|${layerOff ? 1 : 0}|${reasons.join(',')}`, hidden, total, layerOff, reasons, text: parts.join(' ') };
   }
 
-  const api = { explainHiddenFires, periodText };
+  const api = { explainHiddenFires, periodText, LEVEL_TEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForestAlertFiltros = api;
 }(typeof self !== 'undefined' ? self : this));

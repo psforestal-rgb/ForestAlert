@@ -54,7 +54,7 @@ def test_exclusive_areas_route_to_highest_priority(tmp_path):
     App(cfg, sources=[Src()], notifiers={"rec": rec}).run_once()
     fires = [m for m in rec.sent if m.kind == "fire"]
     assert [m.area_id for m in fires] == ["alta", "a"]  # primero la prioritaria
-    assert "PRIORITARIA" in fires[0].title and fires[0].severity == "critical"
+    assert fires[0].title.endswith("· prioridad alta") and fires[0].severity == "critical"
     assert "Detecciones nuevas: 1" in fires[0].plain() and "Detecciones nuevas: 1" in fires[1].plain()
 
 
@@ -91,3 +91,21 @@ def test_retired_channels():
     for name in ("whatsapp", "callmebot", "discord"):
         with pytest.raises(ValueError, match="se retiró"):
             build_notifiers({name: {"enabled": True}}, None)
+
+
+def test_texto_de_prioridad_en_mensajes():
+    """El nivel interno se escribe como prioridad de la zona; uno desconocido queda tal cual."""
+    from forestalert.messages import Formatter, level_text, level_title
+
+    assert level_title("PRIORITARIA") == "prioridad alta"
+    assert level_title("INTERMEDIA") == "prioridad media"
+    assert level_title("BAJA") == "prioridad baja"
+    assert level_text("BAJA") == "baja (fuera de ASP)"
+    assert level_text("INTERMEDIA") == "media (dentro de ASP)"
+    assert level_text("PRIORITARIA") == "alta (área prioritaria)"
+    assert level_title("OTRO") == "OTRO" and level_text("OTRO") == "OTRO"
+    area = Area(id="b", name="Costa Rica (resto del país)", bbox=(-86.0, 8.0, -82.5, 11.3), priority=3, level="BAJA")
+    assert Formatter.title("🔥 ALERTA", area) == "🔥 ALERTA · prioridad baja"
+    assert Formatter.header(area) == ["Área: Costa Rica (resto del país)", "Prioridad de la zona: baja (fuera de ASP)"]
+    sin_nivel = Area(id="x", name="X", bbox=(-86.0, 8.0, -82.5, 11.3), priority=3)
+    assert Formatter.title("🔥 ALERTA", sin_nivel) == "🔥 ALERTA" and Formatter.header(sin_nivel) == ["Área: X"]

@@ -16,6 +16,24 @@ from .protected import ProtectedAreas
 DIAS_ES = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 CONF_ES = {"low": "baja", "nominal": "nominal", "high": "alta", "highest": "máxima"}
 # Al final de los avisos: quien los recibe en el teléfono no debe confundirlos con un aviso oficial.
+# Prioridad de la zona en palabras. Los niveles internos (PRIORITARIA, INTERMEDIA, BAJA) siguen igual
+# en config.yaml, ajustes y destinos por nivel; solo cambia el texto del mensaje, para que «BAJA» no
+# se lea como la confianza del satélite ni «INTERMEDIA» como el nivel de riesgo (igual que en el mapa,
+# site/mapa.js). Un nivel que no es de los tres conocidos se muestra tal cual.
+NIVEL_PRIORIDAD = {"PRIORITARIA": "alta", "INTERMEDIA": "media", "BAJA": "baja"}
+NIVEL_ZONA = {"PRIORITARIA": "área prioritaria", "INTERMEDIA": "dentro de ASP", "BAJA": "fuera de ASP"}
+
+
+def level_title(level: str) -> str:
+    """Final del título: «prioridad baja»; un nivel desconocido queda como estaba."""
+    return f"prioridad {NIVEL_PRIORIDAD[level]}" if level in NIVEL_PRIORIDAD else level
+
+
+def level_text(level: str) -> str:
+    """Renglón del mensaje: «baja (fuera de ASP)»; un nivel desconocido queda como estaba."""
+    return f"{NIVEL_PRIORIDAD[level]} ({NIVEL_ZONA[level]})" if level in NIVEL_PRIORIDAD else level
+
+
 NO_OFICIAL = "ForestAlert es una herramienta de apoyo: no sustituye al SATIF ni a los avisos oficiales del SINAC."
 
 
@@ -91,12 +109,12 @@ class Formatter:
     def header(area: Area) -> list[str]:
         lines = [f"Área: {area.name}"]
         if area.level:
-            lines.append(f"Nivel de prioridad: {area.level}")
+            lines.append(f"Prioridad de la zona: {level_text(area.level)}")
         return lines
 
     @staticmethod
     def title(base: str, area: Area) -> str:
-        return f"{base} · {area.level}" if area.level else base
+        return f"{base} · {level_title(area.level)}" if area.level else base
 
     def location_lines(self, lat: float, lon: float, indent: str = "   ") -> list[str]:
         """Punto central: coordenadas CRTM05, relación con ASP y enlace a Google Maps."""

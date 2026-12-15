@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v15'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v16'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -258,14 +258,23 @@
   const gmaps = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(5)},${lon.toFixed(5)}`;
   const firmsLink = (lat, lon) => `https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;@${lon.toFixed(4)},${lat.toFixed(4)},11.0z`;
   const levelOf = (areaId) => (areaById[areaId] && areaById[areaId].nivel) || NO_LEVEL;
+  // Distintivo de la prioridad de la zona: «Prioridad baja», no «BAJA», para que no se lea como la
+  // confianza del satélite (la clase CSS sigue siendo el nivel interno). Ver mapa.js.
+  const badgeFor = (lvl) => `<span class="badge ${esc(lvl)}">${esc(M.levelLabel(lvl))}</span>`;
   const levelBadge = (areaId) => {
     const lvl = levelOf(areaId);
-    return lvl === NO_LEVEL ? '' : `<span class="badge ${esc(lvl)}">${esc(lvl)}</span>`;
+    return lvl === NO_LEVEL ? '' : badgeFor(lvl);
   };
   // Franja «Dentro del área prioritaria» y clase de tarjeta según el nivel del área (ver mapa.js).
   const prioFlag = (areaId) => M.priorityFlag(levelOf(areaId));
   const cardClass = (areaId, noNotify) => M.cardClass(levelOf(areaId), noNotify);
   const areaName = (areaId) => (areaById[areaId] ? areaById[areaId].nombre : areaId || '');
+  // Renglón de la ficha: «[Prioridad baja] · fuera de ASP». Para un nivel que no es de los tres
+  // conocidos (o sin nivel) queda como antes: distintivo y nombre del área.
+  const zoneLine = (areaId) => {
+    const zone = M.levelZone(levelOf(areaId));
+    return zone ? `${levelBadge(areaId)} · ${esc(zone)}` : `${levelBadge(areaId)} ${esc(areaName(areaId))}`;
+  };
   const confList = (cs) => (cs && cs.length ? cs.map((c) => CONF_ES[c] || c).join('/') : 's/d');
   // Terra dejó de dar datos MODIS el 1 de diciembre de 2026 y desde entonces el producto MODIS de
   // FIRMS es solo de Aqua. FIRMS no dice cuál de los dos vio una detección anterior a esa fecha:
@@ -837,7 +846,7 @@
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>${esc(product(p.producto, p.fecha))}${p.dn ? ' · ' + (p.dn === 'D' ? 'día' : 'noche') : ''}</p>
       <p>Confianza: ${esc(CONF_ES[p.conf] || p.conf || 's/d')} · FRP: ${esc(num(p.frp))} MW</p>
-      <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
+      <p>${zoneLine(p.area)}</p>
       <p>CRTM05: ${esc(crtm(p.crtm05))}<br>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
       ${f ? `<p>Foco de ${cnt(f.n, 'detección', 'detecciones')}. ${esc(f.asp || '')}</p>` : ''}
       ${vrSlot('incendio', f || { lat: p.lat, lon: p.lon, ultima: p.fecha, area: p.area })}
@@ -931,7 +940,7 @@
   function focoPopup(f, nShown) {
     const near = fromUser(f.lat, f.lon);
     return `${prioFlag(f.area)}<h4>🔥 Foco: ${nShown !== undefined && nShown !== f.n ? `${nShown} de ` : ''}${cnt(f.n, 'detección', 'detecciones')}</h4>
-      <p>${levelBadge(f.area)} ${esc(areaName(f.area))}</p>
+      <p>${zoneLine(f.area)}</p>
       ${near ? `<p>📍 ${esc(near)} <span class="hint">(línea recta)</span></p>` : ''}
       <p>Última: <b>${esc(fmtDateTime(f.ultima))}</b> (${esc(ago(f.ultima))})</p>
       <p>FRP máx.: ${esc(num(f.frp_max))} MW · conf. ${esc(confList(f.conf))}</p>
@@ -1131,7 +1140,7 @@
     const partial = nShown !== undefined && nShown !== z.n;
     return `${prioFlag(z.area)}<h4>🌳 Zona: ${partial ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
       ${sup ? `<p>Superficie aproximada${partial ? ' de los mostrados' : ''}: <b>${esc(sup)}</b></p>` : ''}
-      <p>${levelBadge(z.area)} ${esc(areaName(z.area))}</p>
+      <p>${zoneLine(z.area)}</p>
       <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
       <p>${esc((z.fuentes || []).join(', '))}</p>
       ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
@@ -1229,7 +1238,7 @@
         <p>${esc(p.fuente)}</p>
         ${SUP.textoPixel(p, defoPixelM()) ? `<p>Superficie del píxel: ${esc(SUP.textoPixel(p, defoPixelM()))}</p>` : ''}
         ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
-        <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
+        <p>${zoneLine(p.area)}</p>
         <p>Lat/Lon: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</p>
         ${z ? `<p>Zona de ${cnt(z.n, 'píxel', 'píxeles')}${esc(haSuffix(defoArea(zoneAllPts(z.id))))}: centro CRTM05 ${esc(crtm(z.crtm05))}. ${esc(z.asp || '')}</p>` : ''}
         ${vrSlot('deforestacion', z || { lat: p.lat, lon: p.lon, ultima: p.fecha, area: p.area })}
@@ -1398,7 +1407,7 @@
       ${v[5] !== undefined && v[5] !== null ? `<p>Chandler máx.: <b>${esc(num(v[5]))}</b> (${esc(classLabel('cbi', v[5]))})</p>` : ''}
       ${hoursHtml(v)}
       ${fwiHtml(v)}
-      <p>${levelBadge(p.area)} ${esc(areaName(p.area))}</p>
+      <p>${zoneLine(p.area)}</p>
       <p>Punto de pronóstico CRTM05: ${esc(crtm(p.crtm05))} (celda de ${esc(num(p.km, 0))} km)${near ? ' · ' + esc(near) : ''}</p>
       <p class="links"><a href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">Google Maps</a></p>
       <p class="hint">Los avisos usan el FFWI (Fosberg). Chandler y FWI son de referencia, con clases no calibradas para Costa Rica. Ninguno indica que haya fuego.</p>`;
@@ -1502,11 +1511,11 @@
         .filter((x) => x !== null && x !== undefined);
       const counts = shownClasses.map(([, thr]) => vals.filter((x) => x >= thr).length);
       const mx = vals.length ? Math.max(...vals) : null;
-      return `<tr><td>${a.nivel ? `<span class="badge ${esc(a.nivel)}">${esc(a.nivel)}</span>` : esc(a.id)}</td>
+      return `<tr><td>${a.nivel ? badgeFor(a.nivel) : esc(a.id)}</td>
         <td>${mx === null ? '—' : `${esc(num(mx))} <small>${esc(classLabel(key, mx))}</small>`}</td>${counts.map((c) => `<td>${c}</td>`).join('')}<td>${vals.length}</td></tr>`;
     });
     $('#risk-levels').innerHTML = `<caption class="hint">${esc(RISK_INDEX[key].name)} · ${esc(key === 'fwi' ? 'mediodía' : HOUR_LABEL[hour] || hour)}</caption>
-      <thead><tr><th>Nivel</th><th>Máx.</th>${shownClasses
+      <thead><tr><th>Prioridad</th><th>Máx.</th>${shownClasses
       .map(([name, thr]) => `<th>≥ ${esc(name)} (${esc(num(thr, thr % 1 ? 1 : 0))})</th>`).join('')}<th>Puntos</th></tr></thead>
       <tbody>${rows.join('')}</tbody>`;
 
@@ -1562,7 +1571,7 @@
   function riskAlertPopup(list) {
     const a0 = list[0];
     return `${prioFlag(a0.area)}<h4>⚠️ Aviso de riesgo de incendio</h4>
-      <p>${levelBadge(a0.area)} ${esc(areaName(a0.area))}</p>
+      <p>${zoneLine(a0.area)}</p>
       ${list.map((a) => `<p>${riskBadge(a.nivel)} <b>${esc(fmtDay(a.fecha, true))}</b>: FFWI máx. ${esc(num(a.ffwi))}
         a las ${esc(fmtTime(a.hora))} · ${esc(num(a.temp_c))} °C · ${esc(num(a.rh, 0))} % · ${esc(num(a.viento_kmh, 0))} km/h
         · ${a.puntos_riesgo} de ${cnt(a.puntos_total, 'punto', 'puntos')} en riesgo</p>`).join('')}
@@ -2408,11 +2417,11 @@
       const f = AREAS_GEO && AREAS_GEO.features.find((x) => 'area:' + x.properties.id === key);
       if (!f) continue;
       const st = AREA_STYLE[f.properties.nivel] || DEFAULT_AREA_STYLE;
-      items.push([key, `Área ${f.properties.nivel ? f.properties.nivel.toLowerCase() : ''}: ${f.properties.nombre}`,
+      items.push([key, `${f.properties.nivel ? M.levelLabel(f.properties.nivel) : 'Área'}: ${f.properties.nombre}`,
         `<span class="swatch line" style="border-color:${st.color}"></span>`]);
     }
     if (ASP_GEO) {
-      items.push(['asp', `Áreas silvestres protegidas${sameAsAsp.length ? ` (= nivel ${sameAsAsp.join(', ').toLowerCase()})` : ''}`,
+      items.push(['asp', `Áreas silvestres protegidas${sameAsAsp.length ? ` (= ${sameAsAsp.map((x) => (LEVELS.includes(x) ? M.levelLabel(x) : x).toLowerCase()).join(', ')})` : ''}`,
         `<span class="swatch line" style="border-color:${aspStyle().color};background:rgba(67,160,71,.25)"></span>`]);
     }
     if (verifyApi()) {
@@ -3387,7 +3396,7 @@
     for (const l of present) {
       const lab = document.createElement('label');
       lab.className = 'check';
-      lab.innerHTML = `<input type="checkbox" ${prefs.levels[l] !== false ? 'checked' : ''}> ${esc(l)}`;
+      lab.innerHTML = `<input type="checkbox" ${prefs.levels[l] !== false ? 'checked' : ''}> ${esc(M.levelOption(l))}`;
       lab.querySelector('input').addEventListener('change', (ev) => {
         prefs.levels[l] = ev.target.checked; savePrefs(); renderData();
       });
@@ -3982,7 +3991,7 @@
     const tick = (on) => (on ? '✓' : '—');
     const gfwOff = DATA.fuentes && DATA.fuentes.gfw && DATA.fuentes.gfw.estado === 'desactivada';
     $('#aj-areas').innerHTML = `<thead><tr><th>Área</th><th>Mensajes</th><th>Incendios</th><th>Deforest.</th><th>Riesgo</th></tr></thead>
-      <tbody>${DATA.areas.map((a) => `<tr><td>${a.nivel ? `<span class="badge ${esc(a.nivel)}">${esc(a.nivel)}</span> ` : ''}${esc(a.nombre)}</td>
+      <tbody>${DATA.areas.map((a) => `<tr><td>${a.nivel ? `${badgeFor(a.nivel)} ` : ''}${esc(a.nombre)}</td>
         <td>${a.avisa ? 'sí' : 'no'}</td><td>${tick(a.fuentes.includes('firms') || a.fuentes.includes('goes') || a.fuentes.includes('sentinel3'))}</td>
         <td>${gfwOff ? 'sin clave' : tick(a.fuentes.includes('gfw'))}</td><td>${tick(a.fuentes.includes('fire_weather'))}</td></tr>`).join('')}</tbody>`;
   }
