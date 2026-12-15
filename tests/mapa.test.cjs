@@ -297,7 +297,29 @@ test('teléfono: sin + y −, ☰ como menú, créditos de mapas en dos líneas 
   const attr = phone.slice(phone.indexOf('.leaflet-control-attribution {'));
   assert.match(attr.slice(0, attr.indexOf('}')), /white-space: normal;[\s\S]*line-clamp: 2/);
   assert.match(app, /setPrefix\(isPhone\(\) \? false : LEAFLET_PREFIX\)/);
-  assert.match(app, /if \(!\(sum && sum\.n\) && !late\) \{/);
+  // Oculto sin puntos activos, sin atraso y sin rayos en zona de riesgo alto.
+  assert.match(app, /if \(!\(sum && sum\.n\) && !late && !rayoSum\) \{/);
+});
+
+test('mapa base claro sin clave (CARTO la pide desde sep-2026) y sin contorno de la zona baja', () => {
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'site', 'sw.js'), 'utf8');
+  assert.ok(!app.includes('basemaps.cartocdn.com'), 'el mapa claro ya no usa CARTO');
+  assert.ok(!sw.includes('cartocdn'), 'el worker ya no guarda teselas de CARTO');
+  assert.match(app, /claro: \{[\s\S]*?Canvas\/World_Light_Gray_Base[\s\S]*?maxNativeZoom: 16/);
+  assert.match(app, /if \(f\.properties\.nivel === 'BAJA'\) continue;/);
+  // La tierra de fondo sigue usando la geometría de la zona baja.
+  assert.match(app, /f\.properties\.nivel === 'BAJA' && !f\.properties\.recuadro/);
+});
+
+test('módulos nuevos (rayos con riesgo, extensión del riesgo) cargan antes que app.js y van en la precarga', () => {
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'site', 'sw.js'), 'utf8');
+  for (const f of ['rayosriesgo.js', 'riesgozona.js']) {
+    assert.ok(html.indexOf(`src="${f}"`) > html.indexOf('src="cercano.js"'), f);
+    assert.ok(html.indexOf(`src="${f}"`) < html.indexOf('src="app.js"'), f);
+    assert.ok(sw.includes(`'./${f}'`), f);
+  }
 });
 
 test('prioridad de la zona en palabras: no se confunde con la confianza del satélite', () => {
