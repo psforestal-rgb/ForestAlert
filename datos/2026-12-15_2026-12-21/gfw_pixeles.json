@@ -1,0 +1,38 @@
+{
+"desde": "2026-12-15",
+"hasta": "2026-12-21",
+"conjuntos": [
+{
+"id": "gfw_integrated_alerts",
+"confianza_minima": "high"
+},
+{
+"id": "umd_glad_dist_alerts",
+"confianza_minima": "high"
+}
+],
+"pixel_m": {
+"Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)": 10,
+"DIST-ALERT (UMD, perturbación de vegetación)": 30
+},
+"puntos": [],
+"cobertura": {
+"gfw_integrated_alerts": {
+"filas": 0,
+"desde": null,
+"hasta": null,
+"errores": 0,
+"pixeles_area_confianza": 0,
+"confianza_minima": "high"
+},
+"umd_glad_dist_alerts": {
+"filas": 0,
+"desde": null,
+"hasta": null,
+"errores": 0,
+"pixeles_area_confianza": 0,
+"confianza_minima": "high"
+}
+},
+"errores": []
+}
