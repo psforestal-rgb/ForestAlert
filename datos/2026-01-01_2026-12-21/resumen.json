@@ -1,0 +1,69 @@
+{
+ "desde": "2026-01-01",
+ "hasta": "2026-12-21",
+ "generado": "2026-12-22T19:05:19+00:00",
+ "area": {
+  "id": "cr-prioritaria",
+  "nombre": "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km",
+  "bbox": [
+   -83.962349,
+   9.512686,
+   -83.409431,
+   9.816619
+  ]
+ },
+ "firms": {
+  "modo": "sin MAP_KEY: archivos anuales por país",
+  "filas": 0,
+  "pruebas": [
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/modis/2026/modis_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   },
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-snpp/2026/viirs-snpp_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   },
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-jpss1/2026/viirs-jpss1_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   },
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-noaa20/2026/viirs-noaa20_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   },
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-jpss2/2026/viirs-jpss2_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   },
+   {
+    "url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-noaa21/2026/viirs-noaa21_2026_Costa_Rica.csv",
+    "estado": 404,
+    "csv": false,
+    "filas_en_rango": 0,
+    "fecha_min": null,
+    "fecha_max": null
+   }
+  ]
+ }
+}

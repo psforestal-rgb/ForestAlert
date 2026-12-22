@@ -1,0 +1,3 @@
+### Datos históricos 2026-01-01 a 2026-12-21
+
+- **firms**: `{"modo": "sin MAP_KEY: archivos anuales por país", "filas": 0, "pruebas": [{"url": "https://firms.modaps.eosdis.nasa.gov/data/country/modis/2026/modis_2026_Costa_Rica.csv", "estado": 404, "csv": false, "filas_en_rango": 0, "fecha_min": null, "fecha_max": null}, {"url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-snpp/2026/viirs-snpp_2026_Costa_Rica.csv", "estado": 404, "csv": false, "filas_en_rango": 0, "fecha_min": null, "fecha_max": null}, {"url": "https://firms.modaps.eosdis.nasa.gov/data/country/viirs-jpss1/2026/viirs-jpss1_2026_Costa_Rica.csv", "estado": 404, "csv": false, "f`
