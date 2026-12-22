@@ -1,0 +1,74 @@
+name: Datos históricos
+
+# Descarga los datos de un periodo para los mapas e informes históricos del área prioritaria
+# (focos FIRMS, FFWI reconstruido con Open-Meteo, alertas GFW con su fecha y el historial publicado).
+# Solo corre en la rama historico-datos, al cambiar historico-pedido.txt. No toca main, el mapa,
+# el listado de verificación ni el estado de ForestAlert: guarda los datos en datos/ de esta rama.
+on:
+  push:
+    branches: [historico-datos]
+    paths:
+      - historico-pedido.txt
+
+concurrency:
+  group: historico-datos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Leer el pedido
+        id: pedido
+        run: |
+          desde=$(grep -E '^desde:' historico-pedido.txt | awk '{print $2}')
+          hasta=$(grep -E '^hasta:' historico-pedido.txt | awk '{print $2}')
+          partes=$(grep -E '^partes:' historico-pedido.txt | awk '{print $2}')
+          for f in "$desde" "$hasta"; do
+            [[ "$f" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::Fecha no válida: $f"; exit 1; }
+          done
+          [[ "$partes" =~ ^[a-z,]*$ ]] || { echo "::error::partes no válidas: $partes"; exit 1; }
+          echo "desde=$desde" >> "$GITHUB_OUTPUT"
+          echo "hasta=$hasta" >> "$GITHUB_OUTPUT"
+          echo "partes=${partes:-firms,ffwi,gfw,historial}" >> "$GITHUB_OUTPUT"
+
+      - name: Descargar
+        env:
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          GFW_API_KEY: ${{ secrets.GFW_API_KEY }}
+          DESDE: ${{ steps.pedido.outputs.desde }}
+          HASTA: ${{ steps.pedido.outputs.hasta }}
+          PARTES: ${{ steps.pedido.outputs.partes }}
+        run: |
+          set +e
+          python scripts/historico_datos.py --desde "$DESDE" --hasta "$HASTA" \
+            --salida "datos/${DESDE}_${HASTA}" --solo "$PARTES"
+          code=$?
+          cat "datos/${DESDE}_${HASTA}/resumen.md" >> "$GITHUB_STEP_SUMMARY" || true
+          echo "code=$code" >> "$GITHUB_ENV"
+
+      - name: Guardar en la rama
+        env:
+          DESDE: ${{ steps.pedido.outputs.desde }}
+          HASTA: ${{ steps.pedido.outputs.hasta }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add "datos/${DESDE}_${HASTA}"
+          git commit -m "Datos históricos ${DESDE} a ${HASTA}" || echo "sin cambios"
+          for i in 1 2 3; do git pull --rebase -q origin historico-datos && git push -q origin HEAD:historico-datos && break; sleep 5; done
+          exit "${code:-0}"
