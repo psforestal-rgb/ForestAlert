@@ -1,0 +1,103 @@
+{
+"desde": "2026-12-02",
+"hasta": "2026-12-21",
+"conjuntos": [
+{
+"id": "gfw_integrated_alerts",
+"confianza_minima": "high"
+},
+{
+"id": "umd_glad_dist_alerts",
+"confianza_minima": "high"
+}
+],
+"pixel_m": {
+"Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)": 10,
+"DIST-ALERT (UMD, perturbación de vegetación)": 30
+},
+"puntos": [
+{
+"lat": 9.67437,
+"lon": -83.89062,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.67437,
+"lon": -83.89038,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.67413,
+"lon": -83.89062,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.67413,
+"lon": -83.89038,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.55263,
+"lon": -83.80988,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.55263,
+"lon": -83.80962,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.68587,
+"lon": -83.43188,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+},
+{
+"lat": 9.61637,
+"lon": -83.47388,
+"fecha": "2026-12-07",
+"conf": "high",
+"fuente": "DIST-ALERT (UMD, perturbación de vegetación)",
+"area": "cr-prioritaria"
+}
+],
+"cobertura": {
+"gfw_integrated_alerts": {
+"filas": 255,
+"desde": "2026-12-02",
+"hasta": "2026-12-13",
+"errores": 0,
+"pixeles_area_confianza": 0,
+"confianza_minima": "high"
+},
+"umd_glad_dist_alerts": {
+"filas": 42,
+"desde": "2026-12-07",
+"hasta": "2026-12-13",
+"errores": 0,
+"pixeles_area_confianza": 8,
+"confianza_minima": "high"
+}
+},
+"errores": []
+}
