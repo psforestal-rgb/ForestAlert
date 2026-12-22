@@ -191,6 +191,60 @@ def firms_download(session: requests.Session, key: str, bbox: tuple[float, float
     return {"filas": len(rows_out), "errores": errores}
 
 
+# Sin MAP_KEY: archivos anuales por país que FIRMS publica sin registro (data/country). Se prueban
+# varios nombres de carpeta porque FIRMS los ha cambiado; se anota qué respondió cada uno.
+PAIS_CARPETAS = [("modis", "MODIS"), ("viirs-snpp", "VIIRS_SNPP"), ("viirs-jpss1", "VIIRS_NOAA20"),
+                 ("viirs-noaa20", "VIIRS_NOAA20"), ("viirs-jpss2", "VIIRS_NOAA21"), ("viirs-noaa21", "VIIRS_NOAA21")]
+
+
+def firms_sin_clave(session: requests.Session, bbox: tuple[float, float, float, float], desde: date, hasta: date,
+                    out: Path) -> dict[str, Any]:
+    w, s, e, n = bbox
+    filas: list[dict[str, str]] = []
+    header: list[str] = []
+    pruebas = []
+    for anio in range(desde.year, hasta.year + 1):
+        for carpeta, sensor_id in PAIS_CARPETAS:
+            url = f"{FIRMS_BASE}/data/country/{carpeta}/{anio}/{carpeta}_{anio}_Costa_Rica.csv"
+            try:
+                r = session.get(url, timeout=180)
+            except requests.RequestException as exc:
+                pruebas.append({"url": url, "estado": f"error {exc}"})
+                continue
+            texto = r.text if r.status_code == 200 else ""
+            ok = texto.lower().startswith(("latitude", "country_id"))
+            n_rango = 0
+            fechas = []
+            if ok:
+                rd = csv.DictReader(io.StringIO(texto))
+                for c in rd.fieldnames or []:
+                    if c not in header:
+                        header.append(c)
+                for row in rd:
+                    try:
+                        la, lo = float(row["latitude"]), float(row["longitude"])
+                        d = date.fromisoformat(row["acq_date"][:10])
+                    except (KeyError, ValueError):
+                        continue
+                    fechas.append(d)
+                    if w <= lo <= e and s <= la <= n and desde - timedelta(days=1) <= d <= hasta + timedelta(days=1):
+                        row["producto"] = f"{sensor_id}_{'NRT' if 'NRT' in str(row.get('version', '')).upper() else 'SP'}"
+                        row["archivo_pais"] = carpeta
+                        filas.append(row)
+                        n_rango += 1
+            pruebas.append({"url": url, "estado": r.status_code, "csv": ok, "filas_en_rango": n_rango,
+                            "fecha_min": min(fechas).isoformat() if fechas else None,
+                            "fecha_max": max(fechas).isoformat() if fechas else None})
+            time.sleep(FIRMS_PAUSE_S)
+    cols = header + ["producto", "archivo_pais"]
+    with (out / "focos_firms.csv").open("w", newline="", encoding="utf-8") as f:
+        wr = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        wr.writeheader()
+        wr.writerows(filas)
+    (out / "pruebas_firms_sin_clave.json").write_text(json.dumps(pruebas, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"modo": "sin MAP_KEY: archivos anuales por país", "filas": len(filas), "pruebas": pruebas}
+
+
 # ----------------------------------------------------------------------------- FFWI
 def ffwi_download(session: requests.Session, points: list[Any], desde: date, hasta: date, out: Path) -> dict[str, Any]:
     """FFWI diario por punto y serie. Pide un día UTC de más a cada lado para cubrir los días locales."""
@@ -345,11 +399,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if "firms" in partes:
         key = os.environ.get("FIRMS_MAP_KEY", "").strip()
+        w, s, e, n = area.bbox
+        bbox = (w - FIRMS_MARGIN_DEG, s - FIRMS_MARGIN_DEG, e + FIRMS_MARGIN_DEG, n + FIRMS_MARGIN_DEG)
         if not key:
-            resumen["firms"] = {"error": "falta FIRMS_MAP_KEY"}
+            resumen["firms"] = firms_sin_clave(session, bbox, desde, hasta, out)
         else:
-            w, s, e, n = area.bbox
-            bbox = (w - FIRMS_MARGIN_DEG, s - FIRMS_MARGIN_DEG, e + FIRMS_MARGIN_DEG, n + FIRMS_MARGIN_DEG)
             try:
                 avail = firms_availability(session, key, out)
                 plan = firms_plan(avail, desde, hasta)
@@ -387,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     (out / "resumen.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
     fallo = any(isinstance(resumen.get(k), dict) and resumen[k].get("error") for k in ("firms", "gfw"))
+    # sin MAP_KEY no se da por fallo: el resumen dice qué archivos respondieron
     return 2 if fallo else 0
 
 
