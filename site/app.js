@@ -34,8 +34,23 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v21'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v22'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
+  // Que el mapa abierto se ponga al día solo, en versión y en datos (site/actualizacion.js).
+  const UPD = window.ForestAlertActualizacion;
+  let shownAt = PAGE_START; // cuándo se abrió la página o volvió a la vista por última vez
+  let lastDataLoad = NaN; // última lectura correcta de data/alertas.json (Date.now())
+  let lastSwCheck = NaN; // última vez que se preguntó por una versión nueva de la app
+  let swReg = null; // registro del service worker (para registration.update())
+  let headerStale = null; // si la cabecera ya dice que los datos están atrasados
+  // Vista guardada antes de una recarga automática (se repone al abrir; ver appReload).
+  const RELOAD_SNAP = (() => {
+    try {
+      const t = sessionStorage.getItem(UPD.SNAPSHOT_KEY);
+      sessionStorage.removeItem(UPD.SNAPSHOT_KEY);
+      return UPD.readSnapshot(t, Date.now());
+    } catch (e) { return null; }
+  })();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
 
@@ -3595,6 +3610,39 @@
     renderData();
     toast('Filtros de incendios restablecidos: se muestran todas las detecciones.');
   }
+  // Línea de horas de la cabecera: última detección, pronóstico y hora de los datos. Se rehace cada
+  // minuto con la página a la vista (tickHeader) para que «hace …» no quede vieja.
+  function lastFireOf(live) {
+    let lastFire = null;
+    for (const p of live.incendios.puntos) if (p.fecha && (!lastFire || p.fecha > lastFire)) lastFire = p.fecha;
+    return lastFire;
+  }
+  function headerTimes(live, lastFire, compact) {
+    const times = [];
+    const stale = UPD.isStale(hoursAgo(live.generado)) ? ' ⚠️' : '';
+    if (histDay && !compact) times.push(`📅 Archivo del ${fmtDay(histDay, true)}`);
+    if (compact) {
+      times.push(lastFire ? `🔥 ${fmtTime(lastFire)}` : '🔥 sin focos');
+      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ ${fmtTime(live.riesgo.pronostico_utc)}`);
+      // En el teléfono cabe en una línea: la hora si están al día (menos de 2 h), la edad si no.
+      // (el atraso lo marca el color de la línea y el aviso de debajo).
+      times.push(stale ? `act. ${ago(live.generado)}` : `act. ${fmtTime(live.generado)}`);
+    } else {
+      times.push(lastFire ? `🔥 última detección ${fmtTime(lastFire)} (${ago(lastFire)})` : '🔥 sin detecciones en el periodo');
+      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ pronóstico ${fmtTime(live.riesgo.pronostico_utc)}`);
+      times.push(`datos publicados ${fmtTime(live.generado)} (${ago(live.generado)})${stale}`);
+    }
+    return times.join(' · ');
+  }
+  function tickHeader() {
+    if (!DATA || document.visibilityState !== 'visible') return;
+    const live = LIVE || DATA;
+    const stale = UPD.isStale(hoursAgo(live.generado));
+    // Al pasar el límite de atraso cambia también el aviso: se rehace toda la cabecera.
+    if (stale !== headerStale) { renderHeader(); return; }
+    const up = $('#updated');
+    if (up) up.textContent = headerTimes(live, lastFireOf(live), isPhone());
+  }
   function renderHeader() {
     renderPrioBox();
     const up = $('#updated');
@@ -3607,18 +3655,8 @@
     let lastFire = null;
     for (const p of live.incendios.puntos) if (p.fecha && (!lastFire || p.fecha > lastFire)) lastFire = p.fecha;
     const compact = isPhone();
-    const times = [];
-    if (histDay && !compact) times.push(`📅 Archivo del ${fmtDay(histDay, true)}`);
-    if (compact) {
-      times.push(lastFire ? `🔥 ${fmtTime(lastFire)}` : '🔥 sin focos');
-      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ ${fmtTime(live.riesgo.pronostico_utc)}`);
-      times.push(`act. ${ago(live.generado)}`);
-    } else {
-      times.push(lastFire ? `🔥 última detección ${fmtTime(lastFire)} (${ago(lastFire)})` : '🔥 sin detecciones en el periodo');
-      if (live.riesgo && live.riesgo.pronostico_utc) times.push(`⚠️ pronóstico ${fmtTime(live.riesgo.pronostico_utc)}`);
-      times.push(`publicado ${ago(live.generado)}`);
-    }
-    up.textContent = times.join(' · ');
+    up.textContent = headerTimes(live, lastFire, compact);
+    up.classList.toggle('is-stale', UPD.isStale(hoursAgo(live.generado)));
     const fullTimes = `Última detección: ${lastFire ? fmtDateTime(lastFire) : 'ninguna en el periodo'}. `
       + (live.riesgo && live.riesgo.pronostico_utc ? `Pronóstico de riesgo: ${fmtDateTime(live.riesgo.pronostico_utc)}. ` : '')
       + `Datos publicados: ${fmtDateTime(live.generado)} (${tz()}).`;
@@ -3627,6 +3665,7 @@
     // Avisos: los de frescura se pueden ocultar hasta que cambien; el del archivo, no.
     const notes = [];
     const ageH = hoursAgo(live.generado);
+    headerStale = UPD.isStale(ageH);
     if (newerData) {
       notes.push('Hay una versión nueva de ForestAlert: cierre la página y vuelva a abrirla para ver los datos más recientes.');
     }
@@ -3638,10 +3677,8 @@
       notes.push(compact
         ? `📶 Señal débil: datos guardados de ${fmtDateTime(live.generado)}; los nuevos se descargan aparte.`
         : `📶 Señal débil: se muestran los datos guardados, publicados el ${fmtDateTime(live.generado)}, mientras se descargan los nuevos.`);
-    } else if (ageH > STALE_HOURS) {
-      notes.push(compact
-        ? `Datos de hace ${Math.round(ageH)} h: revise que GitHub Actions siga ejecutándose.`
-        : `Los datos tienen ${Math.round(ageH)} h: compruebe que el workflow de GitHub Actions se esté ejecutando.`);
+    } else if (UPD.staleNote(ageH, compact)) {
+      notes.push(UPD.staleNote(ageH, compact));
     }
     const fresh = (live.fuentes && live.fuentes.firms && live.fuentes.firms.frescura) || {};
     const late = Object.entries(fresh).filter(([, i]) => i && i.estado === 'atrasado');
@@ -3692,7 +3729,7 @@
       });
     }
     const reload = banner.querySelector('[data-app-reload]');
-    if (reload) reload.addEventListener('click', () => { appReloading = true; location.reload(); });
+    if (reload) reload.addEventListener('click', () => appReload());
     const fireReset = banner.querySelector('[data-fire-reset]');
     if (fireReset) fireReset.addEventListener('click', resetFireFilters);
     const fireX = banner.querySelector('[data-fire-x]');
@@ -4488,25 +4525,74 @@
     }
     return d;
   }
+  // Lo que se perdería al recargar: navegación hacia un punto, una ventana abierta (formulario de
+  // verificación, compartir…), algo que se está escribiendo o la espera del botón 🔄.
+  function reloadState() {
+    const a = document.activeElement;
+    const typing = !!a && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !a.readOnly && !a.disabled));
+    return {
+      navigating: !!NAV.dest,
+      modalOpen: !!document.querySelector('.v-modal:not([hidden])'),
+      typing,
+      refreshing: !!refreshWatch,
+    };
+  }
+  // Recarga para usar la versión nueva, guardando antes la vista del mapa y el modo de la
+  // ubicación para reponerlos al abrir.
+  function appReload() {
+    if (appReloading) return;
+    appReloading = true;
+    try {
+      const c = map.getCenter();
+      sessionStorage.setItem(UPD.SNAPSHOT_KEY, UPD.snapshot({ lat: c.lat, lon: c.lng, zoom: map.getZoom() }, LOC.mode, Date.now()));
+    } catch (e) { /* sin sessionStorage: abre en el área prioritaria */ }
+    location.reload();
+  }
+  // Pregunta al navegador si hay un sw.js nuevo (como mucho una vez por minuto). Si lo hay, se
+  // instala solo y su controllerchange decide si recargar.
+  function checkAppUpdate() {
+    if (!swReg || appReloading || navigator.onLine === false) return;
+    const now = Date.now();
+    if (!UPD.shouldCheck(lastSwCheck, now)) return;
+    lastSwCheck = now;
+    try { swReg.update().catch(() => {}); } catch (e) { /* navegador sin update(): se revisa al abrir */ }
+  }
+  // La página volvió a la vista (pestaña o app en primer plano, o vuelta atrás desde otra página).
+  function onShown() {
+    shownAt = Date.now();
+    if (appUpdateReady && UPD.canReload(reloadState())) { appReload(); return; }
+    checkAppUpdate();
+    if (!DATA) return;
+    if (UPD.shouldReloadData(lastDataLoad, Date.now()) && navigator.onLine !== false) {
+      loadData(false).then(() => vrLoad()).catch(() => {});
+    } else {
+      tickHeader();
+    }
+  }
   async function prepareOffline() {
     if (!('serviceWorker' in navigator)) return;
     try {
       // Una versión nueva del worker toma el control en segundos (skipWaiting + claim). Si la
-      // página acaba de abrirse y no se está navegando, se recarga sola para usar el app.js nuevo;
-      // si ya se estaba usando, se ofrece un botón para no cortar lo que se esté haciendo.
-      const hadController = !!navigator.serviceWorker.controller;
+      // página acaba de abrirse o de volver a la vista y no hay nada en curso, se recarga sola para
+      // usar el app.js nuevo; si ya se estaba usando, se ofrece un botón para no cortar lo que se
+      // esté haciendo, y se recarga sola la próxima vez que vuelva a la vista (onShown).
+      // En la primera visita el worker toma el control de la página sin que haya nada que
+      // actualizar; los cambios de control siguientes sí son versiones nuevas.
+      let hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || appReloading) return; // primera instalación: no hay nada que actualizar
-        if (Date.now() - PAGE_START < 15000 && !NAV.dest) {
-          appReloading = true;
-          location.reload();
+        if (!hadController) { hadController = true; return; }
+        if (appReloading) return;
+        if (UPD.shouldAutoReload(Object.assign({
+          now: Date.now(), shownAt, hidden: document.visibilityState === 'hidden',
+        }, reloadState()))) {
+          appReload();
           return;
         }
         appUpdateReady = true;
         renderHeader();
       });
       const ready = navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
-        .then(() => navigator.serviceWorker.ready);
+        .then((reg) => { swReg = reg; lastSwCheck = Date.now(); return navigator.serviceWorker.ready; });
       await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
       // Que el navegador no borre la caché (datos y teselas vistas) cuando le falte espacio. Se
       // pregunta antes si ya está concedido: algunos navegadores muestran un permiso cada vez.
@@ -4521,6 +4607,7 @@
     const seq = ++loadSeq;
     try {
       fresh = await fetchJson('data/alertas.json', meta);
+      if (!meta.guardado) lastDataLoad = Date.now();
     } catch (e) {
       if (seq !== loadSeq) return; // ya llegó una carga posterior
       if (first) {
@@ -4790,7 +4877,12 @@
     if (!prefs.locOn || !navigator.permissions || !navigator.permissions.query) return;
     try {
       const st = await navigator.permissions.query({ name: 'geolocation' });
-      if (st.state === 'granted' && LOC.mode === 'off') locStart('show');
+      if (st.state === 'granted' && LOC.mode === 'off') {
+        // Tras una recarga automática, la ubicación vuelve a seguir el punto si lo seguía (sin
+        // volver a acercar: la vista ya se repuso).
+        const follow = RELOAD_SNAP && RELOAD_SNAP.loc === 'follow';
+        if (locStart(follow ? 'follow' : 'show') && follow) LOC.centerNext = false;
+      }
     } catch (e) { /* navegador sin consulta de permisos: se espera al botón */ }
   }
   // ------------------------------------------------ acceso con código (Ajustes)
@@ -5989,6 +6081,10 @@
     if (BASEMAPS[prefs.base] && BASEMAPS[prefs.base].hls) setBase(prefs.base);
     renderOverlayControls();
     await loadData(true);
+    // Tras una recarga automática por versión nueva, se vuelve a la vista que se estaba mirando.
+    if (RELOAD_SNAP && RELOAD_SNAP.view) {
+      map.setView([RELOAD_SNAP.view.lat, RELOAD_SNAP.view.lon], RELOAD_SNAP.view.zoom, { animate: false });
+    }
     restack();
     selectTab(prefs.tab);
     if (isPhone()) setSheet('collapsed', false);
@@ -6001,6 +6097,12 @@
     // Listado de verificación: no se espera (el mapa ya se ve); al llegar se envía lo pendiente.
     vrLoad().then(() => vrFlush(false));
     setInterval(() => { loadData(false).then(() => vrLoad()); }, REFRESH_MS);
+    // Versión nueva de la app y hora de los datos mientras la página está a la vista; al volver a
+    // la vista (el navegador congela los relojes en segundo plano), en el acto.
+    setInterval(() => { if (document.visibilityState === 'visible') checkAppUpdate(); }, UPD.CHECK_MS);
+    setInterval(tickHeader, 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onShown(); });
+    window.addEventListener('pageshow', (ev) => { if (ev.persisted) onShown(); });
     // Con señal intermitente llegan varios «online» seguidos: una sola carga tras 2 s.
     let onlineTimer = null;
     window.addEventListener('online', () => {

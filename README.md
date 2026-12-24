@@ -1381,16 +1381,32 @@ umbrales de riesgo se cambian en `ajustes.yaml`, que tiene prioridad):
    GitHub tiene a bien ejecutar el respaldo programado, que en la práctica puede ser cada
    varias horas.
 
-### Disparo horario con cron-job.org (necesario, gratis)
+### Disparo horario (necesario, gratis)
 
 El horario propio de GitHub Actions no es fiable para avisos: GitHub retrasa las ejecuciones
 programadas cuando tiene mucha carga y, si la carga es alta, descarta algunas sin dejar
 ningún error. En este repositorio, con `cron: "17 * * * *"`, corrieron 6 veces en 38 horas
-(del 4 al 6 de diciembre de 2026), con huecos de 5 a 10 horas. Por eso la ejecución horaria
-la pide un servicio externo gratuito, cron-job.org, por la API de GitHub. El horario de
-GitHub queda como respaldo en `respaldo-horario.yml`: cada vez que GitHub lo ejecuta mira
-cuándo empezó la última ejecución de ForestAlert y, si fue hace más de 70 minutos, dispara
-una; si el servicio externo funciona, no hace nada.
+(del 4 al 6 de diciembre de 2026), con huecos de 5 a 10 horas. Por eso la ejecución de cada
+hora la pide otro servicio por la API de GitHub. El horario de GitHub queda como respaldo en
+`respaldo-horario.yml`: cada vez que GitHub lo ejecuta mira cuándo empezó la última ejecución
+de ForestAlert y, si fue hace más de 70 minutos, dispara una; si el disparo de cada hora
+funciona, no hace nada.
+
+**Con el intermediario de Cloudflare (lo recomendado si ya lo tiene publicado).** El
+intermediario para guardaparques (vea *Intermediario para guardaparques*) trae un *Cron
+Trigger* en `worker/wrangler.toml` (`crons = ["7 * * * *"]`): cada hora, en el minuto 7 (hora
+UTC), pide una ejecución de `forestalert.yml` con `origen=horario`, salvo que ya haya una en
+curso o una que empezó hace menos de 20 minutos (por ejemplo, la de una fusión a `main` o la
+del botón 🔄). No hay que configurar nada más: se activa al publicar el intermediario con el
+workflow *Intermediario*, cuyo resumen muestra el horario que quedó en el Worker. Usa el mismo
+secreto `INTERMEDIARIO_GH_TOKEN`, que necesita *Actions: Read and write* en este repositorio.
+Si el disparo falla (por ejemplo, porque el token caducó), Cloudflare marca la invocación como
+fallida en *Workers & Pages → forestalert-intermediario → Logs*, el respaldo de GitHub sigue
+disparando cuando puede y el mapa avisa en la cabecera de que los datos están atrasados. El
+plan gratuito de Cloudflare permite este horario.
+
+**Con cron-job.org (si no usa el intermediario).** Es un servicio externo gratuito; no lo
+active junto con el intermediario, porque pediría ejecuciones de más.
 
 1. **Token de GitHub** (solo sirve para lanzar el workflow). En GitHub: foto de perfil →
    *Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate
@@ -1422,7 +1438,7 @@ Los avisos no se repiten.
 
 ### Vigilancia externa con healthchecks.io (recomendada, gratis)
 
-Si el workflow deja de ejecutarse (caduca el token del disparo horario, cron-job.org falla,
+Si el workflow deja de ejecutarse (caduca el token del disparo horario, el intermediario o cron-job.org falla,
 se agota la cuota de minutos o falla una clave), ForestAlert no puede avisarlo por sí mismo.
 Un servicio externo sí: espera una señal en cada ejecución y avisa cuando no llega.
 Actívelo después del disparo horario: con solo el horario de GitHub avisaría de caídas casi

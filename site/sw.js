@@ -1,5 +1,9 @@
 /* Caché de ForestAlert para usarlo sin red tras una visita.
  *
+ * Versión nueva: al cambiar CACHE (y SHELL_CACHE en app.js) el navegador instala este worker,
+ * que toma el control en el acto (skipWaiting + clients.claim). La página pregunta por él al
+ * volver a la vista y cada 30 minutos, y se recarga sola cuando no corta nada (actualizacion.js).
+ *
  * Cascarón y datos (mismo origen): primero la red, revalidando la copia HTTP (cache: no-cache)
  * para que tras una publicación no se mezcle un app.js viejo con datos nuevos; si no hay red, lo
  * guardado; con señal débil, si la red tarda más de SAME_WAIT_MS y hay copia guardada, la copia,
@@ -15,7 +19,7 @@
  * guardan respuestas legibles (CORS): las opacas ocupan varios MB de cuota cada una. Hay un
  * tope de TILE_MAX teselas; se borran primero las guardadas hace más tiempo (se recorta en la
  * primera tesela que guarda el worker y luego cada TILE_TRIM_EVERY). */
-const CACHE = 'forestalert-shell-v21';
+const CACHE = 'forestalert-shell-v22';
 const TILE_CACHE = 'forestalert-teselas-v1';
 const KEEP = [CACHE, TILE_CACHE];
 const TILE_MAX = 2000;
@@ -39,6 +43,7 @@ const SHELL = [
   './superficie.js',
   './cercano.js',
   './ubicacion.js',
+  './actualizacion.js',
   './rayosriesgo.js',
   './riesgozona.js',
   './hls.js',
@@ -61,7 +66,11 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload': la precarga baja cada archivo del servidor, no la copia HTTP del navegador
+  // (GitHub Pages la deja vigente 10 minutos), para no guardar un archivo de la versión anterior.
+  event.waitUntil(caches.open(CACHE)
+    .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
