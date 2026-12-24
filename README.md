@@ -269,7 +269,7 @@ otra vez la sección abierta la agranda o la cierra) y se cierra tocando o arras
 Mapa y Ajustes están en el menú (botón ☰). En la cabecera, junto a 🔄, el botón 📡 resume el estado de
 todas las fuentes: el punto es verde si están al día, ámbar o rojo con el número de fuentes
 atrasadas o con error, y al tocarlo se abre el detalle de cada una en Mapa (en la computadora
-siguen los botones por fuente en la cabecera). Al tocar una alerta, el detalle se lee en esa hoja. «Mi ubicación» centra el mapa en el teléfono.
+siguen los botones por fuente en la cabecera). Al tocar una alerta, el detalle se lee en esa hoja. «Mi ubicación» muestra la posición del teléfono (punto azul con su círculo de precisión) y la sigue mientras la página esté abierta: el primer toque pide el permiso y centra el mapa; si se arrastra el mapa, el punto se sigue actualizando pero el mapa ya no se mueve solo (botón con borde azul); otro toque vuelve a centrar, y tocarlo estando centrado (botón azul relleno) la apaga. Al tocar el punto se ven sus coordenadas, la precisión y hace cuánto se leyó; sin lectura nueva en 60 s el punto se pone gris (pasa con la pantalla bloqueada, porque el navegador deja de dar la posición). Si quedó encendida y el permiso ya está dado, se vuelve a encender al abrir el mapa, sin moverlo. La lógica está en `site/ubicacion.js`, con pruebas en `tests/ubicacion.test.cjs`.
 El mapa **abre con zoom al área prioritaria** (en el teléfono, encuadrada en la franja libre entre la barra
 superior y la barra de abajo), y el botón **⚑ rojo** («Ir al área prioritaria», arriba de «Mi ubicación») vuelve a
 ella. En el teléfono no hay botones + y − (se acerca con dos dedos o con dos toques); los de área prioritaria y

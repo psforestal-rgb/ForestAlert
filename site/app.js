@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v20'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v21'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   const STALE_HOURS = 3;
   const MAX_CARDS = 150;
@@ -206,6 +206,7 @@
     prioBoxOpen: false, // teléfono: recuadro del área prioritaria desplegado
     vrEstado: 'abiertas', // pestaña Verificar: filtro de estado (ver VR_ESTADO_FILTROS)
     vrTipo: 'todos', // pestaña Verificar: 'todos', 'incendio' o 'deforestacion'
+    locOn: false, // «Mi ubicación» encendida la última vez (se reanuda al abrir si el permiso ya está dado)
   };
   const M = window.ForestAlertMapa; // site/mapa.js
   const SUP = window.ForestAlertSuperficie; // site/superficie.js
@@ -4579,56 +4580,218 @@
     renderLegend();
   }
 
-  function locateUser(btn, done) {
-    if (!navigator.geolocation) {
-      toast('Este navegador no puede obtener la ubicación.');
-      return;
-    }
-    btn.disabled = true;
-    btn.classList.add('is-busy');
-    toast('Buscando su ubicación…');
-    navigator.geolocation.getCurrentPosition((pos) => {
-      btn.disabled = false;
-      btn.classList.remove('is-busy');
-      const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
-      userPos = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || null, t: Date.now() };
-      if (!locateUser.marker) {
-        locateUser.accuracy = L.circle(ll, {
-          radius: pos.coords.accuracy || 0, color: '#1565c0', weight: 1,
-          fillColor: '#42a5f5', fillOpacity: 0.15, interactive: false,
-        });
-        locateUser.marker = L.circleMarker(ll, {
-          radius: 8, color: '#0d47a1', weight: 3, fillColor: '#42a5f5', fillOpacity: 1, interactive: false,
-        });
-      } else {
-        locateUser.marker.setLatLng(ll);
-        locateUser.accuracy.setLatLng(ll);
-        locateUser.accuracy.setRadius(pos.coords.accuracy || 0);
-      }
-      locateUser.accuracy.addTo(map);
-      locateUser.marker.addTo(map);
-      const acc = userPos.acc ? ` (precisión ±${fmtKm(userPos.acc / 1000)})` : '';
-      renderFires();
-      renderActive();
-      if (typeof done === 'function') {
-        // La precisión va en el resumen de la lista: un aviso flotante taparía el círculo.
-        hideToast();
-        done();
-        return;
-      }
+  // ------------------------------------------------------------ mi ubicación
+  // El botón «Mi ubicación» sigue la posición del teléfono mientras la página está abierta
+  // (watchPosition). Modos y textos en site/ubicacion.js: tocar enciende y centra; si la persona
+  // arrastra el mapa, el punto sigue actualizándose pero el mapa ya no se mueve solo; tocar otra
+  // vez vuelve a centrar, y tocar estando centrado apaga. Con la pantalla bloqueada o la página en
+  // segundo plano el navegador deja de dar posiciones: al volver, el punto gris indica que es vieja.
+  const UB = window.ForestAlertUbicacion; // site/ubicacion.js
+  const LOC = {
+    mode: 'off', watch: null, btn: null, fix: null, listsAt: null, timer: null,
+    marker: null, accuracy: null, waiters: [], centerNext: false, errShown: 0, firstFix: true,
+  };
+  function locSetMode(mode) {
+    LOC.mode = mode;
+    const btn = LOC.btn;
+    if (!btn) return;
+    btn.classList.toggle('is-follow', mode === 'follow');
+    btn.classList.toggle('is-show', mode === 'show');
+    const label = mode === 'off' ? 'Mi ubicación'
+      : mode === 'follow' ? 'Mi ubicación (siguiendo): toque para apagarla'
+        : 'Mi ubicación (sin centrar): toque para centrar el mapa';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', String(mode !== 'off'));
+  }
+  function locStyle() {
+    if (!LOC.marker || !LOC.fix) return;
+    const old = UB.isStale(LOC.fix.t, Date.now());
+    LOC.marker.setStyle(old
+      ? { color: '#455a64', fillColor: '#b0bec5' }
+      : { color: '#ffffff', fillColor: '#1a73e8' });
+    LOC.accuracy.setStyle(old
+      ? { color: '#607d8b', fillColor: '#90a4ae' }
+      : { color: '#1a73e8', fillColor: '#4285f4' });
+  }
+  function locPopupHtml() {
+    const f = LOC.fix;
+    if (!f) return '';
+    const now = Date.now();
+    const note = UB.accuracyNote(f.acc);
+    const old = UB.isStale(f.t, now);
+    return `<h4>📍 Su ubicación</h4>
+      <p>Lat/Lon: ${esc(UB.latLonText(f.lat, f.lon))}</p>
+      <p>Precisión ${esc(UB.accuracyText(f.acc))}${note ? ` (${esc(note)})` : ''}</p>
+      <p>${old ? '<b>Sin posición reciente</b>: ' : 'Leída '}${esc(UB.ageText(f.t, now))}</p>`;
+  }
+  // Centro de la parte del mapa que se ve (en el teléfono, entre la cabecera y la hoja inferior).
+  function visibleMapCenter() {
+    const size = map.getSize();
+    if (!isPhone()) return L.point(size.x / 2, size.y / 2);
+    const panel = $('#panel');
+    const sheetH = panel ? panel.getBoundingClientRect().height : 0;
+    const top = chromeTop();
+    const bottom = Math.max(top + 48, size.y - sheetH - navHeight());
+    return L.point(size.x / 2, (top + bottom) / 2);
+  }
+  function locFollow(ll, zoomIn) {
+    if (zoomIn) {
       if (isPhone()) setSheet('collapsed');
       map.flyTo(ll, Math.max(map.getZoom(), 13), { duration: 0.8 });
       if (isPhone()) scheduleNudge(ll);
-      toast(`Ubicación mostrada en el mapa${acc}.`);
-    }, (err) => {
-      btn.disabled = false;
-      btn.classList.remove('is-busy');
-      toast({
-        1: 'Permiso de ubicación denegado. Puede activarlo en los ajustes del navegador.',
-        2: 'No se pudo obtener la ubicación.',
-        3: 'La ubicación tardó demasiado. Inténtelo de nuevo.',
-      }[err.code] || 'No se pudo obtener la ubicación.');
-    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+      return;
+    }
+    const c = visibleMapCenter();
+    const p = map.latLngToContainerPoint(ll);
+    if (UB.shouldPan(p.x - c.x, p.y - c.y, 40)) map.panBy([p.x - c.x, p.y - c.y], { animate: true, duration: 0.5 });
+  }
+  function locOnFix(pos) {
+    if (LOC.watch === null) return; // lectura que llegó después de apagar
+    const fix = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || null, t: Date.now() };
+    LOC.fix = fix;
+    userPos = { lat: fix.lat, lon: fix.lon, acc: fix.acc, t: fix.t };
+    if (LOC.btn) { LOC.btn.disabled = false; LOC.btn.classList.remove('is-busy'); }
+    const ll = L.latLng(fix.lat, fix.lon);
+    if (!LOC.marker) {
+      LOC.accuracy = L.circle(ll, {
+        radius: fix.acc || 0, weight: 1, fillOpacity: 0.15, interactive: false,
+      });
+      // Punto azul con borde blanco (se distingue de los focos, naranjas y rojos, y de la
+      // deforestación, morada). Al tocarlo muestra coordenadas, precisión y edad de la lectura.
+      LOC.marker = L.circleMarker(ll, { radius: 8, weight: 3, fillOpacity: 1 });
+      LOC.marker.bindPopup(locPopupHtml, { autoPan: false });
+    } else {
+      LOC.marker.setLatLng(ll);
+      LOC.accuracy.setLatLng(ll).setRadius(fix.acc || 0);
+    }
+    if (!map.hasLayer(LOC.accuracy)) LOC.accuracy.addTo(map);
+    if (!map.hasLayer(LOC.marker)) LOC.marker.addTo(map);
+    locStyle();
+    if (LOC.marker.isPopupOpen()) LOC.marker.setPopupContent(locPopupHtml());
+    const first = LOC.firstFix;
+    LOC.firstFix = false;
+    if (UB.shouldRefreshLists(LOC.listsAt, fix)) {
+      LOC.listsAt = fix;
+      renderFires();
+      renderActive();
+    }
+    const waiters = LOC.waiters.splice(0);
+    if (waiters.length) {
+      // La precisión va en el resumen de la lista: un aviso flotante taparía el círculo.
+      hideToast();
+      for (const w of waiters) w();
+    } else if (first && LOC.mode === 'follow') {
+      const note = UB.accuracyNote(fix.acc);
+      toast(`Ubicación en el mapa (${UB.accuracyText(fix.acc)}${note ? ', ' + note : ''}). `
+        + 'Se actualiza mientras la página esté abierta; toque el botón otra vez para apagarla.');
+    }
+    if (LOC.mode === 'follow') {
+      locFollow(ll, LOC.centerNext);
+      LOC.centerNext = false;
+    }
+  }
+  function locOnError(err) {
+    if (LOC.watch === null) return;
+    const info = UB.errorInfo(err && err.code);
+    if (LOC.btn) { LOC.btn.disabled = false; LOC.btn.classList.remove('is-busy'); }
+    if (info.stop) {
+      locStop();
+      if (prefs.locOn) { prefs.locOn = false; savePrefs(); }
+      toast(info.texto);
+      return;
+    }
+    // Con 2 (sin posición) y 3 (tiempo agotado) el navegador sigue intentando: se avisa una vez
+    // por minuto como mucho, y solo si todavía no hay ninguna posición o la que hay es vieja.
+    const now = Date.now();
+    if ((!LOC.fix || UB.isStale(LOC.fix.t, now)) && now - LOC.errShown > 60000) {
+      LOC.errShown = now;
+      toast(info.texto);
+    }
+  }
+  function locStart(mode) {
+    const why = UB.unsupportedText({
+      secure: typeof window.isSecureContext === 'boolean' ? window.isSecureContext : true,
+      hasGeo: !!navigator.geolocation,
+    });
+    if (why) {
+      toast(why);
+      LOC.waiters = [];
+      return false;
+    }
+    locSetMode(mode);
+    LOC.centerNext = mode === 'follow';
+    LOC.firstFix = true;
+    LOC.errShown = 0;
+    if (LOC.btn) { LOC.btn.disabled = true; LOC.btn.classList.add('is-busy'); }
+    // No se deja apagado: si el permiso se pide, la persona puede tardar en contestar.
+    setTimeout(() => { if (LOC.btn) { LOC.btn.disabled = false; LOC.btn.classList.remove('is-busy'); } }, 15000);
+    if (LOC.watch === null) LOC.watch = navigator.geolocation.watchPosition(locOnFix, locOnError, UB.WATCH_OPTIONS);
+    if (!LOC.timer) LOC.timer = setInterval(() => {
+      locStyle();
+      if (LOC.marker && LOC.marker.isPopupOpen()) LOC.marker.setPopupContent(locPopupHtml());
+    }, 10000);
+    if (!prefs.locOn) { prefs.locOn = true; savePrefs(); }
+    return true;
+  }
+  function locStop() {
+    if (LOC.watch !== null && navigator.geolocation) navigator.geolocation.clearWatch(LOC.watch);
+    LOC.watch = null;
+    clearInterval(LOC.timer);
+    LOC.timer = null;
+    LOC.waiters = [];
+    LOC.fix = null;
+    LOC.listsAt = null;
+    if (LOC.marker) { LOC.marker.closePopup(); map.removeLayer(LOC.marker); }
+    if (LOC.accuracy) map.removeLayer(LOC.accuracy);
+    locSetMode('off');
+    // Sin ubicación activa, las distancias de las listas ya no se pueden poner al día (si se
+    // está navegando hacia un punto, la navegación vuelve a darla con su propio GPS).
+    if (!NAV.dest) {
+      userPos = null;
+      renderNearRing();
+      renderFires();
+      renderActive();
+    }
+  }
+  function onLocateTap() {
+    const next = UB.nextMode(LOC.mode, 'tap');
+    if (next === 'off') {
+      locStop();
+      prefs.locOn = false;
+      savePrefs();
+      toast('Ubicación apagada.');
+      return;
+    }
+    if (LOC.mode === 'off') {
+      toast('Buscando su ubicación…');
+      locStart('follow');
+      return;
+    }
+    // 'show' → 'follow': vuelve a centrar en la última posición, sin volver a acercar.
+    locSetMode('follow');
+    if (LOC.fix) locFollow(L.latLng(LOC.fix.lat, LOC.fix.lon), false);
+    else LOC.centerNext = true;
+  }
+  // «Cerca de mí» (y quien necesite la posición una vez): enciende la ubicación sin mover el
+  // mapa, si estaba apagada, y llama a done con la primera posición.
+  function locateUser(btn, done) {
+    if (LOC.fix && !UB.isStale(LOC.fix.t, Date.now())) { if (typeof done === 'function') done(); return; }
+    if (typeof done === 'function') LOC.waiters.push(done);
+    if (LOC.mode !== 'off') return;
+    toast('Buscando su ubicación…');
+    locStart('show');
+  }
+  // La persona arrastró el mapa: deja de centrarlo (el punto sigue actualizándose).
+  map.on('dragstart', () => { if (LOC.mode === 'follow') locSetMode(UB.nextMode('follow', 'drag')); });
+  // Si la última vez quedó encendida y el permiso ya está dado, se vuelve a encender al abrir, sin
+  // mover el mapa (abre en el área prioritaria). Si el permiso no está dado no se pregunta solo.
+  async function locResume() {
+    if (!prefs.locOn || !navigator.permissions || !navigator.permissions.query) return;
+    try {
+      const st = await navigator.permissions.query({ name: 'geolocation' });
+      if (st.state === 'granted' && LOC.mode === 'off') locStart('show');
+    } catch (e) { /* navegador sin consulta de permisos: se espera al botón */ }
   }
   // ------------------------------------------------ acceso con código (Ajustes)
   // Caja «Acceso con código» de Ajustes: entrar y salir con el código del intermediario y, con un
@@ -5711,7 +5874,9 @@
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
       L.DomEvent.disableClickPropagation(wrap);
       L.DomEvent.disableScrollPropagation(wrap);
-      L.DomEvent.on(btn, 'click', (ev) => { L.DomEvent.stop(ev); locateUser(btn); });
+      LOC.btn = btn;
+      locSetMode(LOC.mode);
+      L.DomEvent.on(btn, 'click', (ev) => { L.DomEvent.stop(ev); onLocateTap(); });
       return wrap;
     };
     ctrl.addTo(map);
@@ -5721,6 +5886,7 @@
     pendingShare = parseShareHash();
     placeChips();
     addLocateControl();
+    locResume();
     setupNav();
     setupSheet();
     setBase(prefs.base);

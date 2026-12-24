@@ -422,6 +422,9 @@ body.map-strip-small .leaflet-bottom.leaflet-left, body.map-strip-tiny .leaflet-
   border: 0; background: #fff; color: #1d2420; cursor: pointer; padding: 0;
 }
 .locate-btn.is-busy { opacity: .55; }
+/* «Mi ubicación» encendida: azul relleno siguiendo la posición; azul con borde si el mapa no la sigue. */
+.locate-btn.is-follow { background: #1a73e8; color: #fff; }
+.locate-btn.is-show { color: #1a73e8; box-shadow: inset 0 0 0 2px #1a73e8; }
 .locate-btn svg { width: 18px; height: 18px; }
 .prio-zoom-btn { color: #b71c1c; }
 .locate-control { margin-top: 8px !important; }
