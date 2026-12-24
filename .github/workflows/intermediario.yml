@@ -2,7 +2,8 @@ name: Intermediario
 
 # Publica en Cloudflare Workers el intermediario para guardaparques (carpeta worker/): deja usar la
 # pestaña Verificar y el botón 🔄 del mapa con un código de acceso por persona, sin token de GitHub
-# en los teléfonos. Pasos de instalación en el README, «Intermediario para guardaparques».
+# en los teléfonos, y cada hora (minuto 7) pide una ejecución de ForestAlert para que el mapa se
+# actualice solo. Pasos de instalación en el README, «Intermediario para guardaparques».
 # Mientras no estén los secretos de Cloudflare, termina sin hacer nada.
 on:
   push:
@@ -89,3 +90,16 @@ jobs:
           echo "Dirección: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "Estado: \`$salud\`" >> "$GITHUB_STEP_SUMMARY"
           printf '%s' "$salud" | jq -e '.ok == true' > /dev/null || { echo "::error::El intermediario responde pero dice que está mal configurado."; exit 1; }
+      - name: Comprobar el disparo de cada hora
+        if: steps.secretos.outputs.listo == 'si'
+        run: |
+          # El Cron Trigger de wrangler.toml («7 * * * *») pide cada hora una ejecución de ForestAlert.
+          crons=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/forestalert-intermediario/schedules" \
+            | jq -r '[.result.schedules[]?.cron] | join(", ")' || true)
+          echo "Horario del Worker: ${crons:-(no se pudo leer)}"
+          echo "Disparo de cada hora: \`${crons:-no se pudo leer}\`" >> "$GITHUB_STEP_SUMMARY"
+          case ", $crons," in
+            *", 7 * * * *,"*) ;;
+            *) echo "::warning::El Worker no muestra el horario «7 * * * *»: el mapa no se actualizará solo cada hora. Revise «Triggers» del Worker en Cloudflare." ;;
+          esac

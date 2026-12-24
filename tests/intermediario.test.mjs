@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import worker, {
   manejar, config, generarCodigo, normalizarCodigo, igualSeguro, esJpegB64, guardadoValido,
   limpiarNombre, prepararEntradas, b64DeTexto, textoDeB64, huella, _reiniciarCache,
+  disparoHorario, HORARIO_MIN_MS,
 } from '../worker/intermediario.mjs';
 
 const REPO = 'dueno/ForestAlert';
@@ -405,6 +406,43 @@ test('actualizar: una ejecución cada 10 minutos para todos', async () => {
   gh.runs = [];
   r = await pedir('POST', '/api/actualizar', { codigo: ADMIN });
   assert.equal(r.data.pedida, true);
+});
+
+test('disparo de cada hora: origen=horario, sin repetir una en curso o reciente', async () => {
+  const ahora = Date.parse('2026-12-24T23:07:00Z');
+  assert.equal(HORARIO_MIN_MS, 20 * 60 * 1000);
+  gh.runs = [{ status: 'in_progress', created_at: '2026-12-24T22:40:00Z' }];
+  let r = await disparoHorario(ENV(), ahora);
+  assert.deepEqual([r.pedida, r.en_curso], [false, true]);
+  gh.runs = [{ status: 'completed', created_at: '2026-12-24T22:50:00Z' }]; // hace 17 min (🔄 o fusión)
+  r = await disparoHorario(ENV(), ahora);
+  assert.deepEqual([r.pedida, r.en_curso, r.desde], [false, false, '2026-12-24T22:50:00Z']);
+  assert.equal(gh.despachos.length, 0);
+  gh.runs = [{ status: 'completed', created_at: '2026-12-24T22:07:00Z' }]; // la de la hora anterior
+  r = await disparoHorario(ENV(), ahora);
+  assert.equal(r.pedida, true);
+  assert.deepEqual(gh.despachos, [{ ref: 'main', inputs: { origen: 'horario' } }]);
+  gh.runs = [];
+  r = await disparoHorario(ENV(), ahora);
+  assert.equal(r.pedida, true);
+  // Una fecha futura (reloj desfasado) no impide el disparo.
+  gh.runs = [{ status: 'completed', created_at: '2026-12-24T23:30:00Z' }];
+  r = await disparoHorario(ENV(), ahora);
+  assert.equal(r.pedida, true);
+  assert.equal(gh.despachos.length, 3);
+});
+
+test('disparo de cada hora: el Cron Trigger usa la hora programada y falla a la vista', async () => {
+  gh.runs = [{ status: 'completed', created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString() }];
+  // Con la hora programada de hace una hora, la ejecución de hace 5 min queda en el futuro: se pide.
+  const r = await worker.scheduled({ cron: '7 * * * *', scheduledTime: Date.now() - 60 * 60 * 1000 }, ENV());
+  assert.equal(r.pedida, true);
+  assert.deepEqual(gh.despachos.at(-1), { ref: 'main', inputs: { origen: 'horario' } });
+  // Sin token, o con el token vencido, lanza: Cloudflare marca la invocación como fallida.
+  await assert.rejects(worker.scheduled({ scheduledTime: Date.now() }, ENV({ GH_TOKEN: '' })), /GH_TOKEN/);
+  gh.runs = [];
+  gh.fallaToken = 401;
+  await assert.rejects(worker.scheduled({ scheduledTime: Date.now() }, ENV()), /GitHub 401/);
 });
 
 // ------------------------------------------------------------------ errores y límites

@@ -1,10 +1,11 @@
 # Respaldo del disparo horario de ForestAlert.
 #
-# El disparo principal lo hace cada hora un servicio externo (cron-job.org, ver README,
-# «Disparo horario»), porque el horario de GitHub retrasa o descarta muchas ejecuciones.
-# Este horario de GitHub es la red de seguridad: si la última ejecución de ForestAlert
-# empezó hace más de 70 minutos (el servicio externo falló, el token caducó o aún no se
-# configuró), dispara una. Si el servicio externo funciona, no hace nada.
+# El disparo principal lo hace cada hora, en el minuto 7, el intermediario de Cloudflare
+# (worker/wrangler.toml, Cron Trigger; ver README, «Disparo horario»), porque el horario de
+# GitHub retrasa o descarta muchas ejecuciones. Este horario de GitHub es la red de seguridad:
+# si la última ejecución de ForestAlert empezó hace más de 70 minutos (el intermediario falló,
+# su token caducó o no está publicado), dispara una. Si el disparo de cada hora funciona, no
+# hace nada.
 #
 # Va en un archivo aparte porque GitHub desactiva los workflows programados tras 60 días
 # sin actividad en un repositorio público: así solo se desactivaría este respaldo, y el
@@ -13,7 +14,7 @@ name: ForestAlert · respaldo horario
 
 on:
   schedule:
-    - cron: "41 * * * *"   # minuto 41: lejos de :00 y del disparo externo (minuto 7)
+    - cron: "41 * * * *"   # minuto 41: lejos de :00 y del disparo de cada hora (minuto 7)
 
 permissions:
   actions: write   # leer las ejecuciones y disparar forestalert.yml
@@ -43,7 +44,7 @@ jobs:
               exit 0
             fi
             echo "La última ejecución de ForestAlert empezó hace $edad min (límite: $LIMITE_MIN): se dispara una." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "::warning::El disparo horario externo no llegó a tiempo (última ejecución hace $edad min). Revise cron-job.org y el token, o configúrelos (README, «Disparo horario»)."
+            echo "::warning::El disparo de cada hora no llegó a tiempo (última ejecución hace $edad min). Revise el intermediario de Cloudflare (Logs del Worker y la caducidad de INTERMEDIARIO_GH_TOKEN; README, «Disparo horario»)."
           else
             echo "No se pudo leer la última ejecución de ForestAlert: se dispara una por si acaso." | tee -a "$GITHUB_STEP_SUMMARY"
           fi

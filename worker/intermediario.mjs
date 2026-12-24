@@ -11,6 +11,8 @@
  * - Nadie puede, por aquí, cambiar los ajustes, el código, ni borrar o editar lo ya registrado:
  *   las verificaciones solo se agregan (una entrada con el mismo id no se repite ni se pisa) y una
  *   foto que ya existe no se reemplaza.
+ * - Cada hora, en el minuto 7 (Cron Trigger, wrangler.toml), pide una ejecución del workflow para
+ *   que el mapa se actualice solo (disparoHorario), salvo que ya haya una en curso o reciente.
  * - Código de administrador (secreto ADMIN_CODE, 16 caracteres o más): además, crear y anular
  *   códigos de guardaparques. La lista (accesos.json) se guarda en el repositorio privado, solo
  *   con la huella SHA-256 de cada código: el código se muestra una única vez, al crearlo.
@@ -447,6 +449,32 @@ async function actualizar(env, c) {
   return { pedida: true };
 }
 
+// Disparo de cada hora (Cron Trigger del Worker, ver wrangler.toml): pide una ejecución del
+// workflow con origen=horario (sin las pruebas automáticas), salvo que haya una en curso o una que
+// empezó hace menos de HORARIO_MIN_MS (por ejemplo, la de una fusión a main o la del botón 🔄).
+// Reemplaza al servicio externo cron-job.org: el horario propio de GitHub retrasa o descarta
+// muchas ejecuciones. Si falla, lanza el error para que Cloudflare marque la invocación como
+// fallida (se ve en el panel del Worker, «Logs»); respaldo-horario.yml sigue de red de seguridad.
+export const HORARIO_MIN_MS = 20 * 60 * 1000;
+export async function disparoHorario(env, ahora) {
+  const c = config(env);
+  if (c.errores.length) throw new Error(`Intermediario mal configurado: ${c.errores.join('; ')}.`);
+  const t = Number.isFinite(ahora) ? ahora : Date.now();
+  const runs = await githubJson(env, `/repos/${c.repo}/actions/workflows/${encodeURIComponent(c.workflow)}/runs?per_page=1`);
+  const ult = runs && Array.isArray(runs.workflow_runs) ? runs.workflow_runs[0] : null;
+  if (ult) {
+    const enCurso = !!(ult.status && ult.status !== 'completed');
+    const hace = t - Date.parse(ult.created_at || 0);
+    if (enCurso || (Number.isFinite(hace) && hace >= 0 && hace < HORARIO_MIN_MS)) {
+      return { pedida: false, en_curso: enCurso, desde: ult.created_at || null };
+    }
+  }
+  await githubJson(env, `/repos/${c.repo}/actions/workflows/${encodeURIComponent(c.workflow)}/dispatches`, {
+    method: 'POST', body: JSON.stringify({ ref: c.rama, inputs: { origen: 'horario' } }),
+  });
+  return { pedida: true };
+}
+
 const sinHuella = (a) => ({
   id: a.id, nombre: a.nombre, rol: a.rol, creado: a.creado, creado_por: a.creado_por,
   revocado: a.revocado, revocado_por: a.revocado_por,
@@ -574,4 +602,9 @@ export async function manejar(request, env) {
 
 export default {
   fetch: (request, env) => manejar(request, env),
+  async scheduled(evento, env) {
+    const r = await disparoHorario(env, evento && Number.isFinite(evento.scheduledTime) ? evento.scheduledTime : undefined);
+    console.log(`Disparo horario: ${r.pedida ? 'ejecución pedida' : r.en_curso ? 'ya había una en curso' : `ya corrió una desde ${r.desde}`}.`);
+    return r;
+  },
 };

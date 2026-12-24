@@ -1,11 +1,11 @@
 name: ForestAlert
 
-# Cada hora lo dispara un servicio externo (cron-job.org) por la API de GitHub, con
-# origen=horario: el horario propio de GitHub retrasa o descarta muchas ejecuciones (en
-# diciembre de 2026 corría cada 5 a 10 horas). El horario de GitHub queda solo como
-# respaldo, en respaldo-horario.yml, para que si GitHub lo desactiva por inactividad
-# (60 días sin actividad en el repositorio) no se desactive también este workflow.
-# Pasos en el README, «Disparo horario».
+# Cada hora (minuto 7) lo dispara el intermediario de Cloudflare (worker/, Cron Trigger) por la
+# API de GitHub, con origen=horario: el horario propio de GitHub retrasa o descarta muchas
+# ejecuciones (en diciembre de 2026 corría cada 5 a 10 horas). También sirve un servicio
+# externo como cron-job.org. El horario de GitHub queda solo como respaldo, en
+# respaldo-horario.yml, para que si GitHub lo desactiva por inactividad (60 días sin actividad
+# en el repositorio) no se desactive también este workflow. Pasos en el README, «Disparo horario».
 on:
   # Al fusionar cambios en main se ejecuta en el acto y se actualiza el mapa.
   push:
@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       origen:
-        description: "Quién lo pide: deje «manual»; «horario» lo usan el disparo externo y el respaldo (no corre las pruebas)"
+        description: "Quién lo pide: deje «manual»; «horario» lo usan el disparo de cada hora y el respaldo (no corre las pruebas)"
         type: choice
         options: [manual, horario]
         default: manual

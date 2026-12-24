@@ -21,6 +21,11 @@ ADMIN_NOMBRE = "Administrador"
 
 # Límite por dirección IP: 120 solicitudes por minuto (además, 🔄 se limita a una ejecución
 # cada 10 minutos para todos). namespace_id es un número cualquiera, único en la cuenta.
+# Disparo de cada hora (minuto 7, hora UTC): pide una ejecución de forestalert.yml para que el
+# mapa se actualice solo, sin depender de cron-job.org (ver disparoHorario en intermediario.mjs).
+[triggers]
+crons = ["7 * * * *"]
+
 [[ratelimits]]
 name = "LIMITE"
 namespace_id = "4207"

@@ -69,6 +69,8 @@ h1 { font-size: 17px; margin: 0; line-height: 1.2; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
 code { font-size: 12px; }
 .muted { color: var(--muted); margin: 0; }
+/* Hora de los datos en la cabecera cuando faltó la actualización de cada hora (actualizacion.js). */
+#updated.is-stale { color: var(--chip-warn); }
 .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
 label > .hint { display: block; }
 
