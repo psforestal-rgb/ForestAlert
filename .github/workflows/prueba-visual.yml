@@ -1,0 +1,40 @@
+# TEMPORAL: solo en la rama prueba-visual-antiguedad (no se fusiona). Capturas del mapa a 360 px.
+name: Prueba visual (temporal)
+on:
+  push:
+    branches: [prueba-visual-antiguedad]
+    paths: ["prueba-visual/data/**", "prueba-visual/capturas.js", "site/**", ".github/workflows/prueba-visual.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: prueba-visual
+  cancel-in-progress: true
+jobs:
+  capturas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m forestalert site --out _site
+      - run: cp prueba-visual/data/*.json _site/data/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+      - name: Capturas
+        run: |
+          python -m http.server -d _site 8000 > /dev/null 2>&1 &
+          sleep 2
+          node prueba-visual/capturas.js
+      - name: Guardar capturas en la rama
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add prueba-visual/capturas
+          git commit -m "Capturas de la prueba visual" || exit 0
+          git push
