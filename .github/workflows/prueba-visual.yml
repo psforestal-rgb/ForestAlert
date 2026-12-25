@@ -3,7 +3,7 @@ name: Prueba visual (temporal)
 on:
   push:
     branches: [prueba-visual-antiguedad]
-    paths: ["prueba-visual/data/**", "prueba-visual/capturas.js", "site/**", ".github/workflows/prueba-visual.yml"]
+    paths: ["prueba-visual/datos/**", "prueba-visual/capturas.js", "site/**", ".github/workflows/prueba-visual.yml"]
 permissions:
   contents: write
 concurrency:
@@ -21,7 +21,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m forestalert site --out _site
-      - run: cp prueba-visual/data/*.json _site/data/
+      - run: cp prueba-visual/datos/*.json _site/data/
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
