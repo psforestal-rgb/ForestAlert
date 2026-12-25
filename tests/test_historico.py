@@ -4,6 +4,7 @@ GfwSource.fetch_range y scripts/carga-historica.sh)."""
 from __future__ import annotations
 
 import json
+import re
 import math
 import os
 import shutil
@@ -331,5 +332,11 @@ def test_workflow_solo_carga_desde_main():
     assert "secrets.GFW_API_KEY" in wf and "carga-historica.txt" in wf
     # Las entradas no se pegan en el script (se pasan por variables de entorno).
     assert "${{ inputs.desde }}" not in wf.split("run: |")[1]
+    assert "${{ inputs.hasta }}" not in wf.split("run: |")[1]
+    assert '"$DESDE" "$MODO" "$HASTA"' in wf
     pedido = (ROOT / "carga-historica.txt").read_text(encoding="utf-8")
-    assert "\ndesde: 2026-05-01\n" in pedido
+    assert re.search(r"^desde: \d{4}-\d{2}-\d{2}$", pedido, re.M)
+    hasta = re.search(r"^hasta: (\d{4}-\d{2}-\d{2})$", pedido, re.M)
+    if hasta:
+        desde = re.search(r"^desde: (\d{4}-\d{2}-\d{2})$", pedido, re.M).group(1)
+        assert desde < hasta.group(1)

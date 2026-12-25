@@ -17,6 +17,10 @@ on:
         description: "Primer día (AAAA-MM-DD)"
         required: true
         default: "2026-05-01"
+      hasta:
+        description: "Día siguiente al último (AAAA-MM-DD, no se incluye). Vacío: comienzo de la ventana de GFW"
+        required: false
+        default: ""
       modo:
         description: "simular: solo resume; cargar: guarda en el listado"
         type: choice
@@ -57,12 +61,14 @@ jobs:
           EVENTO: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DESDE_MANUAL: ${{ inputs.desde }}
+          HASTA_MANUAL: ${{ inputs.hasta }}
           MODO_MANUAL: ${{ inputs.modo }}
         run: |
           if [ "$EVENTO" = "workflow_dispatch" ]; then
-            desde=$DESDE_MANUAL; modo=$MODO_MANUAL
+            desde=$DESDE_MANUAL; hasta=$HASTA_MANUAL; modo=$MODO_MANUAL
           else
             desde=$(sed -n 's/^desde:[[:space:]]*\([0-9-]*\).*/\1/p' codigo/carga-historica.txt | head -1)
+            hasta=$(sed -n 's/^hasta:[[:space:]]*\([0-9-]*\).*/\1/p' codigo/carga-historica.txt | head -1)
             modo=$(sed -n 's/^modo:[[:space:]]*\([a-z]*\).*/\1/p' codigo/carga-historica.txt | head -1)
           fi
           if [ "$REF" != "refs/heads/main" ] && [ "$modo" != "simular" ]; then
@@ -70,8 +76,9 @@ jobs:
             modo=simular
           fi
           echo "desde=$desde" >> "$GITHUB_OUTPUT"
+          echo "hasta=$hasta" >> "$GITHUB_OUTPUT"
           echo "modo=$modo" >> "$GITHUB_OUTPUT"
-          echo "Carga histórica desde $desde, modo $modo."
+          echo "Carga histórica desde $desde${hasta:+ hasta $hasta (sin incluir)}, modo $modo."
 
       - name: Carga histórica
         env:
@@ -80,5 +87,6 @@ jobs:
           RAMA: requerimientos
           REMOTO: https://github.com/${{ github.repository }}.git
           DESDE: ${{ steps.pedido.outputs.desde }}
+          HASTA: ${{ steps.pedido.outputs.hasta }}
           MODO: ${{ steps.pedido.outputs.modo }}
-        run: bash codigo/scripts/carga-historica.sh "$GITHUB_WORKSPACE/codigo" "$GITHUB_WORKSPACE/registro" "$DESDE" "$MODO"
+        run: bash codigo/scripts/carga-historica.sh "$GITHUB_WORKSPACE/codigo" "$GITHUB_WORKSPACE/registro" "$DESDE" "$MODO" "$HASTA"

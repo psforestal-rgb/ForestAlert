@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Carga histórica del listado de verificación (workflow carga-historica.yml).
 #
-#   carga-historica.sh CODIGO CARPETA DESDE MODO
+#   carga-historica.sh CODIGO CARPETA DESDE MODO [HASTA]
 #
 # CODIGO: copia del repositorio (forestalert/historico.py y config.yaml); CARPETA: carpeta nueva
 # donde se trabaja la rama de datos; DESDE: primer día (AAAA-MM-DD); MODO: «simular» (consulta a
-# GFW y resume sin guardar) o «cargar» (suma los requerimientos históricos a la rama).
+# GFW y resume sin guardar) o «cargar» (suma los requerimientos históricos a la rama); HASTA
+# (opcional): día siguiente al último (AAAA-MM-DD, no se incluye); vacío = comienzo de la ventana
+# de GFW de las ejecuciones normales.
 # Variables: REMOTO (URL del repositorio), RAMA (por omisión «requerimientos»), GH_TOKEN (token
 # con permiso de escritura, para github.com), GFW_API_KEY y GITHUB_STEP_SUMMARY (opcional).
 #
@@ -18,12 +20,16 @@ CODIGO=$1
 DIR=$2
 DESDE=$3
 MODO=$4
+HASTA=${5:-}
 RAMA=${RAMA:-requerimientos}
 : "${REMOTO:?falta REMOTO}"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 
 if ! [[ "$DESDE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   echo "::error::Fecha «desde» no válida: $DESDE (use AAAA-MM-DD)"; exit 1
+fi
+if [ -n "$HASTA" ] && ! [[ "$HASTA" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  echo "::error::Fecha «hasta» no válida: $HASTA (use AAAA-MM-DD)"; exit 1
 fi
 case "$MODO" in simular|cargar) ;; *) echo "::error::Modo no válido: $MODO (simular o cargar)"; exit 1 ;; esac
 
@@ -46,6 +52,7 @@ aplicar() {
   git reset -q --hard FETCH_HEAD
   local extra=()
   [ "$MODO" = "simular" ] && extra=(--simular)
+  [ -n "$HASTA" ] && extra+=(--hasta "$HASTA")
   PYTHONPATH="$CODIGO" python3 -m forestalert.historico --config "$CODIGO/config.yaml" --dir . \
     --desde "$DESDE" --datos "$TRABAJO/datos.json" --resumen "$TRABAJO/resumen.json" "${extra[@]}" > "$TRABAJO/resumen.md"
 }
@@ -68,7 +75,7 @@ for i in 1 2 3 4 5; do
     echo "Sin cambios en el listado (el periodo ya estaba cargado o no hay alertas nuevas)."
     exit 0
   fi
-  git commit -q -m "Carga histórica de requerimientos desde $DESDE"
+  git commit -q -m "Carga histórica de requerimientos desde $DESDE${HASTA:+ hasta $HASTA (sin incluir)}"
   if git push -q origin "HEAD:refs/heads/$RAMA"; then
     tee -a "$SUMMARY" < "$TRABAJO/resumen.md"
     echo "Carga histórica guardada en la rama $RAMA."

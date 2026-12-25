@@ -493,8 +493,10 @@ sumar al listado alertas más viejas hay una **carga histórica**, que se hace u
   conjunto). Un periodo ya cargado no se vuelve a sumar aunque se repita.
 - No se calcula el cruce con focos de calor (el historial de focos guardado es más corto).
 
-Cómo pedirla: en `carga-historica.txt` se pone `desde:` (primer día) y `modo:` (`simular` o
-`cargar`). Al cambiar ese archivo en `main`, el workflow `carga-historica.yml` hace lo pedido; en
+Cómo pedirla: en `carga-historica.txt` se pone `desde:` (primer día), `hasta:` (opcional: día
+siguiente al último, que no se incluye; sin él la carga llega hasta el día antes de la ventana de
+las ejecuciones normales) y `modo:` (`simular` o `cargar`). Con `hasta` se puede cargar un periodo
+anterior a uno ya cargado sin tocar el que sigue. Al cambiar ese archivo en `main`, el workflow `carga-historica.yml` hace lo pedido; en
 cualquier otra rama, o en una solicitud de cambio, solo simula: consulta a GFW y deja en el
 resumen de la ejecución cuántos requerimientos saldrían, por mes, y su superficie, sin guardar
 nada. También se puede correr a mano en *Actions → Carga histórica del listado de verificación →
