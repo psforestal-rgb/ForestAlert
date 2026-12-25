@@ -65,10 +65,26 @@ jobs:
         env:
           DESDE: ${{ steps.pedido.outputs.desde }}
           HASTA: ${{ steps.pedido.outputs.hasta }}
+          RUN_ID: ${{ github.run_id }}
         run: |
+          # Otra ejecución pudo guardar en la rama mientras esta corría: se copian los datos nuevos
+          # sobre la versión más reciente de la rama (sin rebase, que choca si las dos escriben la
+          # misma carpeta) y el resumen se guarda con el número de esta ejecución.
+          carpeta="datos/${DESDE}_${HASTA}"
+          mv "$carpeta/resumen.json" "$carpeta/resumen-${RUN_ID}.json"
+          mv "$carpeta/resumen.md" "$carpeta/resumen-${RUN_ID}.md"
+          rm -rf /tmp/salida && mkdir -p /tmp/salida && cp -a "$carpeta/." /tmp/salida/
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add "datos/${DESDE}_${HASTA}"
-          git commit -m "Datos históricos ${DESDE} a ${HASTA}" || echo "sin cambios"
-          for i in 1 2 3; do git pull --rebase -q origin historico-datos && git push -q origin HEAD:historico-datos && break; sleep 5; done
+          ok=0
+          for i in 1 2 3 4 5; do
+            git fetch -q origin historico-datos
+            git reset -q --hard origin/historico-datos
+            mkdir -p "$carpeta" && cp -a /tmp/salida/. "$carpeta/"
+            git add "$carpeta"
+            git commit -q -m "Datos históricos ${DESDE} a ${HASTA} (ejecución ${RUN_ID})" || { ok=1; break; }
+            if git push -q origin HEAD:historico-datos; then ok=1; break; fi
+            sleep $((5 * i))
+          done
+          [ "$ok" = 1 ] || { echo "::error::No se pudo guardar en la rama"; exit 1; }
           exit "${code:-0}"

@@ -3,4 +3,4 @@
 # partes: firms, ffwi, gfw, historial (separadas por comas, sin espacios).
 desde: 2026-01-01
 hasta: 2026-12-24
-partes: ffwi,gfw,historial
+partes: ffwi,historial
