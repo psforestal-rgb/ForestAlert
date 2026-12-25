@@ -185,6 +185,86 @@
     return new Date(b - (days - 1) * 86400000).toISOString().slice(0, 10);
   }
 
+  // Antigüedad de las alertas de deforestación, en meses de calendario contados hacia atrás desde
+  // hoy (la fecha de Costa Rica, todayIn). Tramos: 0 = un mes o menos, 1 = de uno a seis meses,
+  // 2 = de seis meses a un año, 3 = más de un año. Con hoy 2026-12-25: desde el 2026-11-25 es 0,
+  // desde el 2026-06-25 es 1, desde el 2025-12-25 es 2 y antes es 3. Una fecha futura cuenta como
+  // 0; una ilegible, null.
+  const DEFO_AGE_MONTHS = [1, 6, 12];
+  // Fecha 'AAAA-MM-DD' n meses de calendario antes de day; si ese mes es más corto, su último día
+  // (2026-03-31 menos un mes: 2026-02-28).
+  function monthsBefore(day, n) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(day || ''));
+    if (!m) return null;
+    let y = Number(m[1]);
+    let mo = Number(m[2]) - 1 - n;
+    y += Math.floor(mo / 12);
+    mo = ((mo % 12) + 12) % 12;
+    const last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    const d = Math.min(Number(m[3]), last);
+    return `${String(y).padStart(4, '0')}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  function ageBounds(today) {
+    return DEFO_AGE_MONTHS.map((n) => monthsBefore(today, n));
+  }
+  function ageClass(fecha, today) {
+    const f = typeof fecha === 'string' ? fecha.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return null;
+    const b = ageBounds(today);
+    if (b.some((x) => !x)) return null;
+    for (let i = 0; i < b.length; i += 1) if (f >= b[i]) return i;
+    return b.length;
+  }
+  // Fecha de hoy 'AAAA-MM-DD' en la zona horaria tz (Costa Rica por omisión; sin Intl, UTC-6).
+  function todayIn(tz, now) {
+    const d = now instanceof Date ? now : new Date();
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/Costa_Rica', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .formatToParts(d);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value;
+      if (get('year') && get('month') && get('day')) return `${get('year')}-${get('month')}-${get('day')}`;
+    } catch (e) { /* zona desconocida: abajo */ }
+    return new Date(d.getTime() - 6 * 3600000).toISOString().slice(0, 10);
+  }
+  // Día anterior a day ('AAAA-MM-DD'), o null.
+  function dayBefore(day) {
+    const t = Date.parse(String(day || '').slice(0, 10) + 'T00:00:00Z');
+    return Number.isFinite(t) ? new Date(t - 86400000).toISOString().slice(0, 10) : null;
+  }
+  // Primer día de la ventana de alertas.json: el día (UTC) en que se generó menos «dias». Lo
+  // anterior viene del archivo de alertas antiguas (defo_antigua.py).
+  function recentWindowStart(generado, dias) {
+    const t = Date.parse(String(generado || ''));
+    if (!Number.isFinite(t) || !dias) return null;
+    const day = new Date(t).toISOString().slice(0, 10);
+    return new Date(Date.parse(day + 'T00:00:00Z') - dias * 86400000).toISOString().slice(0, 10);
+  }
+  // Píxeles del archivo de alertas antiguas que no repiten lo de alertas.json: solo fechas
+  // anteriores a start y, de cada píxel (posición y conjunto), solo si alertas.json no lo trae
+  // (DIST-ALERT guarda la fecha más reciente de cada píxel: puede haber pasado a la ventana nueva).
+  function oldDefoKeep(oldPts, recentPts, start) {
+    const key = (p) => `${p.lat}|${p.lon}|${p.fuente || ''}`;
+    const seen = new Set((recentPts || []).map(key));
+    return (oldPts || []).filter((p) => {
+      const f = typeof p.fecha === 'string' ? p.fecha.slice(0, 10) : '';
+      if (!f || (start && f >= start)) return false;
+      return !seen.has(key(p));
+    });
+  }
+  // Zonas del archivo antiguo con lo que queda de cada una tras oldDefoKeep (n, primera, última);
+  // las que se quedan sin píxeles no se devuelven. No cambia las zonas originales.
+  function oldDefoZones(zonas, kept) {
+    const by = {};
+    for (const p of kept || []) {
+      const z = by[p.zona] || (by[p.zona] = { n: 0, primera: null, ultima: null });
+      z.n += 1;
+      const f = p.fecha.slice(0, 10);
+      if (!z.primera || f < z.primera) z.primera = f;
+      if (!z.ultima || f > z.ultima) z.ultima = f;
+    }
+    return (zonas || []).filter((z) => by[z.id]).map((z) => Object.assign({}, z, by[z.id]));
+  }
+
   // Recuadro del área prioritaria para la vista inicial del mapa y el botón «Ir al área
   // prioritaria». areas: la lista DATA.areas ({prioridad, bbox: [oeste, sur, este, norte]}). Toma las
   // áreas de mayor prioridad (número más bajo; sin número cuenta como 99) que tengan un recuadro
@@ -211,7 +291,8 @@
   const api = {
     footprintMeters, DEFO_ZONE_ZOOM, defoModeFor, defoZoneRadius, TERRA_FIN, modisLabel,
     compareActive, SORTS, applyStartPrefs, sourcesSummary,
-    latestDay, withinDays, periodStart, isPriority, priorityFlag, cardClass, priorityBounds,
+    latestDay, withinDays, periodStart, DEFO_AGE_MONTHS, monthsBefore, ageBounds, ageClass, todayIn, dayBefore,
+    recentWindowStart, oldDefoKeep, oldDefoZones, isPriority, priorityFlag, cardClass, priorityBounds,
     LEVEL_LABEL, LEVEL_ZONE, levelLabel, levelZone, levelOption,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

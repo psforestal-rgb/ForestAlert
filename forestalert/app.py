@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cruce as cruce_mod
+from . import defo_antigua
 from .config import Config, as_bool
 from .dashboard import DashboardBuilder, copy_static, write_site
 from .geo import Area
@@ -275,6 +276,11 @@ class App:
             static_dir = Path(static) if Path(static).is_absolute() else self.cfg.base_dir / static
             copy_static(static_dir, site_dir)
             write_site(builder, site_dir, history_dir=self.cfg.state_file.parent / "historial", persist=persist)
+            try:
+                defo_antigua.write(builder, site_dir, self.cfg.state_file.parent, persist=persist,
+                                   now=self.clock() if getattr(self, "clock", None) else None)
+            except Exception:  # noqa: BLE001 - el mapa ya está escrito; solo faltan las alertas viejas
+                log.exception("No se pudo generar la deforestación antigua")
         except Exception as exc:  # noqa: BLE001 - las alertas ya se procesaron
             log.exception("No se pudo generar la página web")
             report.site_error = str(exc)

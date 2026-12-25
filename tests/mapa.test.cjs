@@ -380,3 +380,49 @@ test('imagen de 30 m (NASA HLS): fondo opcional con fecha y satélite a la vista
   // GIBS ya está entre los servidores de teselas que guarda el worker.
   assert.ok(sw.includes('gibs\\.earthdata\\.nasa\\.gov'));
 });
+
+// Antigüedad de la deforestación: meses de calendario contados desde hoy.
+test('monthsBefore: meses de calendario, con el último día si el mes es más corto', () => {
+  assert.strictEqual(M.monthsBefore('2026-12-25', 1), '2026-11-25');
+  assert.strictEqual(M.monthsBefore('2026-12-25', 12), '2025-12-25');
+  assert.strictEqual(M.monthsBefore('2026-03-31', 1), '2026-02-28');
+  assert.strictEqual(M.monthsBefore('2024-03-31', 1), '2024-02-29');
+  assert.strictEqual(M.monthsBefore('2026-01-15', 6), '2025-07-15');
+  assert.strictEqual(M.monthsBefore('x', 1), null);
+});
+
+test('ageClass: un mes o menos, uno a seis meses, seis meses a un año, más de un año', () => {
+  const t = '2026-12-25';
+  assert.strictEqual(M.ageClass('2026-12-31', t), 0); // fecha futura
+  assert.strictEqual(M.ageClass('2026-11-25', t), 0);
+  assert.strictEqual(M.ageClass('2026-11-24', t), 1);
+  assert.strictEqual(M.ageClass('2026-06-25', t), 1);
+  assert.strictEqual(M.ageClass('2026-06-24', t), 2);
+  assert.strictEqual(M.ageClass('2025-12-25', t), 2);
+  assert.strictEqual(M.ageClass('2025-12-24', t), 3);
+  assert.strictEqual(M.ageClass('2024-01-01T00:00:00Z', t), 3);
+  assert.strictEqual(M.ageClass(null, t), null);
+  assert.deepStrictEqual(M.ageBounds(t), ['2026-11-25', '2026-06-25', '2025-12-25']);
+});
+
+test('todayIn: fecha de Costa Rica (UTC-6)', () => {
+  assert.strictEqual(M.todayIn('America/Costa_Rica', new Date('2026-12-26T05:59:00Z')), '2026-12-25');
+  assert.strictEqual(M.todayIn('America/Costa_Rica', new Date('2026-12-26T06:00:00Z')), '2026-12-26');
+  assert.strictEqual(M.dayBefore('2026-03-01'), '2026-02-28');
+});
+
+test('alertas antiguas: sin repetir la ventana de alertas.json ni sus píxeles', () => {
+  assert.strictEqual(M.recentWindowStart('2026-12-25T12:08:00Z', 45), '2026-11-10');
+  assert.strictEqual(M.recentWindowStart(null, 45), null);
+  const recent = [{ lat: 9.7, lon: -83.8, fuente: 'DIST', fecha: '2026-12-01' }];
+  const old = [
+    { lat: 9.7, lon: -83.8, fuente: 'DIST', fecha: '2026-03-01', zona: 'a0' }, // mismo píxel: fuera
+    { lat: 9.7, lon: -83.8, fuente: 'INT', fecha: '2026-03-01', zona: 'a0' }, // otro conjunto: queda
+    { lat: 9.71, lon: -83.8, fuente: 'INT', fecha: '2026-11-12', zona: 'a1' }, // en la ventana: fuera
+    { lat: 9.72, lon: -83.8, fuente: 'INT', fecha: '2025-05-02', zona: 'a0' },
+  ];
+  const kept = M.oldDefoKeep(old, recent, '2026-11-10');
+  assert.deepStrictEqual(kept.map((p) => p.fecha), ['2026-03-01', '2025-05-02']);
+  const zonas = M.oldDefoZones([{ id: 'a0', n: 9, antigua: true }, { id: 'a1', n: 1 }], kept);
+  assert.deepStrictEqual(zonas, [{ id: 'a0', n: 2, antigua: true, primera: '2025-05-02', ultima: '2026-03-01' }]);
+});

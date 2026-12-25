@@ -29,6 +29,7 @@ from . import __version__
 from . import ajustes as ajustes_mod
 from . import superficie
 from .crtm05 import to_crtm05
+from . import defo_antigua
 from .cruce import annotate_deforestation
 from .exports import write_downloads
 from .history import DEFAULT_RETENTION_DAYS, update_history
@@ -380,6 +381,10 @@ class DashboardBuilder:
                 [d.get("id") for d in getattr(gfw, "datasets", None) or [] if isinstance(d, dict)], DATASET_LABELS),
         }
         out["cruce_fuego"] = self._fire_crossing(out)
+        # Alertas más viejas del área prioritaria, en un archivo aparte (defo_antigua.py).
+        antigua = defo_antigua.meta(self)
+        if antigua:
+            out["antigua"] = antigua
         return out
 
     def _fire_crossing(self, de: dict[str, Any]) -> dict[str, Any]:

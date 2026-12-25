@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v22'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v23'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   // Que el mapa abierto se ponga al día solo, en versión y en datos (site/actualizacion.js).
   const UPD = window.ForestAlertActualizacion;
@@ -147,8 +147,18 @@
     { h: 48, color: '#ffa000', label: '24 a 48 h' },
     { h: Infinity, color: '#ffd54f', label: 'más de 48 h' },
   ];
-  const DEFO_COLOR = '#8e24aa';
-  const DEFO_RECENT_COLOR = '#4a148c';
+  // Deforestación por antigüedad de la alerta, contada desde hoy (M.ageClass): del más reciente
+  // (extremo 1) al más viejo (extremo 2). Un solo tono (magenta) que se aclara con la edad: el orden
+  // se lee por la claridad, que también distinguen las personas con daltonismo (simulación de
+  // protanopía, deuteranopía y tritanopía: diferencia ΔE2000 de 12 o más entre tramos vecinos), y no
+  // se confunde con el rojo y naranja de los focos de calor ni con el azul de «Mi ubicación».
+  const DEFO_AGE = [
+    { color: '#9a0068', label: 'un mes o menos' },
+    { color: '#d93d97', label: 'de uno a seis meses' },
+    { color: '#ec9acc', label: 'de seis meses a un año' },
+    { color: '#f9e1f0', label: 'más de un año' },
+  ];
+  const DEFO_COLOR = DEFO_AGE[1].color; // muestra de la capa en la leyenda
   const RISK_LOW = '#66bb6a';
   const RISK_COLORS = ['#fbc02d', '#f57c00', '#c62828']; // del umbral más bajo al más alto (se usan los últimos)
   // Índices de la pestaña Riesgo. Los avisos usan siempre el FFWI; los otros dos son de
@@ -692,6 +702,7 @@
     if (!BASEMAPS[key]) key = 'osm';
     prefs.base = key;
     groups.asp.eachLayer((l) => { if (typeof l.setStyle === 'function') l.setStyle(aspStyle()); });
+    restyleDefoEdges();
     const token = ++baseToken;
     if (baseLayer) map.removeLayer(baseLayer);
     if (labelsLayer) map.removeLayer(labelsLayer);
@@ -757,8 +768,18 @@
     if (defoRefCache.de !== de) defoRefCache = { de, ref: de ? M.latestDay(de.puntos) : null };
     return defoRefCache.ref;
   }
-  const DEFO_RECENT_DAYS = 7;
-  const defoRecent = (day) => !!day && M.withinDays(day, defoRef(), DEFO_RECENT_DAYS);
+  // Hoy en Costa Rica (o en la zona horaria de los datos), para la antigüedad de cada alerta.
+  const defoToday = () => M.todayIn((DATA && DATA.zona_horaria) || 'America/Costa_Rica');
+  const defoAgeIdx = (day, today) => {
+    const i = M.ageClass(day, today || defoToday());
+    return i === null ? DEFO_AGE.length - 1 : i;
+  };
+  const defoAgeColor = (day, today) => DEFO_AGE[defoAgeIdx(day, today)].color;
+  // Antigüedad en palabras para las ventanas: «un mes o menos», «más de un año»…
+  const defoAgeText = (day) => (day ? DEFO_AGE[defoAgeIdx(day)].label : 's/d');
+  // Fecha de una alerta de deforestación: con el año si no es del año en curso (las antiguas
+  // llegan a dos años atrás).
+  const defoDay = (day) => (day && String(day).slice(0, 4) !== defoToday().slice(0, 4) ? fmtDayY(day) : fmtDay(day));
   function defoPass(p) {
     if (!levelOn(p.area)) return false;
     if (prefs.defoPeriod && !M.withinDays(p.fecha, defoRef(), prefs.defoPeriod)) return false;
@@ -1324,14 +1345,83 @@
   function defoArea(pts) {
     return SUP.superficieDePuntos(pts || [], defoPixelM());
   }
+  // Alertas de deforestación antiguas del área prioritaria (data/deforestacion-antigua.json, ver
+  // defo_antigua.py): las de antes de la ventana de alertas.json. El archivo solo se descarga
+  // cuando el periodo elegido pasa de esa ventana (o es «todo»), y se le quita lo que ya trae
+  // alertas.json (M.oldDefoKeep). Sus zonas tienen identificadores «a0», «a1»…
+  let OLD_DEFO = null; // { meta, puntos, zonas } tal como se descargó
+  let oldDefoState = 'no'; // no | cargando | ok | error
+  let oldDefoView = { data: undefined, old: undefined, puntos: [], zonas: [] };
+  function oldDefoMeta() {
+    return DATA && DATA.deforestacion && !histDay ? DATA.deforestacion.antigua || null : null;
+  }
+  function oldDefoWanted() {
+    const meta = oldDefoMeta();
+    if (!meta) return false;
+    const recentDays = DATA.deforestacion.dias || 45;
+    return !prefs.defoPeriod || prefs.defoPeriod > recentDays;
+  }
+  // Lo que se muestra del archivo antiguo con los datos actuales (se recalcula si cambian).
+  function oldDefo() {
+    if (!OLD_DEFO || !oldDefoWanted()) return { puntos: [], zonas: [] };
+    if (oldDefoView.data !== DATA || oldDefoView.old !== OLD_DEFO) {
+      const de = DATA.deforestacion;
+      const start = M.recentWindowStart(DATA.generado, de.dias);
+      const puntos = M.oldDefoKeep(OLD_DEFO.puntos, de.puntos, start);
+      oldDefoView = { data: DATA, old: OLD_DEFO, puntos, zonas: M.oldDefoZones(OLD_DEFO.zonas, puntos) };
+    }
+    return oldDefoView;
+  }
+  function indexOldZones() {
+    for (const id of Object.keys(zonaById)) if (zonaById[id] && zonaById[id].antigua) delete zonaById[id];
+    for (const z of oldDefo().zonas) zonaById[z.id] = z;
+  }
+  async function ensureOldDefo() {
+    const meta = oldDefoMeta();
+    if (!meta || !oldDefoWanted() || oldDefoState === 'ok' || oldDefoState === 'cargando') return;
+    oldDefoState = 'cargando';
+    renderLegend();
+    try {
+      const d = await fetchJson(meta.archivo);
+      OLD_DEFO = {
+        meta: {
+          generado: d.generado, desde: d.desde, hasta: d.hasta, estado: d.estado, aviso: d.aviso || null,
+          n_errores: d.n_errores || 0, pixel_m: d.pixel_m || null,
+        },
+        puntos: decodeRows(d.filas),
+        zonas: Array.isArray(d.zonas) ? d.zonas : [],
+        leido: Date.now(),
+      };
+      oldDefoState = 'ok';
+    } catch (err) {
+      oldDefoState = 'error';
+    }
+    indexOldZones();
+    renderDefo();
+    renderLegend();
+  }
+  // Píxeles de la deforestación que se pueden mostrar: los de alertas.json y, si el periodo lo
+  // pide, los antiguos del área prioritaria.
+  let defoAllCache = { recent: null, old: null, all: [] };
+  function defoAllPts() {
+    const de = DATA ? DATA.deforestacion : null;
+    if (!de) return [];
+    const old = oldDefo().puntos;
+    if (!old.length) return de.puntos;
+    if (defoAllCache.recent !== de.puntos || defoAllCache.old !== old) {
+      defoAllCache = { recent: de.puntos, old, all: de.puntos.concat(old) };
+    }
+    return defoAllCache.all;
+  }
   // Píxeles de cada zona (todos, sin filtros), para la superficie de la zona entera.
   let defoByZoneData = null;
   let defoByZone = {};
   function zoneAllPts(zid) {
-    if (defoByZoneData !== DATA) {
-      defoByZoneData = DATA;
+    const all = defoAllPts();
+    if (defoByZoneData !== all) {
+      defoByZoneData = all;
       defoByZone = {};
-      for (const p of (DATA && DATA.deforestacion ? DATA.deforestacion.puntos : [])) (defoByZone[p.zona] || (defoByZone[p.zona] = [])).push(p);
+      for (const p of all) (defoByZone[p.zona] || (defoByZone[p.zona] = [])).push(p);
     }
     return defoByZone[zid] || [];
   }
@@ -1345,7 +1435,9 @@
     return `${prioFlag(z.area)}<h4>🌳 Zona: ${partial ? `${nShown} de ` : ''}${cnt(z.n, 'píxel', 'píxeles')}</h4>
       ${sup ? `<p>Superficie aproximada${partial ? ' de los mostrados' : ''}: <b>${esc(sup)}</b></p>` : ''}
       <p>${zoneLine(z.area)}</p>
-      <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
+      <p>Detección: ${esc(defoDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(defoDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
+      <p><span class="swatch sq" style="background:${defoAgeColor(z.ultima)}"></span>Antigüedad de la alerta más reciente: ${esc(defoAgeText(z.ultima))}</p>
+      ${z.antigua ? '<p class="hint">Alerta anterior a la ventana de actualización del mapa: solo se muestran las del área prioritaria y no se cruzan con focos de calor.</p>' : ''}
       <p>${esc((z.fuentes || []).join(', '))}</p>
       ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
       <p>Punto central CRTM05: ${esc(crtm(z.crtm05))}</p>
@@ -1371,8 +1463,11 @@
   // El zoom (M.DEFO_ZONE_ZOOM) y el tamaño de cada cuadro de zona están en mapa.js.
   const { defoModeFor, defoZoneRadius } = M;
   // Borde de los cuadros de deforestación: naranja si hubo un foco de calor previo cerca; si no,
-  // blanco, para que el morado se distinga sobre el bosque oscuro de la imagen satelital.
-  const DEFO_EDGE = '#ffffff';
+  // blanco sobre las imágenes satelitales (bosque oscuro) y gris oscuro sobre los mapas claros,
+  // donde el tono más claro de la antigüedad (más de un año) se perdería con un borde blanco.
+  const DEFO_EDGE_SAT = '#ffffff';
+  const DEFO_EDGE_CLARO = '#37474f';
+  const defoEdge = () => (SAT_BASES.has(prefs.base) ? DEFO_EDGE_SAT : DEFO_EDGE_CLARO);
   let defoDots = [];
   let defoMode = null;
   let defoShownPts = []; // píxeles que pasan los filtros
@@ -1387,12 +1482,13 @@
   }
   map.on('zoomend', applyDefoZoom);
   function renderDefo() {
+    if (oldDefoWanted() && oldDefoState === 'no') ensureOldDefo();
     const de = DATA ? DATA.deforestacion : null;
     const shown = {};
     const pts = [];
     const byZone = {};
     if (de) {
-      for (const p of de.puntos) {
+      for (const p of defoAllPts()) {
         if (!defoPass(p)) continue;
         pts.push(p);
         shown[p.zona] = (shown[p.zona] || 0) + 1;
@@ -1410,35 +1506,47 @@
     groups.deforestacion.clearLayers();
     defoDots = [];
     defoMode = defoModeFor(map.getZoom());
+    const today = defoToday();
+    const edge = defoEdge();
     if (defoMode === 'zona') {
       // Primero las zonas grandes, para que las pequeñas queden encima y se puedan tocar.
       const zonas = Object.keys(defoShownZones).map((id) => zonaById[id]).filter(Boolean)
         .sort((a, b) => defoShownZones[b.id] - defoShownZones[a.id]);
       for (const z of zonas) {
         const nPix = defoShownZones[z.id];
-        const recent = defoRecent(z.ultima);
+        // El color de la zona es el de su alerta más reciente entre las que se muestran.
+        const newest = M.latestDay(defoShownByZone[z.id]) || z.ultima;
         defoDots.push(addPointAlert(groups.deforestacion, [z.lat, z.lon], {
-          radius: defoZoneRadius(nPix), color: z.fuego ? PRIOR_FIRE_COLOR : DEFO_EDGE, weight: z.fuego ? 2.5 : 1.5,
-          fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
+          radius: defoZoneRadius(nPix), color: z.fuego ? PRIOR_FIRE_COLOR : edge, weight: z.fuego ? 2.5 : 1.5,
+          fillColor: defoAgeColor(newest, today), fillOpacity: 0.9,
         }, () => zonaPopup(z, nPix, defoArea(defoShownByZone[z.id])), 'square'));
       }
       // Píxeles sin zona conocida (no debería pasar): se dibujan solos para no perderlos.
-      for (const p of defoShownPts) if (!zonaById[p.zona]) defoDots.push(drawDefoPixel(p, defoDotStyle(map.getZoom())));
+      for (const p of defoShownPts) if (!zonaById[p.zona]) defoDots.push(drawDefoPixel(p, defoDotStyle(map.getZoom()), today, edge));
       return;
     }
     const dotStyle = defoDotStyle(map.getZoom());
-    for (const p of defoShownPts) defoDots.push(drawDefoPixel(p, dotStyle));
+    // Primero los más viejos, para que los recientes queden encima.
+    const order = defoShownPts.slice().sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+    for (const p of order) defoDots.push(drawDefoPixel(p, dotStyle, today, edge));
   }
-  function drawDefoPixel(p, dotStyle) {
-    const recent = defoRecent(p.fecha);
+  // Al cambiar el mapa de fondo cambia el borde de los cuadros (blanco o gris oscuro).
+  function restyleDefoEdges() {
+    try {
+      const edge = defoEdge();
+      for (const d of defoDots) if (d.options.color !== PRIOR_FIRE_COLOR) d.setStyle({ color: edge });
+    } catch (err) { /* todavía no hay cuadros */ }
+  }
+  function drawDefoPixel(p, dotStyle, today, edge) {
     return addPointAlert(groups.deforestacion, [p.lat, p.lon], {
-      radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : DEFO_EDGE,
+      radius: dotStyle.radius, color: hasPriorFire(p) ? PRIOR_FIRE_COLOR : (edge || defoEdge()),
       weight: hasPriorFire(p) ? dotStyle.weight + 1 : dotStyle.weight,
-      fillColor: recent ? DEFO_RECENT_COLOR : DEFO_COLOR, fillOpacity: 0.9,
+      fillColor: defoAgeColor(p.fecha, today), fillOpacity: 0.9,
     }, () => {
       const z = zonaById[p.zona];
       return `${prioFlag(p.area)}<h4>🌳 Alerta de deforestación</h4>
-        <p>Fecha de detección: <b>${esc(fmtDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
+        <p>Fecha de detección: <b>${esc(defoDay(p.fecha))}</b> · conf. ${esc(CONF_ES[p.conf] || p.conf || 's/d')}</p>
+        <p><span class="swatch sq" style="background:${defoAgeColor(p.fecha)}"></span>Antigüedad: ${esc(defoAgeText(p.fecha))}</p>
         <p>${esc(p.fuente)}</p>
         ${SUP.textoPixel(p, defoPixelM()) ? `<p>Superficie del píxel: ${esc(SUP.textoPixel(p, defoPixelM()))}</p>` : ''}
         ${hasPriorFire(p) ? `<p>🔥 Foco de calor previo a ${esc(String(p.fuego))} m de este píxel${z && z.fuego ? ` (${esc(z.fuego.sensores.join(', '))}, ${esc(fmtDay(z.fuego.primera))}${z.fuego.ultima !== z.fuego.primera ? ' a ' + esc(fmtDay(z.fuego.ultima)) : ''} en la zona)` : ''}: probable perturbación por fuego.</p>` : ''}
@@ -1465,7 +1573,7 @@
         ? `Global Forest Watch desactivado: ${st.detalle}.` : 'Sin datos de deforestación.';
       return;
     }
-    let zonas = de.zonas.filter((z) => shown[z.id]);
+    let zonas = de.zonas.concat(oldDefo().zonas).filter((z) => shown[z.id]);
     const prio = (z) => (areaById[z.area] ? areaById[z.area].prioridad : 99);
     const last = (z) => Date.parse((z.ultima || '1970-01-01') + 'T00:00:00Z');
     if (prefs.defoSort === 'nivel') zonas.sort((a, b) => prio(a) - prio(b) || last(b) - last(a));
@@ -1474,8 +1582,9 @@
     const cf = de.cruce_fuego;
     const nFire = zonas.filter((z) => z.fuego).length;
     const totalHa = haShort(defoArea(defoShownPts));
+    const oldN = oldDefo().puntos.length;
     summary.textContent = `${cnt(zonas.length, 'zona', 'zonas')}, ${cnt(nPoints, 'píxel', 'píxeles')}${totalHa ? ` (${totalHa})` : ''} con los filtros actuales` +
-      ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')})${de.truncado ? ' · lista recortada' : ''}.` +
+      ` (de ${de.puntos.length} en ${cnt(de.dias, 'día', 'días')}${oldN ? ` y ${oldN} anteriores del área prioritaria` : ''})${de.truncado ? ' · lista recortada' : ''}.` +
       (cf && cf.activo ? ` ${cnt(nFire, 'zona', 'zonas')} con focos de calor previos cerca` +
         (cf.historial_desde ? ` (focos guardados desde el ${fmtDay(cf.historial_desde)})` : '') + '.' : '');
     if (!zonas.length) { list.innerHTML = '<li class="empty">No hay alertas con los filtros actuales.</li>'; return; }
@@ -1487,7 +1596,8 @@
       li.className = cardClass(z.area);
       const zArea = defoArea(defoShownByZone[z.id]);
       li.innerHTML = `${prioFlag(z.area)}<h3>${levelBadge(z.area)} ${cnt(shown[z.id], 'píxel', 'píxeles')}${shown[z.id] !== z.n ? ` <small class="muted">de ${z.n}</small>` : ''}${esc(haSuffix(zArea))}</h3>
-        <p>Detección: ${esc(fmtDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(fmtDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
+        <p>Detección: ${esc(defoDay(z.primera))}${z.ultima !== z.primera ? ' a ' + esc(defoDay(z.ultima)) : ''} · conf. ${esc(confList(z.conf))}</p>
+        <p><span class="swatch sq" style="background:${defoAgeColor(z.ultima)}"></span>${esc(defoAgeText(z.ultima))}</p>
         <p>${esc(z.asp || areaName(z.area))}</p>
         ${z.fuego ? `<p>${esc(priorFireText(z.fuego, z.n))}</p>` : ''}
         <p class="muted">CRTM05 ${esc(crtm(z.crtm05))} · ${esc((z.fuentes || []).join(', '))}</p>
@@ -2298,7 +2408,7 @@
         key, kind: 'defo', lat: z.lat, lon: z.lon, when: z.ultima, productos: [],
         titulo: `Deforestación: ${cnt(z.n, 'píxel', 'píxeles')}${haSuffix(defoArea(zoneAllPts(z.id)))}`,
         lugar: z.asp || areaName(z.area),
-        detalle: `Detección: ${fmtDay(z.primera)}${z.ultima !== z.primera ? ' a ' + fmtDay(z.ultima) : ''} · conf. ${confList(z.conf)}`,
+        detalle: `Detección: ${defoDay(z.primera)}${z.ultima !== z.primera ? ' a ' + defoDay(z.ultima) : ''} · conf. ${confList(z.conf)}`,
         crtm: z.crtm05 ? crtm(z.crtm05) : '',
       };
     }
@@ -2842,10 +2952,42 @@
       const periodo = prefs.defoPeriod
         ? `<b>Periodo: ${prefs.defoPeriod} días${ref ? ` (${esc(fmtDay(M.periodStart(ref, prefs.defoPeriod)))} al ${esc(fmtDay(ref))})` : ''}</b>`
         : '';
+      // Antigüedad contada desde hoy, con las fechas de corte de cada tramo.
+      const today = defoToday();
+      const [m1, m6, m12] = M.ageBounds(today);
+      const span = [
+        `desde el ${fmtDayY(m1)}`,
+        `${fmtDayY(m6)} a ${fmtDayY(M.dayBefore(m1))}`,
+        `${fmtDayY(m12)} a ${fmtDayY(M.dayBefore(m6))}`,
+        `antes del ${fmtDayY(m12)}`,
+      ];
+      // Nombre y fechas en un solo bloque, para que en el teléfono no se partan en dos columnas.
+      const ages = DEFO_AGE.map((a, i) => `<div><span class="swatch sq" style="background:${a.color}"></span><span>${esc(a.label)}<br><small class="muted">${esc(span[i])}</small></span></div>`).join('');
+      const meta = oldDefoMeta();
+      let oldNote = '';
+      if (meta) {
+        const recentDays = (de && de.dias) || 45;
+        if (!oldDefoWanted()) {
+          oldNote = `Para ver alertas de más de ${recentDays} días (área prioritaria), elija un periodo más largo en Menú &gt; Mapa.`;
+        } else if (oldDefoState === 'cargando') {
+          oldNote = 'Cargando las alertas antiguas del área prioritaria…';
+        } else if (oldDefoState === 'error') {
+          oldNote = 'No se pudieron cargar las alertas antiguas del área prioritaria: se muestran solo las de los últimos ' + recentDays + ' días.';
+        } else if (OLD_DEFO) {
+          const om = OLD_DEFO.meta;
+          oldNote = `Más de ${recentDays} días: solo el área prioritaria, desde el ${esc(fmtDayY(om.desde))}`
+            + (om.generado ? ` (consultadas a GFW el ${esc(fmtDayY(String(om.generado).slice(0, 10)))})` : '') + '.'
+            + (om.estado === 'parcial' ? ' Algunos tramos no se pudieron consultar.' : '')
+            + (om.estado === 'error' ? ' La consulta a GFW falló.' : '')
+            + (om.aviso ? ' La última consulta falló: se muestran las anteriores.' : '');
+        }
+      }
       return periodo
-        + `<div><span class="swatch sq" style="background:${DEFO_RECENT_COLOR}"></span>${ref ? `${DEFO_RECENT_DAYS} días hasta la alerta más reciente (${esc(fmtDay(ref))})` : `últimos ${DEFO_RECENT_DAYS} días`}</div>`
-        + `<div><span class="swatch sq" style="background:${DEFO_COLOR}"></span>anteriores</div>`
+        + '<div class="hint">Color según la antigüedad de la alerta, contada desde hoy:</div>'
+        + ages
         + (cruce ? `<div><span class="swatch sq" style="background:${DEFO_COLOR};border:2px solid ${PRIOR_FIRE_COLOR}"></span>con foco de calor previo cerca</div>` : '')
+        + (oldNote ? `<div class="hint">${oldNote}</div>` : '')
+        + '<div class="hint">Zona (al alejar): color de su alerta más reciente.</div>'
         + `<div class="hint">Cuadro: al alejar, uno por zona (más grande, más píxeles); desde el zoom ${M.DEFO_ZONE_ZOOM}, uno por píxel. El periodo se cambia en Menú &gt; Mapa.</div>`;
     }
     if (key === 'falsas_alarmas') return '<div class="hint">Verificadas como falsa alarma</div>';
@@ -3820,9 +3962,20 @@
     $('#f-fire-conf').value = fireConfMin();
     $('#f-fire-frp').value = prefs.fireFrp || 0;
     const defoDays = live && live.deforestacion.dias ? live.deforestacion.dias : 45;
+    const antigua = live && live.deforestacion.antigua;
     const defoOpts = [[7, 'últimos 7 días'], [15, 'últimos 15 días'], [30, 'últimos 30 días'], [45, 'últimos 45 días'],
       [90, 'últimos 90 días']].filter(([d]) => d < defoDays);
-    defoOpts.push(['', `todo (${defoDays} días)`]);
+    if (antigua && antigua.dias > defoDays) {
+      // Más allá de la ventana de alertas.json solo hay alertas del área prioritaria.
+      const prioOnly = ' (más de ' + defoDays + ' días: solo área prioritaria)';
+      if (!defoOpts.some(([x]) => x === defoDays)) defoOpts.push([defoDays, `últimos ${defoDays} días`]);
+      for (const [d, label] of [[90, 'últimos 90 días'], [182, 'últimos 6 meses'], [365, 'último año'], [730, 'últimos 2 años']]) {
+        if (d > defoDays && d < antigua.dias && !defoOpts.some(([x]) => x === d)) defoOpts.push([d, label + prioOnly]);
+      }
+      defoOpts.push(['', `todo (${defoDays} días; ${Math.round(antigua.dias / 365 * 10) / 10} años en el área prioritaria)`.replace('.', ',')]);
+    } else {
+      defoOpts.push(['', `todo (${defoDays} días)`]);
+    }
     fillSelect($('#f-defo-period'), defoOpts, prefs.defoPeriod || '');
     prefs.defoPeriod = Number($('#f-defo-period').value) || null;
     const defoHint = $('#f-defo-hint');
@@ -4469,6 +4622,11 @@
     for (const a of DATA.areas) areaById[a.id] = a;
     for (const f of DATA.incendios.focos) focoById[f.id] = f;
     for (const z of DATA.deforestacion.zonas) zonaById[z.id] = z;
+    // Datos nuevos: si falló, se vuelve a intentar; si se descargó hace más de 12 h, se renueva
+    // (el archivo se rehace cada semana y se junta con la ventana de alertas.json).
+    if (oldDefoState === 'error') oldDefoState = 'no';
+    if (oldDefoState === 'ok' && OLD_DEFO && Date.now() - OLD_DEFO.leido > 12 * 3600000) oldDefoState = 'no';
+    if (OLD_DEFO) indexOldZones();
   }
   function renderData() {
     renderHeader();
