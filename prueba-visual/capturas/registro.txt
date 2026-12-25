@@ -1,4 +1,0 @@
-cuadros interactivos a zoom 15: 0
-ventana: 
-leyenda: 
-periodos: últimos 7 días | últimos 15 días | últimos 30 días | últimos 45 días | últimos 90 días (más de 45 días: solo área prioritaria) | últimos 6 meses (más de 45 días: solo área prioritaria) | último año (más de 45 días: solo área prioritaria) | todo (45 días; 2 años en el área prioritaria)
