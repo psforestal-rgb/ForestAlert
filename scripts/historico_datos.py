@@ -72,9 +72,13 @@ FIRMS_SENSORS = {
     "VIIRS_NOAA21": ("VIIRS_NOAA21_SP", "VIIRS_NOAA21_NRT"),
     "MODIS": ("MODIS_SP", "MODIS_NRT"),
 }
+# serie -> (dirección, parámetros extra). «reanalisis_era5_land» pide el modelo de forma explícita:
+# sin «models», el archivo de Open-Meteo puede devolver la misma mezcla de modelos que el archivo
+# de pronósticos (en la descarga de dic-2026 las dos primeras series salieron idénticas).
 OM_SERIES = {
-    "pronostico_archivado": "https://historical-forecast-api.open-meteo.com/v1/forecast",
-    "reanalisis_era5": "https://archive-api.open-meteo.com/v1/archive",
+    "pronostico_archivado": ("https://historical-forecast-api.open-meteo.com/v1/forecast", {}),
+    "reanalisis_era5": ("https://archive-api.open-meteo.com/v1/archive", {}),
+    "reanalisis_era5_land": ("https://archive-api.open-meteo.com/v1/archive", {"models": "era5_land"}),
 }
 OM_HOURLY = ("temperature_2m", "relative_humidity_2m", "wind_speed_10m", "precipitation")
 OM_BATCH = 10            # puntos por consulta
@@ -254,11 +258,11 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
     with (out / "ffwi_diario.csv").open("w", newline="", encoding="utf-8") as f:
         wr = csv.DictWriter(f, fieldnames=fields)
         wr.writeheader()
-        for serie, url in OM_SERIES.items():
+        for serie, (url, extra) in OM_SERIES.items():
             n_filas, errores = 0, []
             start_utc = desde - timedelta(days=1)
             end_utc = hasta + timedelta(days=1)
-            if serie == "reanalisis_era5":
+            if serie.startswith("reanalisis"):
                 # ERA5 se publica con ~5 días de atraso
                 end_utc = min(end_utc, datetime.now(timezone.utc).date() - timedelta(days=6))
             if end_utc < start_utc:
@@ -278,6 +282,7 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
                         "hourly": ",".join(OM_HOURLY),
                         "start_date": t0.isoformat(), "end_date": t1.isoformat(),
                         "timezone": "UTC", "temperature_unit": "fahrenheit", "wind_speed_unit": "mph",
+                        **extra,
                     }
                     try:
                         r = get(session, url, params)
