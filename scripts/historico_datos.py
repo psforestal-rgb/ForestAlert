@@ -266,6 +266,9 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
                 continue
             for b in range(0, len(points), OM_BATCH):
                 chunk = points[b:b + OM_BATCH]
+                # horas acumuladas por punto y día local a través de todos los tramos de fechas: un día
+                # local queda repartido entre dos tramos UTC y debe calcularse con todas sus horas.
+                acum: list[dict[date, dict[str, Any]]] = [dict() for _ in chunk]
                 t0 = start_utc
                 while t0 <= end_utc:
                     t1 = min(end_utc, t0 + timedelta(days=OM_MAX_DAYS - 1))
@@ -290,11 +293,10 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
                         errores.append(msg)
                         t0 = t1 + timedelta(days=1)
                         continue
-                    for p, item in zip(chunk, items):
+                    for por_dia, item in zip(acum, items):
                         h = item.get("hourly") or {}
                         times = h.get("time") or []
                         cols = [h.get(k) or [None] * len(times) for k in OM_HOURLY]
-                        por_dia: dict[date, dict[str, Any]] = {}
                         for k, t in enumerate(times):
                             when = datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
                             dl = when.astimezone(TZ)
@@ -313,20 +315,21 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
                             v = fosberg_ffwi(float(tf), float(rh), float(wm))
                             if e["max"] is None or v > e["max"][0]:
                                 e["max"] = (v, dl.hour, (float(tf) - 32) * 5 / 9, float(rh), float(wm) * 1.609344)
-                        for d, e in sorted(por_dia.items()):
-                            if e["max"] is None:
-                                continue
-                            v, hh, tc, rh, wk = e["max"]
-                            wr.writerow({
-                                "serie": serie, "lat": f"{p.lat:.4f}", "lon": f"{p.lon:.4f}", "fecha": d.isoformat(),
-                                "ffwi_max": round(v, 2), "hora_max_local": hh, "temp_c": round(tc, 2),
-                                "hr": round(rh, 1), "viento_kmh": round(wk, 2),
-                                "lluvia_mm": round(e["lluvia"], 2) if e["lluvia_ok"] else "",
-                                "horas": e["horas"],
-                            })
-                            n_filas += 1
                     time.sleep(OM_PAUSE_S)
                     t0 = t1 + timedelta(days=1)
+                for p, por_dia in zip(chunk, acum):
+                    for d, e in sorted(por_dia.items()):
+                        if e["max"] is None:
+                            continue
+                        v, hh, tc, rh, wk = e["max"]
+                        wr.writerow({
+                            "serie": serie, "lat": f"{p.lat:.4f}", "lon": f"{p.lon:.4f}", "fecha": d.isoformat(),
+                            "ffwi_max": round(v, 2), "hora_max_local": hh, "temp_c": round(tc, 2),
+                            "hr": round(rh, 1), "viento_kmh": round(wk, 2),
+                            "lluvia_mm": round(e["lluvia"], 2) if e["lluvia_ok"] else "",
+                            "horas": e["horas"],
+                        })
+                        n_filas += 1
             res[serie] = {"filas": n_filas, "errores": errores}
     return res
 
