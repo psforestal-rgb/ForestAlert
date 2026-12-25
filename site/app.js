@@ -2961,7 +2961,8 @@
         `${fmtDayY(m12)} a ${fmtDayY(M.dayBefore(m6))}`,
         `antes del ${fmtDayY(m12)}`,
       ];
-      const ages = DEFO_AGE.map((a, i) => `<div><span class="swatch sq" style="background:${a.color}"></span>${esc(a.label)} <small class="muted">(${esc(span[i])})</small></div>`).join('');
+      // Nombre y fechas en un solo bloque, para que en el teléfono no se partan en dos columnas.
+      const ages = DEFO_AGE.map((a, i) => `<div><span class="swatch sq" style="background:${a.color}"></span><span>${esc(a.label)}<br><small class="muted">${esc(span[i])}</small></span></div>`).join('');
       const meta = oldDefoMeta();
       let oldNote = '';
       if (meta) {
