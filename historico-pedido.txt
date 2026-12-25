@@ -1,6 +1,6 @@
 # Pedido del flujo «Datos históricos» (.github/workflows/historico-datos.yml), solo en esta rama.
 # Al cambiar este archivo se descargan los datos del periodo en datos/<desde>_<hasta>/.
 # partes: firms, ffwi, gfw, historial (separadas por comas, sin espacios).
-desde: 2026-12-02
-hasta: 2026-12-21
-partes: ffwi,gfw,historial
+desde: 2026-01-01
+hasta: 2026-12-24
+partes: gfw
