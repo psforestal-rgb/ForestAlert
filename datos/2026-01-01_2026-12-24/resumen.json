@@ -1,0 +1,37 @@
+{
+ "desde": "2026-01-01",
+ "hasta": "2026-12-24",
+ "generado": "2026-12-25T12:57:36+00:00",
+ "area": {
+  "id": "cr-prioritaria",
+  "nombre": "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km",
+  "bbox": [
+   -83.962349,
+   9.512686,
+   -83.409431,
+   9.816619
+  ]
+ },
+ "gfw": {
+  "pixeles": 4424,
+  "errores": [],
+  "cobertura": {
+   "gfw_integrated_alerts": {
+    "filas": 6600,
+    "desde": "2026-01-05",
+    "hasta": "2026-12-22",
+    "errores": 0,
+    "pixeles_area_confianza": 3550,
+    "confianza_minima": "high"
+   },
+   "umd_glad_dist_alerts": {
+    "filas": 997,
+    "desde": "2026-01-14",
+    "hasta": "2026-12-13",
+    "errores": 0,
+    "pixeles_area_confianza": 874,
+    "confianza_minima": "high"
+   }
+  }
+ }
+}
