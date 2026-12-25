@@ -1,0 +1,140 @@
+{
+ "desde": "2026-01-01",
+ "hasta": "2026-12-24",
+ "generado": "2026-12-25T13:21:14+00:00",
+ "area": {
+  "id": "cr-prioritaria",
+  "nombre": "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km",
+  "bbox": [
+   -83.962349,
+   9.512686,
+   -83.409431,
+   9.816619
+  ]
+ },
+ "ffwi": {
+  "puntos": 53,
+  "diagnostico": {
+   "pronostico_archivado": {
+    "claves": [
+     "elevation",
+     "generationtime_ms",
+     "hourly",
+     "hourly_units",
+     "latitude",
+     "longitude",
+     "timezone",
+     "timezone_abbreviation",
+     "utc_offset_seconds"
+    ],
+    "modelo_o_rejilla": {
+     "latitude": 9.525483,
+     "longitude": -83.81201,
+     "elevation": 2030.0,
+     "generationtime_ms": 0.4515647888183594
+    },
+    "nulos": {
+     "temperature_2m": 0,
+     "relative_humidity_2m": 0,
+     "wind_speed_10m": 0,
+     "precipitation": 0
+    },
+    "horas": 2208
+   },
+   "reanalisis_era5": {
+    "claves": [
+     "elevation",
+     "generationtime_ms",
+     "hourly",
+     "hourly_units",
+     "latitude",
+     "longitude",
+     "timezone",
+     "timezone_abbreviation",
+     "utc_offset_seconds"
+    ],
+    "modelo_o_rejilla": {
+     "latitude": 9.525483,
+     "longitude": -83.81201,
+     "elevation": 2030.0,
+     "generationtime_ms": 0.5879402160644531
+    },
+    "nulos": {
+     "temperature_2m": 0,
+     "relative_humidity_2m": 0,
+     "wind_speed_10m": 0,
+     "precipitation": 0
+    },
+    "horas": 2208
+   },
+   "reanalisis_era5_land": {
+    "claves": [
+     "elevation",
+     "generationtime_ms",
+     "hourly",
+     "hourly_units",
+     "latitude",
+     "longitude",
+     "timezone",
+     "timezone_abbreviation",
+     "utc_offset_seconds"
+    ],
+    "modelo_o_rejilla": {
+     "latitude": 9.5,
+     "longitude": -83.799995,
+     "elevation": 2030.0,
+     "generationtime_ms": 0.26607513427734375
+    },
+    "nulos": {
+     "temperature_2m": 0,
+     "relative_humidity_2m": 0,
+     "wind_speed_10m": 2208,
+     "precipitation": 2208
+    },
+    "horas": 2208
+   },
+   "reanalisis_era5_puro": {
+    "claves": [
+     "elevation",
+     "generationtime_ms",
+     "hourly",
+     "hourly_units",
+     "latitude",
+     "longitude",
+     "timezone",
+     "timezone_abbreviation",
+     "utc_offset_seconds"
+    ],
+    "modelo_o_rejilla": {
+     "latitude": 9.5,
+     "longitude": -83.75,
+     "elevation": 2030.0,
+     "generationtime_ms": 1.2710094451904297
+    },
+    "nulos": {
+     "temperature_2m": 0,
+     "relative_humidity_2m": 0,
+     "wind_speed_10m": 0,
+     "precipitation": 0
+    },
+    "horas": 2208
+   }
+  },
+  "pronostico_archivado": {
+   "filas": 18974,
+   "errores": []
+  },
+  "reanalisis_era5": {
+   "filas": 18709,
+   "errores": []
+  },
+  "reanalisis_era5_land": {
+   "filas": 0,
+   "errores": []
+  },
+  "reanalisis_era5_puro": {
+   "filas": 18709,
+   "errores": []
+  }
+ }
+}
