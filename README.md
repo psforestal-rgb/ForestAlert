@@ -151,10 +151,22 @@ Cada ejecución del workflow publica una página en GitHub Pages
   Quien ya usaba la app en el teléfono ve también los 7 días la primera vez, porque antes no se guardaba si el
   periodo «todo» era una elección.
 - **Filtros**: periodo, confianza mínima y FRP mínimo de los incendios; periodo de la
-  deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA). Los periodos de deforestación («últimos 7 días») y
-  el color de las alertas recientes se cuentan **hasta la alerta más reciente** de los datos, no hasta hoy: GFW
-  publica con días o semanas de atraso (el 12-12-2026 la más reciente era del 03-12), y contados desde hoy los
-  7 días dejaban el mapa sin deforestación. La fecha de referencia sale bajo el selector y en la leyenda.
+  deforestación; niveles (PRIORITARIA / INTERMEDIA / BAJA). Los periodos de deforestación («últimos 7 días») se
+  cuentan **hasta la alerta más reciente** de los datos, no hasta hoy: GFW publica con días o semanas de atraso
+  (el 12-12-2026 la más reciente era del 03-12), y contados desde hoy los 7 días dejaban el mapa sin
+  deforestación. La fecha de referencia sale bajo el selector y en la leyenda.
+- **Color de la deforestación por antigüedad** de la alerta, contada desde hoy (fecha de Costa Rica) en meses
+  de calendario: un mes o menos `#9a0068`, de uno a seis meses `#d93d97`, de seis meses a un año `#ec9acc` y
+  más de un año `#f9e1f0`. Es un solo tono que se aclara con la edad, para que el orden se lea por la claridad
+  también con daltonismo; el borde es blanco sobre las imágenes satelitales y gris oscuro sobre los mapas
+  claros. Una zona (al alejar) lleva el color de su alerta más reciente. alertas.json trae solo los
+  `lookback_days` días de GFW (45); las alertas más viejas del **área prioritaria** (730 días por omisión) van
+  en `data/deforestacion-antigua.json`, que se consulta a GFW una vez por semana (`deforestacion_antigua` en
+  config.yaml, `forestalert/defo_antigua.py`) y que la página descarga solo si se elige un periodo más largo
+  (90 días, 6 meses, 1 año o «todo»). Fuera del área prioritaria se ven solo los 45 días. Solo están las
+  alertas que GFW conserva: la colección de GLAD-L empieza el 1-1-2021, RADD en Centroamérica en enero de 2020,
+  las de baja confianza que no se confirman se borran y DIST-ALERT guarda solo la fecha de la perturbación más
+  reciente de cada píxel.
 - **Listas agrupadas** por tipo (pestañas *Incendios* y *Deforestación*): cada foco o zona con
   su nivel, fecha, punto central en CRTM05, ASP en la que está o la más cercana (los mismos
   textos que los mensajes), enlace a Google Maps y botón "Ver en el mapa".

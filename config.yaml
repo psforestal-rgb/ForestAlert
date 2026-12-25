@@ -41,6 +41,16 @@ ajustes_file: "ajustes.yaml"
 site_static: "site"        # archivos estáticos de la página
 site_view: [-86.0, 8.0, -82.5, 11.25]   # vista inicial del mapa [oeste, sur, este, norte] (sin Isla del Coco)
 history_days: 90           # días que se conservan para consultar fechas pasadas en el mapa (state/historial/)
+
+# Alertas de deforestación antiguas del área PRIORITARIA, para colorear el mapa por antigüedad
+# (un mes o menos, uno a seis meses, seis meses a un año, más de un año). Van en un archivo aparte,
+# data/deforestacion-antigua.json, que la página descarga solo si se elige un periodo más largo
+# que la ventana de GFW (sources.gfw.lookback_days). Se consulta a GFW una vez cada
+# refrescar_dias días y se guarda en state/ (ver forestalert/defo_antigua.py).
+deforestacion_antigua:
+  enabled: true
+  dias: 730            # cuántos días atrás (60-2190; GLAD-L en GFW tiene datos desde el 1-1-2021)
+  refrescar_dias: 7    # cada cuántos días se vuelve a consultar
 # Repositorio PRIVADO de GitHub donde la página guarda las verificaciones de alertas del área
 # prioritaria (README, «Verificación de alertas»). Vacío = «<este repositorio>-verificaciones».
 verificaciones_repositorio: ""

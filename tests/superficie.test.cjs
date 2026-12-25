@@ -118,6 +118,7 @@ test('ficha de una zona: superficie de los píxeles mostrados y nota', () => {
     cnt: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`,
     prioFlag: () => '', levelBadge: () => '', areaName: () => 'Área', zoneLine: () => 'Área', fmtDay: (d) => d, confList: () => 'alta',
     priorFireText: () => '', crtm: () => 'E 1 · N 2', gmaps: () => '#', vrSlot: () => '', navButtons: () => '',
+    defoDay: (d) => d, defoAgeColor: () => '#9a0068', defoAgeText: () => 'un mes o menos',
   };
   vm.createContext(ctx);
   vm.runInContext(src.slice(a, b) + '\nthis.zonaPopup = zonaPopup; this.defoArea = defoArea; this.haSuffix = haSuffix;', ctx);
