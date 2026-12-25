@@ -79,6 +79,7 @@ OM_SERIES = {
     "pronostico_archivado": ("https://historical-forecast-api.open-meteo.com/v1/forecast", {}),
     "reanalisis_era5": ("https://archive-api.open-meteo.com/v1/archive", {}),
     "reanalisis_era5_land": ("https://archive-api.open-meteo.com/v1/archive", {"models": "era5_land"}),
+    "reanalisis_era5_puro": ("https://archive-api.open-meteo.com/v1/archive", {"models": "era5"}),
 }
 OM_HOURLY = ("temperature_2m", "relative_humidity_2m", "wind_speed_10m", "precipitation")
 OM_BATCH = 10            # puntos por consulta
@@ -253,6 +254,8 @@ def firms_sin_clave(session: requests.Session, bbox: tuple[float, float, float, 
 def ffwi_download(session: requests.Session, points: list[Any], desde: date, hasta: date, out: Path) -> dict[str, Any]:
     """FFWI diario por punto y serie. Pide un día UTC de más a cada lado para cubrir los días locales."""
     res: dict[str, Any] = {}
+    diag: dict[str, Any] = {}
+    res["diagnostico"] = diag
     fields = ["serie", "lat", "lon", "fecha", "ffwi_max", "hora_max_local", "temp_c", "hr", "viento_kmh",
               "lluvia_mm", "horas"]
     with (out / "ffwi_diario.csv").open("w", newline="", encoding="utf-8") as f:
@@ -298,6 +301,15 @@ def ffwi_download(session: requests.Session, points: list[Any], desde: date, has
                         errores.append(msg)
                         t0 = t1 + timedelta(days=1)
                         continue
+                    if b == 0 and t0 == start_utc:
+                        h0 = items[0].get("hourly") or {}
+                        diag.setdefault(serie, {
+                            "claves": sorted((items[0] or {}).keys()),
+                            "modelo_o_rejilla": {k: items[0].get(k) for k in ("latitude", "longitude", "elevation",
+                                                                                "generationtime_ms") if k in items[0]},
+                            "nulos": {k: sum(1 for v in (h0.get(k) or []) if v is None) for k in OM_HOURLY},
+                            "horas": len(h0.get("time") or []),
+                        })
                     for por_dia, item in zip(acum, items):
                         h = item.get("hourly") or {}
                         times = h.get("time") or []
