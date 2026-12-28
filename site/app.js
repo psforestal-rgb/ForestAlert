@@ -34,7 +34,7 @@
   // Versión más nueva de data/alertas.json que esta página sabe leer (dashboard.DATA_VERSION).
   const DATA_VERSION_MAX = 2;
   // Mismo nombre que CACHE en sw.js: la página guarda ahí los datos de la primera visita.
-  const SHELL_CACHE = 'forestalert-shell-v23'; // igual que CACHE en sw.js
+  const SHELL_CACHE = 'forestalert-shell-v24'; // igual que CACHE en sw.js
   const PAGE_START = Date.now();
   // Que el mapa abierto se ponga al día solo, en versión y en datos (site/actualizacion.js).
   const UPD = window.ForestAlertActualizacion;
@@ -231,7 +231,6 @@
     prioBoxOpen: false, // teléfono: recuadro del área prioritaria desplegado
     vrEstado: 'abiertas', // pestaña Verificar: filtro de estado (ver VR_ESTADO_FILTROS)
     vrTipo: 'todos', // pestaña Verificar: 'todos', 'incendio' o 'deforestacion'
-    locOn: false, // «Mi ubicación» encendida la última vez (se reanuda al abrir si el permiso ya está dado)
   };
   const M = window.ForestAlertMapa; // site/mapa.js
   const SUP = window.ForestAlertSuperficie; // site/superficie.js
@@ -2590,7 +2589,14 @@
       L_.line.setLatLngs([me, [NAV.dest.lat, NAV.dest.lon]]);
       L_.acc.setLatLng(me).setRadius(NAV.fix.acc || 0);
       L_.me.setLatLng(me);
-      for (const l of [L_.line, L_.acc, L_.me]) if (!L_.group.hasLayer(l)) l.addTo(L_.group);
+      if (!L_.group.hasLayer(L_.line)) L_.line.addTo(L_.group);
+      // Con «Mi ubicación» encendida ya hay un punto azul (con su propio GPS, la misma posición):
+      // la navegación no dibuja otro encima. Si no, dibuja el suyo.
+      const ownDot = !(LOC.watch !== null && LOC.marker && map.hasLayer(LOC.marker));
+      for (const l of [L_.acc, L_.me]) {
+        if (ownDot && !L_.group.hasLayer(l)) l.addTo(L_.group);
+        else if (!ownDot && L_.group.hasLayer(l)) L_.group.removeLayer(l);
+      }
     }
   }
   async function keepScreenOn() {
@@ -2639,6 +2645,9 @@
     setText('#nav-place', [dest.lugar, dest.crtm ? `CRTM05 ${dest.crtm}` : ''].filter(Boolean).join(' · '));
     setText('#nav-detail', dest.detalle);
     openNavPanel();
+    // Con «Mi ubicación» encendida y una lectura de hace menos de 10 s, la navegación arranca con
+    // ella en vez de esperar la primera lectura de su propio GPS (que puede tardar).
+    if (LOC.fix && Date.now() - LOC.fix.t < 10000) NAV.fix = Object.assign({}, LOC.fix);
     if (navigator.geolocation) {
       NAV.watch = navigator.geolocation.watchPosition((pos) => {
         NAV.fix = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || null, t: Date.now() };
@@ -4843,8 +4852,8 @@
     btn.classList.toggle('is-follow', mode === 'follow');
     btn.classList.toggle('is-show', mode === 'show');
     const label = mode === 'off' ? 'Mi ubicación'
-      : mode === 'follow' ? 'Mi ubicación (siguiendo): toque para apagarla'
-        : 'Mi ubicación (sin centrar): toque para centrar el mapa';
+      : mode === 'follow' ? 'Mi ubicación (el mapa la sigue): toque para volver a centrar'
+        : 'Mi ubicación: toque para centrar el mapa y seguirla';
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.setAttribute('aria-pressed', String(mode !== 'off'));
@@ -4913,6 +4922,12 @@
     if (!map.hasLayer(LOC.accuracy)) LOC.accuracy.addTo(map);
     if (!map.hasLayer(LOC.marker)) LOC.marker.addTo(map);
     locStyle();
+    // La navegación usa también estas lecturas: las dos vigilan el mismo GPS, y así la flecha y la
+    // distancia no esperan a que su propia vigilancia reciba una posición nueva.
+    if (NAV.dest && (!NAV.fix || NAV.fix.t < fix.t)) {
+      NAV.fix = Object.assign({}, fix);
+      NAV.gpsError = '';
+    }
     if (LOC.marker.isPopupOpen()) LOC.marker.setPopupContent(locPopupHtml());
     const first = LOC.firstFix;
     LOC.firstFix = false;
@@ -4929,7 +4944,7 @@
     } else if (first && LOC.mode === 'follow') {
       const note = UB.accuracyNote(fix.acc);
       toast(`Ubicación en el mapa (${UB.accuracyText(fix.acc)}${note ? ', ' + note : ''}). `
-        + 'Se actualiza mientras la página esté abierta; toque el botón otra vez para apagarla.');
+        + 'Se actualiza mientras la página esté abierta.');
     }
     if (LOC.mode === 'follow') {
       locFollow(ll, LOC.centerNext);
@@ -4942,7 +4957,6 @@
     if (LOC.btn) { LOC.btn.disabled = false; LOC.btn.classList.remove('is-busy'); }
     if (info.stop) {
       locStop();
-      if (prefs.locOn) { prefs.locOn = false; savePrefs(); }
       toast(info.texto);
       return;
     }
@@ -4976,7 +4990,6 @@
       locStyle();
       if (LOC.marker && LOC.marker.isPopupOpen()) LOC.marker.setPopupContent(locPopupHtml());
     }, 10000);
-    if (!prefs.locOn) { prefs.locOn = true; savePrefs(); }
     return true;
   }
   function locStop() {
@@ -4999,23 +5012,18 @@
       renderActive();
     }
   }
+  // El botón solo centra (la ubicación se ve siempre): apagada por un error, vuelve a intentar y
+  // centra; encendida, vuelve a seguir el punto y centra el mapa en él, sin cambiar el acercamiento.
   function onLocateTap() {
-    const next = UB.nextMode(LOC.mode, 'tap');
-    if (next === 'off') {
-      locStop();
-      prefs.locOn = false;
-      savePrefs();
-      toast('Ubicación apagada.');
-      return;
-    }
     if (LOC.mode === 'off') {
       toast('Buscando su ubicación…');
       locStart('follow');
       return;
     }
-    // 'show' → 'follow': vuelve a centrar en la última posición, sin volver a acercar.
-    locSetMode('follow');
-    if (LOC.fix) locFollow(L.latLng(LOC.fix.lat, LOC.fix.lon), false);
+    locSetMode(UB.nextMode(LOC.mode, 'tap'));
+    // Con el mapa lejos (abre en zoom ~9 sobre el área prioritaria) acerca a 13; si ya está cerca,
+    // solo lo mueve, sin cambiar el acercamiento elegido.
+    if (LOC.fix) locFollow(L.latLng(LOC.fix.lat, LOC.fix.lon), map.getZoom() < 13);
     else LOC.centerNext = true;
   }
   // «Cerca de mí» (y quien necesite la posición una vez): enciende la ubicación sin mover el
@@ -5029,19 +5037,28 @@
   }
   // La persona arrastró el mapa: deja de centrarlo (el punto sigue actualizándose).
   map.on('dragstart', () => { if (LOC.mode === 'follow') locSetMode(UB.nextMode('follow', 'drag')); });
-  // Si la última vez quedó encendida y el permiso ya está dado, se vuelve a encender al abrir, sin
-  // mover el mapa (abre en el área prioritaria). Si el permiso no está dado no se pregunta solo.
-  async function locResume() {
-    if (!prefs.locOn || !navigator.permissions || !navigator.permissions.query) return;
-    try {
-      const st = await navigator.permissions.query({ name: 'geolocation' });
-      if (st.state === 'granted' && LOC.mode === 'off') {
-        // Tras una recarga automática, la ubicación vuelve a seguir el punto si lo seguía (sin
-        // volver a acercar: la vista ya se repuso).
-        const follow = RELOAD_SNAP && RELOAD_SNAP.loc === 'follow';
-        if (locStart(follow ? 'follow' : 'show') && follow) LOC.centerNext = false;
-      }
-    } catch (e) { /* navegador sin consulta de permisos: se espera al botón */ }
+  // La ubicación se enciende sola cada vez que se abre el mapa, sin moverlo (abre en el área
+  // prioritaria): la primera vez el navegador pide el permiso. Si el permiso ya se negó no se
+  // intenta (el navegador no volvería a preguntar y solo daría un error al abrir); el botón sí lo
+  // intenta y explica cómo activarlo. Sin https o sin GPS tampoco se intenta ni se avisa al abrir.
+  async function locAutoStart() {
+    if (LOC.mode !== 'off') return;
+    const why = UB.unsupportedText({
+      secure: typeof window.isSecureContext === 'boolean' ? window.isSecureContext : true,
+      hasGeo: !!navigator.geolocation,
+    });
+    if (why) return;
+    if (navigator.permissions && navigator.permissions.query) {
+      try {
+        const st = await navigator.permissions.query({ name: 'geolocation' });
+        if (st.state === 'denied') return;
+      } catch (e) { /* navegador sin consulta de permisos: se intenta igual */ }
+    }
+    if (LOC.mode !== 'off') return;
+    // Tras una recarga automática, la ubicación vuelve a seguir el punto si lo seguía (sin volver
+    // a acercar: la vista ya se repuso).
+    const follow = RELOAD_SNAP && RELOAD_SNAP.loc === 'follow';
+    if (locStart(follow ? 'follow' : 'show')) LOC.centerNext = false;
   }
   // ------------------------------------------------ acceso con código (Ajustes)
   // Caja «Acceso con código» de Ajustes: entrar y salir con el código del intermediario y, con un
@@ -6136,7 +6153,7 @@
     pendingShare = parseShareHash();
     placeChips();
     addLocateControl();
-    locResume();
+    locAutoStart();
     setupNav();
     setupSheet();
     setBase(prefs.base);

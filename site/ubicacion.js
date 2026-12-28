@@ -1,11 +1,12 @@
 /* ForestAlert · ubicación del teléfono en el mapa (funciones sin DOM, se prueban en Node).
  *
- * El botón «Mi ubicación» sigue la posición mientras la página está abierta (watchPosition).
- * Tiene tres modos:
- *   'off'    sin ubicación;
+ * La ubicación se enciende sola al abrir el mapa (la primera vez el navegador pide el permiso) y
+ * sigue la posición mientras la página está abierta (watchPosition). Tiene tres modos:
+ *   'off'    sin ubicación (permiso negado, navegador sin GPS o página sin https);
  *   'follow' muestra el punto y mueve el mapa para mantenerlo a la vista;
- *   'show'   muestra el punto pero no mueve el mapa (la persona lo arrastró para mirar otra cosa).
- * Tocar el botón: off → follow; show → follow (vuelve a centrar); follow → off (apaga).
+ *   'show'   muestra el punto pero no mueve el mapa (al abrir, o tras arrastrar el mapa).
+ * El botón «Mi ubicación» solo centra: off → follow (vuelve a intentar); show → follow;
+ * follow → follow (vuelve a centrar). No la apaga, porque debe verse siempre.
  * Arrastrar el mapa: follow → show. Permiso denegado: cualquier modo → off.
  *
  * Aquí están las transiciones, los textos de error en español, cuándo una posición es vieja y
@@ -39,7 +40,7 @@
   function nextMode(mode, evento) {
     const m = mode === 'follow' || mode === 'show' ? mode : 'off';
     if (evento === 'denied' || evento === 'stop') return 'off';
-    if (evento === 'tap') return m === 'follow' ? 'off' : 'follow';
+    if (evento === 'tap') return 'follow';
     if (evento === 'drag') return m === 'follow' ? 'show' : m;
     return m;
   }
