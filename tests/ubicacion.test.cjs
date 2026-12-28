@@ -7,9 +7,9 @@ const U = require('../site/ubicacion.js');
 
 const root = path.join(__dirname, '..');
 
-test('modos: tocar enciende, vuelve a centrar y apaga; arrastrar deja de seguir', () => {
+test('modos: tocar enciende o vuelve a centrar, nunca apaga; arrastrar deja de seguir', () => {
   assert.equal(U.nextMode('off', 'tap'), 'follow');
-  assert.equal(U.nextMode('follow', 'tap'), 'off');
+  assert.equal(U.nextMode('follow', 'tap'), 'follow');
   assert.equal(U.nextMode('show', 'tap'), 'follow');
   assert.equal(U.nextMode('follow', 'drag'), 'show');
   assert.equal(U.nextMode('show', 'drag'), 'show');
@@ -103,4 +103,14 @@ test('la página carga ubicacion.js antes de app.js y el worker lo guarda', () =
   // Sigue la posición (no una sola lectura) y apaga el seguimiento al apagar el botón.
   assert.ok(app.includes('navigator.geolocation.watchPosition(locOnFix, locOnError, UB.WATCH_OPTIONS)'));
   assert.ok(app.includes('navigator.geolocation.clearWatch(LOC.watch)'));
+});
+
+test('la ubicación se enciende sola al abrir, salvo con el permiso negado, y la navegación no dibuja otro punto', () => {
+  const app = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+  assert.ok(app.includes('    locAutoStart();\n'), 'se llama al iniciar');
+  const fn = app.slice(app.indexOf('async function locAutoStart()'), app.indexOf('async function locAutoStart()') + 1400);
+  assert.ok(fn.includes("st.state === 'denied'"), 'no insiste con el permiso negado');
+  assert.ok(!app.includes('prefs.locOn'), 'ya no depende de haberla dejado encendida');
+  assert.ok(!app.includes("toast('Ubicación apagada.')"), 'el botón no la apaga');
+  assert.ok(app.includes('const ownDot = !(LOC.watch !== null && LOC.marker && map.hasLayer(LOC.marker));'));
 });
