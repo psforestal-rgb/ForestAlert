@@ -1,18 +1,18 @@
 {
  "version": 1,
  "contadores": {
-  "D-2026": 155
+  "D-2026": 161
  },
  "requerimientos": [
   {
    "id": "D-2026-0001",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.6231,
-   "lon": -83.87735,
+   "lat": 9.62874,
+   "lon": -83.87303,
    "primera": "2026-11-08T00:00:00Z",
-   "ultima": "2026-11-17T00:00:00Z",
-   "n": 8,
+   "ultima": "2026-12-14T00:00:00Z",
+   "n": 11,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
@@ -52,15 +52,27 @@
     [
      9.62237,
      -83.88587
+    ],
+    [
+     9.63425,
+     -83.86745
+    ],
+    [
+     9.64855,
+     -83.85845
+    ],
+    [
+     9.64855,
+     -83.85855
     ]
    ],
    "creado": "2026-12-13T06:36:32Z",
    "asp": "Dentro de ASP: Reserva Forestal Los Santos (R03)",
    "crtm05": [
-    513461,
-    1064063
+    513935,
+    1064687
    ],
-   "actualizado": "2026-12-13T06:36:32Z",
+   "actualizado": "2026-12-30T00:10:18Z",
    "pixeles": {
     "10": [
      [
@@ -86,6 +98,18 @@
      [
       96234,
       -838745
+     ],
+     [
+      96342,
+      -838675
+     ],
+     [
+      96485,
+      -838586
+     ],
+     [
+      96485,
+      -838585
      ]
     ],
     "30": [
@@ -99,7 +123,7 @@
      ]
     ]
    },
-   "area_ha": 0.2246
+   "area_ha": 0.261
   },
   {
    "id": "D-2026-0002",
@@ -920,11 +944,11 @@
    "id": "D-2026-0005",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.71783,
-   "lon": -83.45929,
+   "lat": 9.71849,
+   "lon": -83.45964,
    "primera": "2026-10-15T00:00:00Z",
-   "ultima": "2026-11-20T00:00:00Z",
-   "n": 64,
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 66,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
@@ -1189,15 +1213,23 @@
     [
      9.76262,
      -83.47137
+    ],
+    [
+     9.74525,
+     -83.46425
+    ],
+    [
+     9.73415,
+     -83.47765
     ]
    ],
    "creado": "2026-12-13T06:36:32Z",
    "asp": "Fuera de ASP; más cercana: Reserva Forestal Rio Macho (R07) a 1,3 km",
    "crtm05": [
-    559328,
-    1074585
+    559290,
+    1074658
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
+   "actualizado": "2026-12-30T00:10:18Z",
    "pixeles": {
     "30": [
      [
@@ -1431,6 +1463,10 @@
       -834773
      ],
      [
+      97341,
+      -834777
+     ],
+     [
       97353,
       -834610
      ],
@@ -1453,6 +1489,10 @@
      [
       97356,
       -834609
+     ],
+     [
+      97452,
+      -834643
      ],
      [
       97472,
@@ -1460,18 +1500,18 @@
      ]
     ]
    },
-   "area_ha": 1.0316,
+   "area_ha": 1.0559,
    "n_historico": 35
   },
   {
    "id": "D-2026-0006",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.66959,
-   "lon": -83.44746,
+   "lat": 9.66933,
+   "lon": -83.44838,
    "primera": "2026-10-15T00:00:00Z",
    "ultima": "2026-12-14T00:00:00Z",
-   "n": 92,
+   "n": 96,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
@@ -1843,15 +1883,31 @@
     [
      9.69013,
      -83.45312
+    ],
+    [
+     9.65715,
+     -83.47745
+    ],
+    [
+     9.65725,
+     -83.47735
+    ],
+    [
+     9.65725,
+     -83.47755
+    ],
+    [
+     9.68245,
+     -83.44495
     ]
    ],
    "creado": "2026-12-13T06:36:32Z",
    "asp": "Dentro de ASP: Reserva Forestal Rio Macho (R07)",
    "crtm05": [
-    560635,
-    1069251
+    560534,
+    1069222
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
+   "actualizado": "2026-12-30T00:10:18Z",
    "pixeles": {
     "10": [
      [
@@ -1865,6 +1921,18 @@
      [
       96567,
       -834755
+     ],
+     [
+      96571,
+      -834775
+     ],
+     [
+      96572,
+      -834776
+     ],
+     [
+      96572,
+      -834774
      ],
      [
       96595,
@@ -2041,6 +2109,10 @@
      [
       96744,
       -834516
+     ],
+     [
+      96824,
+      -834450
      ]
     ],
     "30": [
@@ -2222,7 +2294,7 @@
      ]
     ]
    },
-   "area_ha": 3.6568,
+   "area_ha": 3.7054,
    "n_historico": 16
   },
   {
@@ -4634,11 +4706,11 @@
    "id": "D-2026-0016",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.70905,
-   "lon": -83.86455,
+   "lat": 9.71052,
+   "lon": -83.86878,
    "primera": "2026-11-20T00:00:00Z",
-   "ultima": "2026-11-20T00:00:00Z",
-   "n": 1,
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 3,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
    ],
@@ -4649,35 +4721,52 @@
     [
      9.70905,
      -83.86455
+    ],
+    [
+     9.71355,
+     -83.87735
+    ],
+    [
+     9.70895,
+     -83.86445
     ]
    ],
    "creado": "2026-12-13T06:36:32Z",
    "asp": "Dentro de ASP: Parque Nacional Tapanti-Macizo de la Muerte (P24)",
    "crtm05": [
-    514862,
-    1073569
+    514398,
+    1073732
    ],
-   "actualizado": "2026-12-13T06:36:32Z",
+   "actualizado": "2026-12-30T00:10:18Z",
    "pixeles": {
     "10": [
      [
+      97089,
+      -838645
+     ],
+     [
       97090,
       -838646
+     ],
+     [
+      97135,
+      -838774
      ]
     ]
    },
-   "area_ha": 0.0121
+   "area_ha": 0.0364
   },
   {
    "id": "D-2026-0017",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.69354,
-   "lon": -83.55004,
+   "lat": 9.69371,
+   "lon": -83.54601,
    "primera": "2026-11-15T00:00:00Z",
    "ultima": "2026-12-10T00:00:00Z",
-   "n": 3,
+   "n": 6,
    "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
    ],
    "conf": [
@@ -4695,6 +4784,18 @@
     [
      9.69363,
      -83.55012
+    ],
+    [
+     9.69375,
+     -83.54195
+    ],
+    [
+     9.69385,
+     -83.54195
+    ],
+    [
+     9.69405,
+     -83.54205
     ]
    ],
    "creado": "2026-12-14T09:14:22Z",
@@ -4713,14 +4814,28 @@
       38774,
       -334200
      ]
+    ],
+    "10": [
+     [
+      96937,
+      -835420
+     ],
+     [
+      96938,
+      -835420
+     ],
+     [
+      96940,
+      -835421
+     ]
     ]
    },
    "crtm05": [
-    549374,
-    1071884
+    549817,
+    1071903
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
-   "area_ha": 0.2276
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.264
   },
   {
    "id": "D-2026-0018",
@@ -4936,11 +5051,11 @@
    "id": "D-2026-0021",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.78789,
-   "lon": -83.75568,
+   "lat": 9.78752,
+   "lon": -83.75499,
    "primera": "2026-11-11T00:00:00Z",
-   "ultima": "2026-11-15T00:00:00Z",
-   "n": 12,
+   "ultima": "2026-11-20T00:00:00Z",
+   "n": 14,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
@@ -4996,6 +5111,14 @@
     [
      9.78813,
      -83.75987
+    ],
+    [
+     9.78315,
+     -83.74145
+    ],
+    [
+     9.78735,
+     -83.76015
     ]
    ],
    "creado": "2026-12-14T09:14:22Z",
@@ -5049,17 +5172,25 @@
     ],
     "10": [
      [
+      97831,
+      -837415
+     ],
+     [
       97868,
       -837599
+     ],
+     [
+      97873,
+      -837602
      ]
     ]
    },
    "crtm05": [
-    526802,
-    1082295
+    526877,
+    1082254
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
-   "area_ha": 0.8464
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.8707
   },
   {
    "id": "D-2026-0022",
@@ -24417,11 +24548,11 @@
    "id": "D-2026-0149",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.62763,
-   "lon": -83.48397,
-   "primera": "2026-12-15T00:00:00Z",
+   "lat": 9.62667,
+   "lon": -83.48584,
+   "primera": "2026-11-20T00:00:00Z",
    "ultima": "2026-12-21T00:00:00Z",
-   "n": 4,
+   "n": 5,
    "fuentes": [
     "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
@@ -24445,12 +24576,20 @@
     [
      9.61637,
      -83.47662
+    ],
+    [
+     9.62285,
+     -83.49335
     ]
    ],
    "creado": "2026-12-26T00:09:59Z",
    "asp": "Dentro de ASP: Reserva Forestal Rio Macho (R07)",
    "pixeles": {
     "10": [
+     [
+      96228,
+      -834934
+     ],
      [
       96313,
       -834866
@@ -24472,11 +24611,11 @@
     ]
    },
    "crtm05": [
-    556635,
-    1064604
+    556430,
+    1064498
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
-   "area_ha": 0.1123
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.1244
   },
   {
    "id": "D-2026-0150",
@@ -24676,12 +24815,13 @@
    "id": "D-2026-0153",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.64837,
-   "lon": -83.76538,
+   "lat": 9.6369,
+   "lon": -83.7714,
    "primera": "2026-11-20T00:00:00Z",
    "ultima": "2026-11-20T00:00:00Z",
-   "n": 1,
+   "n": 7,
    "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
    ],
    "conf": [
@@ -24691,6 +24831,30 @@
     [
      9.64837,
      -83.76538
+    ],
+    [
+     9.63475,
+     -83.77235
+    ],
+    [
+     9.63495,
+     -83.77235
+    ],
+    [
+     9.63495,
+     -83.77245
+    ],
+    [
+     9.63505,
+     -83.77235
+    ],
+    [
+     9.63505,
+     -83.77245
+    ],
+    [
+     9.63515,
+     -83.77245
     ]
    ],
    "creado": "2026-12-28T00:11:03Z",
@@ -24701,25 +24865,52 @@
       38593,
       -335062
      ]
+    ],
+    "10": [
+     [
+      96347,
+      -837724
+     ],
+     [
+      96349,
+      -837725
+     ],
+     [
+      96349,
+      -837724
+     ],
+     [
+      96350,
+      -837725
+     ],
+     [
+      96350,
+      -837724
+     ],
+     [
+      96351,
+      -837725
+     ]
     ]
    },
    "crtm05": [
-    525748,
-    1066864
+    525088,
+    1065595
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
-   "area_ha": 0.0759
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.1487
   },
   {
    "id": "D-2026-0154",
    "tipo": "deforestacion",
    "area": "cr-prioritaria",
-   "lat": 9.72906,
-   "lon": -83.5375,
+   "lat": 9.7321,
+   "lon": -83.53575,
    "primera": "2026-11-20T00:00:00Z",
    "ultima": "2026-11-20T00:00:00Z",
-   "n": 4,
+   "n": 5,
    "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)",
     "DIST-ALERT (UMD, perturbación de vegetación)"
    ],
    "conf": [
@@ -24741,6 +24932,10 @@
     [
      9.72937,
      -83.53787
+    ],
+    [
+     9.74425,
+     -83.52875
     ]
    ],
    "creado": "2026-12-28T00:11:03Z",
@@ -24763,14 +24958,20 @@
       38917,
       -334152
      ]
+    ],
+    "10": [
+     [
+      97442,
+      -835288
+     ]
     ]
    },
    "crtm05": [
-    550745,
-    1075814
+    550937,
+    1076150
    ],
-   "actualizado": "2026-12-28T00:11:03Z",
-   "area_ha": 0.3034
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.3156
   },
   {
    "id": "D-2026-0155",
@@ -24809,13 +25010,273 @@
    ],
    "actualizado": "2026-12-28T00:11:03Z",
    "area_ha": 0.0759
+  },
+  {
+   "id": "D-2026-0156",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.60545,
+   "lon": -83.7339,
+   "primera": "2026-11-20T00:00:00Z",
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 2,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.60095,
+     -83.73425
+    ],
+    [
+     9.60995,
+     -83.73355
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Dentro de ASP: Parque Nacional Tapanti-Macizo de la Muerte (P24)",
+   "pixeles": {
+    "10": [
+     [
+      96009,
+      -837343
+     ],
+     [
+      96099,
+      -837336
+     ]
+    ]
+   },
+   "crtm05": [
+    529207,
+    1062120
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0243
+  },
+  {
+   "id": "D-2026-0157",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.73965,
+   "lon": -83.89775,
+   "primera": "2026-11-20T00:00:00Z",
+   "ultima": "2026-11-20T00:00:00Z",
+   "n": 1,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.73965,
+     -83.89775
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Dentro de ASP: Zona Protectora Rio Navarro-Rio Sombrero (Z10)",
+   "pixeles": {
+    "10": [
+     [
+      97396,
+      -838978
+     ]
+    ]
+   },
+   "crtm05": [
+    511218,
+    1076952
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0121
+  },
+  {
+   "id": "D-2026-0158",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.76205,
+   "lon": -83.89722,
+   "primera": "2026-11-20T00:00:00Z",
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 4,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.76195,
+     -83.89705
+    ],
+    [
+     9.76205,
+     -83.89725
+    ],
+    [
+     9.76215,
+     -83.89725
+    ],
+    [
+     9.76205,
+     -83.89735
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Dentro de ASP: Zona Protectora Rio Navarro-Rio Sombrero (Z10)",
+   "pixeles": {
+    "10": [
+     [
+      97619,
+      -838971
+     ],
+     [
+      97620,
+      -838974
+     ],
+     [
+      97620,
+      -838973
+     ],
+     [
+      97621,
+      -838973
+     ]
+    ]
+   },
+   "crtm05": [
+    511276,
+    1079430
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0485
+  },
+  {
+   "id": "D-2026-0159",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.64955,
+   "lon": -83.50265,
+   "primera": "2026-12-02T00:00:00Z",
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 1,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.64955,
+     -83.50265
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Dentro de ASP: Reserva Forestal Rio Macho (R07)",
+   "pixeles": {
+    "10": [
+     [
+      96495,
+      -835027
+     ]
+    ]
+   },
+   "crtm05": [
+    554582,
+    1067026
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0121
+  },
+  {
+   "id": "D-2026-0160",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.71455,
+   "lon": -83.55615,
+   "primera": "2026-12-02T00:00:00Z",
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 1,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.71455,
+     -83.55615
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Dentro de ASP: Reserva Forestal Rio Macho (R07)",
+   "pixeles": {
+    "10": [
+     [
+      97145,
+      -835562
+     ]
+    ]
+   },
+   "crtm05": [
+    548701,
+    1074206
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0121
+  },
+  {
+   "id": "D-2026-0161",
+   "tipo": "deforestacion",
+   "area": "cr-prioritaria",
+   "lat": 9.74955,
+   "lon": -83.67345,
+   "primera": "2026-12-02T00:00:00Z",
+   "ultima": "2026-12-02T00:00:00Z",
+   "n": 1,
+   "fuentes": [
+    "Alertas integradas GFW (GLAD-L + GLAD-S2 + RADD)"
+   ],
+   "conf": [
+    "high"
+   ],
+   "puntos": [
+    [
+     9.74955,
+     -83.67345
+    ]
+   ],
+   "creado": "2026-12-30T00:10:18Z",
+   "asp": "Fuera de ASP; más cercana: Parque Nacional Tapanti-Macizo de la Muerte (P24) a 802 m",
+   "pixeles": {
+    "10": [
+     [
+      97495,
+      -836735
+     ]
+    ]
+   },
+   "crtm05": [
+    535826,
+    1078063
+   ],
+   "actualizado": "2026-12-30T00:10:18Z",
+   "area_ha": 0.0121
   }
  ],
  "areas": {
   "cr-prioritaria": "Tapantí – Los Quetzales – Río Macho – Cerro Las Vueltas + franja de 2 km"
  },
  "radio_km": 2.0,
- "actualizado": "2026-12-28T00:11:03Z",
+ "actualizado": "2026-12-30T00:10:18Z",
  "cargas_historicas": [
   {
    "desde": "2026-05-01",
